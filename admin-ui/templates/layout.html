@@ -1,0 +1,29 @@
+{{define "layout" -}}
+<!DOCTYPE html>
+<html lang="{{t "language"}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{if .HasError}}{{t "titleError"}} {{end}}{{t .Title}}{{with .Subject}} {{.}}{{end}} ({{t "product"}})</title>
+  <link rel="stylesheet" href="/static/tokens.css">
+  <link rel="stylesheet" href="/static/app.css">
+  {{- block "head" .}}{{end}}
+</head>
+<body>
+  <a class="skip" href="#content">{{t "skip"}}</a>
+  <header class="header">
+    <span class="product">{{t "product"}}</span>
+    {{- with .Account}}
+    <nav aria-label="{{t "navigation"}}"><a href="/domains">{{t "domains"}}</a></nav>
+    <div class="person">
+      <span>{{t "account"}} {{.}}</span>
+      <form method="post" action="/logout"><button class="button button-quiet" type="submit">{{t "logout"}}</button></form>
+    </div>
+    {{- end}}
+  </header>
+  <main id="content" tabindex="-1">
+    {{- template "content" .}}
+  </main>
+</body>
+</html>
+{{end}}

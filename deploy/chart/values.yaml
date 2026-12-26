@@ -42,3 +42,6 @@ identityProvider:
   audience: config-api
   roleClaim: roles
   administratorRole: Administrator
+  # The client of the admin UI. Its secret is in the Secret `admin-ui-client`.
+  clientId: admin-ui
+  scopes: openid profile

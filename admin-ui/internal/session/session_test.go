@@ -1,0 +1,288 @@
+package session_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store/storetest"
+)
+
+var person = store.Account{Issuer: "https://login.example", Subject: "7", Name: "A Person"}
+
+func tokens(name string, lifetime time.Duration) session.Tokens {
+	return session.Tokens{Access: "access " + name, Refresh: "refresh " + name, ID: "id " + name, Expires: time.Now().Add(lifetime).UTC().Truncate(time.Second)}
+}
+
+// provider plays the identity provider. It takes each refresh token only once, as Keycloak does with revokeRefreshToken.
+type provider struct {
+	fault error
+	calls atomic.Int32
+	used  sync.Map
+	slow  time.Duration
+}
+
+func (p *provider) Refresh(ctx context.Context, _ store.Account, old session.Tokens) (session.Tokens, error) {
+	p.calls.Add(1)
+	time.Sleep(p.slow)
+	if err := ctx.Err(); err != nil {
+		return session.Tokens{}, err
+	}
+	if p.fault != nil {
+		return session.Tokens{}, p.fault
+	}
+	if _, again := p.used.LoadOrStore(old.Refresh, true); again {
+		return session.Tokens{}, session.ErrRefused
+	}
+	return tokens("new", 5*time.Minute), nil
+}
+
+type system struct {
+	database *storetest.Database
+	store    *store.Store
+	provider *provider
+	sessions *session.Sessions
+	log      *syncBuffer
+}
+
+type syncBuffer struct {
+	mutex sync.Mutex
+	bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mutex.Lock()
+	defer b.mutex.Unlock()
+	return b.Buffer.Write(p)
+}
+
+func newSystem(t *testing.T) *system {
+	t.Helper()
+	s := &system{database: storetest.New(t), provider: &provider{}, log: &syncBuffer{}}
+	s.store = s.database.Open(t)
+	sessions, err := session.New(platform.NewLogger(s.log, "admin-ui", slog.LevelInfo), s.store, s.provider, bytes.Repeat([]byte{7}, 32))
+	noError(t, err)
+	s.sessions = sessions
+	return s
+}
+
+func (s *system) start(t *testing.T, given session.Tokens) string {
+	t.Helper()
+	id, err := s.sessions.Start(t.Context(), person, given)
+	noError(t, err)
+	return id
+}
+
+// event checks the last line of the log.
+func (s *system) event(t *testing.T, name, reason string) {
+	t.Helper()
+	lines := strings.Split(strings.TrimSpace(s.log.String()), "\n")
+	var line map[string]any
+	noError(t, json.Unmarshal([]byte(lines[len(lines)-1]), &line))
+	equal(t, "event", line["msg"], any(name))
+	equal(t, "reason", line["reason"], any(reason))
+	equal(t, "account", line["account"], any(person.Subject))
+}
+
+func noError(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func equal(t *testing.T, what string, got, want any) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%s = %+v, want %+v", what, got, want)
+	}
+}
+
+func isError(t *testing.T, what string, got, want error) {
+	t.Helper()
+	if !errors.Is(got, want) {
+		t.Errorf("%s: got the error %v, want %v", what, got, want)
+	}
+}
+
+func TestASessionKeepsItsTokens(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	given := tokens("a", 5*time.Minute)
+	first, second := s.start(t, given), s.start(t, tokens("b", 5*time.Minute))
+	if first == second || len(first) != 43 {
+		t.Errorf("got the IDs %q and %q, want two different ones with 256 bits", first, second)
+	}
+	got, err := s.sessions.Open(t.Context(), first, session.Use)
+	noError(t, err)
+	equal(t, "account", got.Account, person)
+	equal(t, "tokens", got.Tokens, given)
+	equal(t, "calls of the provider", s.provider.calls.Load(), int32(0))
+	for _, wrong := range []string{"", "x", second + "x", strings.Repeat("A", 43)} {
+		_, err = s.sessions.Open(t.Context(), wrong, session.Use)
+		isError(t, "wrong ID", err, session.ErrEnded)
+	}
+}
+
+func TestTheDatabaseHasNoTokenAndNoID(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	id := s.start(t, tokens("a", 5*time.Minute))
+	noError(t, s.store.UseSession(t.Context(), session.HashOf(id), func(found store.Session) (store.Change, error) {
+		for _, secret := range []string{"access", "refresh", id} {
+			if bytes.Contains(found.Tokens, []byte(secret)) {
+				t.Errorf("the row shows %q", secret)
+			}
+		}
+		return store.Change{}, nil
+	}))
+}
+
+// The encryption binds the tokens to their row, so nobody can move them into another session.
+func TestTokensOfAnotherSessionDoNotWork(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	first, second := s.start(t, tokens("a", 5*time.Minute)), s.start(t, tokens("b", 5*time.Minute))
+	var stolen []byte
+	noError(t, s.store.UseSession(t.Context(), session.HashOf(first), func(found store.Session) (store.Change, error) {
+		stolen = found.Tokens
+		return store.Change{}, nil
+	}))
+	noError(t, s.store.UseSession(t.Context(), session.HashOf(second), func(store.Session) (store.Change, error) {
+		return store.Change{Tokens: stolen}, nil
+	}))
+	_, err := s.sessions.Open(t.Context(), second, session.Use)
+	isError(t, "moved tokens", err, session.ErrEnded)
+}
+
+func TestTimeLimits(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	id := s.start(t, tokens("a", 48*time.Hour))
+	open := func(use session.Purpose) error {
+		_, err := s.sessions.Open(t.Context(), id, use)
+		return err
+	}
+	// Each use gives one more hour, but a question of the script does not.
+	s.database.Age(t, 50*time.Minute, 50*time.Minute)
+	noError(t, open(session.Use))
+	s.database.Age(t, 50*time.Minute, 50*time.Minute)
+	noError(t, open(session.Watch))
+	s.database.Age(t, 11*time.Minute, 11*time.Minute)
+	isError(t, "one hour without use", open(session.Use), session.ErrEnded)
+	s.event(t, "sessionEnded", "time limit")
+
+	id = s.start(t, tokens("a", 48*time.Hour))
+	s.database.Age(t, 24*time.Hour+time.Second, 0)
+	isError(t, "24 hours in total", open(session.Use), session.ErrEnded)
+	s.event(t, "sessionEnded", "time limit")
+	isError(t, "ended session", open(session.Use), session.ErrEnded)
+}
+
+func TestALoginLogsTheEndOfOldSessions(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.start(t, tokens("a", time.Minute))
+	s.database.Age(t, 2*time.Hour, 2*time.Hour)
+	s.start(t, tokens("b", time.Minute))
+	s.event(t, "sessionEnded", "time limit")
+}
+
+func TestExpiredTokensAreRenewedOnce(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.slow = 50 * time.Millisecond
+	id := s.start(t, tokens("a", -time.Second))
+	var group sync.WaitGroup
+	for range 5 {
+		group.Go(func() {
+			got, err := s.sessions.Open(t.Context(), id, session.Use)
+			if err != nil {
+				t.Error(err)
+			}
+			equal(t, "access token", got.Tokens.Access, "access new")
+		})
+	}
+	group.Wait()
+	equal(t, "calls of the provider", s.provider.calls.Load(), int32(1))
+}
+
+// A person can close the page while the provider gives new tokens. The old refresh token does not work any more,
+// so the new one must be stored.
+func TestAClosedPageDoesNotLoseTheNewTokens(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.slow = 100 * time.Millisecond
+	id := s.start(t, tokens("a", -time.Second))
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, _ = s.sessions.Open(ctx, id, session.Use)
+	got, err := s.sessions.Open(t.Context(), id, session.Use)
+	noError(t, err)
+	equal(t, "access token", got.Tokens.Access, "access new")
+}
+
+func TestTheProviderRefusesNewTokens(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.fault = session.ErrRefused
+	id := s.start(t, tokens("a", -time.Second))
+	_, err := s.sessions.Open(t.Context(), id, session.Use)
+	isError(t, "refused", err, session.ErrEnded)
+	s.event(t, "sessionEnded", "refused by the identity provider")
+	s.provider.fault = nil
+	_, err = s.sessions.Open(t.Context(), id, session.Use)
+	isError(t, "after the refusal", err, session.ErrEnded)
+}
+
+func TestTheProviderDoesNotAnswer(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.fault = errors.New("no answer")
+	// The access token is still valid for a moment, so the session works without the provider.
+	id := s.start(t, tokens("a", 5*time.Second))
+	got, err := s.sessions.Open(t.Context(), id, session.Use)
+	noError(t, err)
+	equal(t, "access token", got.Tokens.Access, "access a")
+
+	id = s.start(t, tokens("b", -time.Second))
+	_, err = s.sessions.Open(t.Context(), id, session.Use)
+	isError(t, "no answer", err, session.ErrProviderIsAway)
+	// The session stays, and works again with the provider.
+	s.provider.fault = nil
+	_, err = s.sessions.Open(t.Context(), id, session.Use)
+	noError(t, err)
+}
+
+func TestEnd(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	given := tokens("a", 5*time.Minute)
+	id := s.start(t, given)
+	got, err := s.sessions.End(t.Context(), id)
+	noError(t, err)
+	equal(t, "ID token for the logout", got.Tokens.ID, given.ID)
+	equal(t, "account", got.Account, person)
+	_, err = s.sessions.Open(t.Context(), id, session.Use)
+	isError(t, "after the logout", err, session.ErrEnded)
+	_, err = s.sessions.End(t.Context(), id)
+	isError(t, "second logout", err, session.ErrEnded)
+}
+
+func TestTheKeyHas256Bits(t *testing.T) {
+	t.Parallel()
+	if _, err := session.New(slog.Default(), nil, nil, []byte("short")); err == nil {
+		t.Error("got no error for a short key")
+	}
+}

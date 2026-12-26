@@ -1,0 +1,3 @@
+{{define "result" -}}
+<span class="result {{.Class}}"{{if .Final}} data-final{{end}}>{{with .Icon}}<span aria-hidden="true">{{.}}</span> {{end}}{{with .Word}}{{t .}}{{else}}{{.Text}}{{end}}</span>
+{{- end}}

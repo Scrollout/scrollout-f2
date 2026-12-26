@@ -1,0 +1,234 @@
+package login
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"sync"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/sony/gobreaker/v2"
+	"golang.org/x/oauth2"
+
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
+)
+
+// A page waits at most this long for the provider.
+const providerTime = 5 * time.Second
+
+// errAway means that the same login can work later. Each other error of a login is final.
+var errAway = errors.New("the identity provider does not answer")
+
+// Settings name the identity provider. A company provider and Keycloak differ only here.
+type Settings struct {
+	Issuer       string
+	ClientID     string
+	ClientSecret string
+	Scopes       []string
+	// Address of the admin UI for the browser, e.g. https://admin.f2.test
+	Address string
+}
+
+// Provider calls the identity provider.
+type Provider struct {
+	settings Settings
+	client   *http.Client
+	mutex    sync.Mutex
+	known    *endpoints
+}
+
+// endpoints are the addresses that the provider publishes about itself.
+type endpoints struct {
+	oauth    oauth2.Config
+	verifier *oidc.IDTokenVerifier
+	logout   string
+}
+
+// NewProvider does not call the provider yet, so the service can start before it.
+func NewProvider(settings Settings) *Provider {
+	return &Provider{settings: settings, client: &http.Client{Transport: newBreaker(), Timeout: providerTime}}
+}
+
+// breaker stops the calls for a moment after five failures in a row.
+type breaker struct {
+	circuit *gobreaker.CircuitBreaker[*http.Response]
+}
+
+var errServerFault = errors.New("fault of the server")
+
+func newBreaker() *breaker {
+	return &breaker{gobreaker.NewCircuitBreaker[*http.Response](gobreaker.Settings{
+		Name:        "identity provider",
+		Timeout:     5 * time.Second,
+		ReadyToTrip: func(counts gobreaker.Counts) bool { return counts.ConsecutiveFailures >= 5 },
+		IsExcluded:  func(err error) bool { return errors.Is(err, context.Canceled) },
+	})}
+}
+
+func (b *breaker) RoundTrip(r *http.Request) (*http.Response, error) {
+	response, err := b.circuit.Execute(func() (*http.Response, error) {
+		response, err := http.DefaultTransport.RoundTrip(r)
+		if err == nil && response.StatusCode >= http.StatusInternalServerError {
+			err = errServerFault
+		}
+		return response, err
+	})
+	if errors.Is(err, errServerFault) {
+		// The libraries read the status themselves.
+		return response, nil
+	}
+	return response, err
+}
+
+// endpoints loads the addresses at the first use. The library then loads and renews the keys itself.
+func (p *Provider) endpoints(ctx context.Context) (*endpoints, error) {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+	if p.known != nil {
+		return p.known, nil
+	}
+	// The library keeps this context for later calls, so it must not end with the request.
+	found, err := oidc.NewProvider(oidc.ClientContext(context.WithoutCancel(ctx), p.client), p.settings.Issuer)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errAway, err)
+	}
+	var more struct {
+		Logout string `json:"end_session_endpoint"`
+	}
+	if err := found.Claims(&more); err != nil {
+		return nil, fmt.Errorf("read the addresses of the provider: %w", err)
+	}
+	endpoint := found.Endpoint()
+	// The default of OpenID Connect. Without it, the library tries each call twice.
+	endpoint.AuthStyle = oauth2.AuthStyleInHeader
+	p.known = &endpoints{
+		oauth: oauth2.Config{
+			ClientID: p.settings.ClientID, ClientSecret: p.settings.ClientSecret, Endpoint: endpoint,
+			RedirectURL: p.settings.Address + "/login/callback", Scopes: p.settings.Scopes,
+		},
+		verifier: found.Verifier(&oidc.Config{ClientID: p.settings.ClientID}),
+		logout:   more.Logout,
+	}
+	return p.known, nil
+}
+
+// loginAddress is the page of the provider for one login attempt.
+func (p *Provider) loginAddress(ctx context.Context, state string, attempt store.LoginAttempt) (string, error) {
+	known, err := p.endpoints(ctx)
+	if err != nil {
+		return "", err
+	}
+	return known.oauth.AuthCodeURL(state, oidc.Nonce(attempt.Nonce), oauth2.S256ChallengeOption(attempt.CodeVerifier)), nil
+}
+
+// finish exchanges the code for the tokens and checks who logged in.
+func (p *Provider) finish(ctx context.Context, code string, attempt store.LoginAttempt) (store.Account, session.Tokens, error) {
+	known, err := p.endpoints(ctx)
+	if err != nil {
+		return store.Account{}, session.Tokens{}, err
+	}
+	answer, err := known.oauth.Exchange(oidc.ClientContext(ctx, p.client), code, oauth2.VerifierOption(attempt.CodeVerifier))
+	if err != nil {
+		return store.Account{}, session.Tokens{}, tokenFault(err)
+	}
+	tokens := readTokens(answer)
+	id, err := known.verifier.Verify(ctx, tokens.ID)
+	if err != nil {
+		return store.Account{}, session.Tokens{}, fmt.Errorf("check the ID token: %w", err)
+	}
+	if id.Nonce != attempt.Nonce {
+		return store.Account{}, session.Tokens{}, errors.New("the ID token belongs to another login")
+	}
+	account, err := readAccount(id)
+	return account, tokens, err
+}
+
+// Refresh gets new tokens. Only a clear refusal of the provider ends the session.
+func (p *Provider) Refresh(ctx context.Context, account store.Account, old session.Tokens) (session.Tokens, error) {
+	if old.Refresh == "" {
+		return session.Tokens{}, fmt.Errorf("%w: it gave no refresh token", session.ErrRefused)
+	}
+	known, err := p.endpoints(ctx)
+	if err != nil {
+		return session.Tokens{}, err
+	}
+	answer, err := known.oauth.TokenSource(oidc.ClientContext(ctx, p.client), &oauth2.Token{RefreshToken: old.Refresh}).Token()
+	if fault, found := errors.AsType[*oauth2.RetrieveError](err); found && fault.ErrorCode == "invalid_grant" {
+		return session.Tokens{}, fmt.Errorf("%w: %w", session.ErrRefused, err)
+	}
+	if err != nil {
+		return session.Tokens{}, tokenFault(err)
+	}
+	tokens := readTokens(answer)
+	if tokens.ID == "" {
+		// Not each provider sends a new one.
+		tokens.ID = old.ID
+		return tokens, nil
+	}
+	id, err := known.verifier.Verify(ctx, tokens.ID)
+	if err != nil {
+		return session.Tokens{}, fmt.Errorf("check the new ID token: %w", err)
+	}
+	if id.Subject != account.Subject {
+		return session.Tokens{}, fmt.Errorf("%w: the new tokens belong to another account", session.ErrRefused)
+	}
+	return tokens, nil
+}
+
+// logoutAddress ends the session at the provider. It is empty if the provider does not offer this.
+func (p *Provider) logoutAddress(ctx context.Context, idToken string) (string, error) {
+	known, err := p.endpoints(ctx)
+	if err != nil || known.logout == "" {
+		return "", err
+	}
+	address, err := url.Parse(known.logout)
+	if err != nil {
+		return "", fmt.Errorf("read the address for the logout: %w", err)
+	}
+	query := address.Query()
+	query.Set("client_id", p.settings.ClientID)
+	query.Set("post_logout_redirect_uri", p.settings.Address+"/login")
+	if idToken != "" {
+		query.Set("id_token_hint", idToken)
+	}
+	address.RawQuery = query.Encode()
+	return address.String(), nil
+}
+
+// tokenFault tells a provider that does not answer apart from one that refuses. The text never has a token.
+func tokenFault(err error) error {
+	fault, found := errors.AsType[*oauth2.RetrieveError](err)
+	if !found {
+		return fmt.Errorf("%w: %w", errAway, err)
+	}
+	if fault.Response != nil && fault.Response.StatusCode >= http.StatusInternalServerError {
+		return fmt.Errorf("%w: status %d", errAway, fault.Response.StatusCode)
+	}
+	return fmt.Errorf("the identity provider refused: %q", fault.ErrorCode)
+}
+
+func readTokens(answer *oauth2.Token) session.Tokens {
+	id, _ := answer.Extra("id_token").(string)
+	return session.Tokens{Access: answer.AccessToken, Refresh: answer.RefreshToken, ID: id, Expires: answer.Expiry}
+}
+
+func readAccount(id *oidc.IDToken) (store.Account, error) {
+	var claims struct {
+		Name     string `json:"name"`
+		UserName string `json:"preferred_username"`
+	}
+	if err := id.Claims(&claims); err != nil {
+		return store.Account{}, fmt.Errorf("read the claims: %w", err)
+	}
+	name := id.Subject
+	for _, candidate := range []string{claims.UserName, claims.Name} {
+		if candidate != "" {
+			name = candidate
+		}
+	}
+	return store.Account{Issuer: id.Issuer, Subject: id.Subject, Name: name}, nil
+}

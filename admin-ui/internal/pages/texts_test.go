@@ -1,0 +1,98 @@
+package pages
+
+import (
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	adminui "github.com/Scrollout/scrollout-f2/admin-ui"
+)
+
+// A template uses a text as {{t "key"}}, and Go code as textKey("key").
+var usedKey = regexp.MustCompile(`(?:\bt |textKey\()"([^"]+)"`)
+
+func usedKeys(t *testing.T) map[string]string {
+	t.Helper()
+	used := map[string]string{}
+	note := func(name string, content []byte, err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, found := range usedKey.FindAllSubmatch(content, -1) {
+			used[string(found[1])] = name
+		}
+	}
+	templates, err := fs.Glob(adminui.Files, "templates/*.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range templates {
+		content, readErr := fs.ReadFile(adminui.Files, name)
+		note(name, content, readErr)
+	}
+	sources, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range sources {
+		if !strings.HasSuffix(name, "_test.go") {
+			content, readErr := os.ReadFile(name) //nolint:gosec // A file of this package.
+			note(name, content, readErr)
+		}
+	}
+	return used
+}
+
+func TestEachTextIsThereAndUsed(t *testing.T) {
+	t.Parallel()
+	texts, err := loadTexts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	used := usedKeys(t)
+	if len(used) < 30 {
+		t.Errorf("found only %d keys in the code", len(used))
+	}
+	for _, key := range slices.Sorted(maps.Keys(used)) {
+		if _, found := texts[textKey(key)]; !found {
+			t.Errorf("%s uses the text %q, and texts/en.json does not have it", used[key], key)
+		}
+	}
+	for key, text := range texts {
+		if _, found := used[string(key)]; !found {
+			t.Errorf("nothing uses the text %q", key)
+		}
+		if strings.TrimSpace(text) != text || text == "" {
+			t.Errorf("the text %q is empty or has spaces around it", key)
+		}
+	}
+}
+
+// All words of a page come from texts/en.json (FR-015).
+func TestNoTemplateHasItsOwnText(t *testing.T) {
+	t.Parallel()
+	markup := regexp.MustCompile(`(?s)\{\{.*?\}\}|<[^>]*>`)
+	letters := regexp.MustCompile(`\pL+`)
+	attribute := regexp.MustCompile(`(?:aria-label|title|alt|placeholder)="[^{"]`)
+	templates, err := fs.Glob(adminui.Files, "templates/*.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range templates {
+		content, err := fs.ReadFile(adminui.Files, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if words := letters.FindAllString(markup.ReplaceAllString(string(content), " "), -1); len(words) > 0 {
+			t.Errorf("%s has its own text: %q", name, words)
+		}
+		if attribute.Match(content) {
+			t.Errorf("%s has its own text in an attribute", name)
+		}
+	}
+}

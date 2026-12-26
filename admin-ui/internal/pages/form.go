@@ -1,0 +1,193 @@
+package pages
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/apiclient"
+)
+
+const (
+	// A new form shows this level ("Valid values" of the specification).
+	standardLevel = 5
+	// The values need less than 1 KB.
+	maxForm = 16 << 10
+)
+
+// formView is the form for one domain, with the values that the person entered.
+type formView struct {
+	Action    string
+	IsNew     bool
+	Domain    string
+	NextHop   string
+	SpamLevel string
+	// ETag is the version of the domain that the person has seen.
+	ETag string
+
+	DomainFault  *fault
+	NextHopFault *fault
+	Summary      *summary
+	// Change is only on the page of a change.
+	Change *changeView
+}
+
+// summary is above the form, and gets the focus.
+type summary struct {
+	Text   textKey
+	Fields []fieldFault
+}
+
+type fieldFault struct {
+	Label textKey
+	// Target is the ID of the control, or empty if the form has none.
+	Target string
+	Fault  *fault
+}
+
+// fault says what is wrong and what to do.
+type fault struct {
+	Key textKey
+	// Detail is the text of the API, for a code that is newer than this program.
+	Detail string
+}
+
+// faultTexts has a text for each code of the settings API.
+var faultTexts = map[string]textKey{
+	"required":             textKey("fault.required"),
+	"not-a-domain-name":    textKey("fault.notADomainName"),
+	"not-a-next-hop":       textKey("fault.notANextHop"),
+	"port-out-of-range":    textKey("fault.portOutOfRange"),
+	"is-the-gateway":       textKey("fault.isTheGateway"),
+	"not-an-offered-level": textKey("fault.notAnOfferedLevel"),
+}
+
+func newDomainForm(domain string, values apiclient.DomainValues) formView {
+	return formView{
+		Action: "/domains/new", IsNew: true, Domain: domain, NextHop: values.NextHop, SpamLevel: strconv.Itoa(values.SpamLevel),
+	}
+}
+
+func existingDomainForm(found apiclient.Domain) formView {
+	return formView{
+		Action: domainAddress(found.Domain), Domain: found.Domain, ETag: found.ETag,
+		NextHop: found.NextHop, SpamLevel: strconv.Itoa(found.SpamLevel),
+	}
+}
+
+func (p *Pages) newForm(v visit) {
+	p.showForm(v, http.StatusOK, newDomainForm("", apiclient.DomainValues{SpamLevel: standardLevel}))
+}
+
+func (p *Pages) changeForm(v visit) {
+	found, err := p.api.GetDomain(v.r.Context(), v.token, v.r.PathValue("domain"))
+	if err != nil {
+		p.fail(v, err)
+		return
+	}
+	p.showForm(v, http.StatusOK, existingDomainForm(found))
+}
+
+func (p *Pages) showForm(v visit, status int, form formView) {
+	content := view{Account: v.account.Name, HasError: form.Summary != nil, Body: form}
+	switch {
+	case form.Change != nil:
+		content.Title, content.Subject = textKey("change.title"), form.Domain
+	case form.IsNew:
+		content.Title = textKey("form.titleNew")
+	default:
+		content.Title, content.Subject = textKey("field.domain"), form.Domain
+	}
+	p.show(v.w, v.r, status, "form", content)
+}
+
+// add stores a new domain.
+func (p *Pages) add(v visit) {
+	form, valid := p.readForm(v)
+	if !valid {
+		return
+	}
+	form.Action, form.IsNew, form.Domain = "/domains/new", true, v.r.PostFormValue("domain")
+	change, err := p.api.AddDomain(v.r.Context(), v.token, form.Domain, form.values())
+	p.afterSave(v, form, change, err)
+}
+
+// change stores new values of a domain. The address names the domain, and the form cannot change it.
+func (p *Pages) change(v visit) {
+	form, valid := p.readForm(v)
+	if !valid {
+		return
+	}
+	form.Domain = v.r.PathValue("domain")
+	form.Action = domainAddress(form.Domain)
+	change, err := p.api.ChangeDomain(v.r.Context(), v.token, form.Domain, form.ETag, form.values())
+	p.afterSave(v, form, change, err)
+}
+
+// readForm answers itself if the form is not readable. It checks no value, because the API does this (FR-017).
+func (p *Pages) readForm(v visit) (formView, bool) {
+	v.r.Body = http.MaxBytesReader(v.w, v.r.Body, maxForm)
+	if err := v.r.ParseForm(); err != nil {
+		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+			p.showMessage(v.w, v.r, http.StatusRequestEntityTooLarge, v.account.Name, textKey("tooLarge.title"), textKey("tooLarge.text"))
+		} else {
+			p.showMessage(v.w, v.r, http.StatusBadRequest, v.account.Name, textKey("badRequest.title"), textKey("badRequest.text"))
+		}
+		return formView{}, false
+	}
+	return formView{
+		NextHop: v.r.PostFormValue("nextHop"), SpamLevel: v.r.PostFormValue("spamLevel"), ETag: v.r.PostFormValue("etag"),
+	}, true
+}
+
+// values are for the API. A level that is no number becomes 0, and the API refuses it.
+func (f *formView) values() apiclient.DomainValues {
+	level, err := strconv.Atoi(f.SpamLevel)
+	if err != nil {
+		level = 0
+	}
+	return apiclient.DomainValues{NextHop: f.NextHop, SpamLevel: level}
+}
+
+// afterSave goes to the page of the change, or shows the form again with all entered values (FR-013).
+func (p *Pages) afterSave(v visit, form formView, change apiclient.Change, err error) {
+	if err == nil {
+		// A reload of the next page does not save again.
+		redirect(v.w, v.r, changeAddress(change.Domain, change.Revision))
+		return
+	}
+	switch problemType(err) {
+	case apiclient.TypeInvalidValues:
+		form.addFaults(err)
+		p.showForm(v, http.StatusUnprocessableEntity, form)
+	case apiclient.TypeDomainChanged, apiclient.TypeDomainExists:
+		form.Summary = &summary{Text: textKey("error.conflict")}
+		p.showForm(v, http.StatusConflict, form)
+	case apiclient.TypeUnauthenticated, apiclient.TypeRoleMissing, apiclient.TypeNotFound:
+		p.fail(v, err)
+	default:
+		p.logger.WarnContext(v.r.Context(), "a change was not saved", slog.Any("error", err))
+		form.Summary = &summary{Text: textKey("error.notSaved")}
+		p.showForm(v, http.StatusServiceUnavailable, form)
+	}
+}
+
+// addFaults puts each message next to its field and into the summary.
+func (f *formView) addFaults(err error) {
+	f.Summary = &summary{Text: textKey("error.values")}
+	problem, _ := errors.AsType[*apiclient.Problem](err)
+	for _, wrong := range problem.Errors {
+		found := &fault{Key: faultTexts[wrong.Code], Detail: wrong.Detail}
+		field := fieldFault{Fault: found}
+		switch wrong.Field {
+		case "domain":
+			field.Label, field.Target, f.DomainFault = textKey("field.domain"), "domain", found
+		case "nextHop":
+			field.Label, field.Target, f.NextHopFault = textKey("field.nextHop"), "next-hop", found
+		default:
+			field.Label = textKey("field.spamLevel")
+		}
+		f.Summary.Fields = append(f.Summary.Fields, field)
+	}
+}

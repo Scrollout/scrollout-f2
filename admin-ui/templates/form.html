@@ -1,0 +1,60 @@
+{{define "content"}}
+    <h1>{{t .Title}}{{with .Subject}} {{.}}{{end}}</h1>
+    {{- with .Body.Summary}}
+    <div class="summary" id="summary" tabindex="-1" autofocus>
+      <p>{{t .Text}}</p>
+      {{- with .Fields}}
+      <ul>
+        {{- range .}}
+        <li>{{if .Target}}<a href="#{{.Target}}">{{t .Label}}</a>{{else}}{{t .Label}}{{end}}: {{template "fault" .Fault}}</li>
+        {{- end}}
+      </ul>
+      {{- end}}
+    </div>
+    {{- end}}
+    {{- with .Body.Change}}
+    <section class="panel" aria-labelledby="result-title">
+      <h2 id="result-title">{{t "change.result"}}</h2>
+      <p id="result" role="status">{{template "result" .Result}}</p>
+      {{- if not .Result.Final}}
+      <p id="update-result"><a href="{{.Address}}">{{t "change.update"}}</a></p>
+      {{- end}}
+    </section>
+    <h2>{{t "change.values"}}</h2>
+    {{- end}}
+    {{- with .Body}}
+    <form class="panel" method="post" action="{{.Action}}" autocomplete="off">
+      <input type="hidden" name="etag" value="{{.ETag}}">
+      <div class="field">
+        <label class="label" for="domain">{{t "field.domain"}}</label>
+        <p class="help" id="domain-help">{{if .IsNew}}{{t "form.domainHelp"}}{{else}}{{t "form.domainFixed"}}{{end}}</p>
+        {{- with .DomainFault}}
+        <p class="error" id="domain-error">{{template "fault" .}}</p>
+        {{- end}}
+        <input class="input" type="text" id="domain" name="domain" value="{{.Domain}}" autocapitalize="none" spellcheck="false" aria-describedby="domain-help{{if .DomainFault}} domain-error{{end}}"{{if .DomainFault}} aria-invalid="true"{{end}}{{if not .IsNew}} readonly{{end}}>
+      </div>
+      <div class="field">
+        <label class="label" for="next-hop">{{t "field.nextHop"}}</label>
+        <p class="help" id="next-hop-help">{{t "form.nextHopHelp"}}</p>
+        {{- with .NextHopFault}}
+        <p class="error" id="next-hop-error">{{template "fault" .}}</p>
+        {{- end}}
+        <input class="input" type="text" id="next-hop" name="nextHop" value="{{.NextHop}}" autocapitalize="none" spellcheck="false" aria-describedby="next-hop-help{{if .NextHopFault}} next-hop-error{{end}}"{{if .NextHopFault}} aria-invalid="true"{{end}}>
+      </div>
+      <div class="field">
+        <span class="label">{{t "field.spamLevel"}}</span>
+        <span>{{.SpamLevel}}</span>
+        <input type="hidden" name="spamLevel" value="{{.SpamLevel}}">
+      </div>
+      <button class="button" type="submit">{{t "form.save"}}</button>
+    </form>
+    {{- end}}
+{{end}}
+
+{{define "fault"}}{{with .Key}}{{t .}}{{else}}{{.Detail}}{{end}}{{end}}
+
+{{define "head"}}
+  {{- if .Body.Change}}
+  <script type="module" src="/static/result.js"></script>
+  {{- end}}
+{{- end}}

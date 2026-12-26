@@ -1,0 +1,433 @@
+package pages_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/apiclient"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/login"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/login/logintest"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/pages"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store/storetest"
+)
+
+const (
+	origin = "https://admin.example"
+	// The lines of the answers that the tests change.
+	oneDomain = `{"domain":"a.example","nextHop":"mail.a.example:2525","spamLevel":10}`
+	change    = `{"revision":7,"domain":"a.example","newValues":{"nextHop":"new.a.example","spamLevel":10},"result":"%s"}`
+)
+
+// settingsAPI gives a fixed answer to each request. The contract test of apiclient checks the format of the requests.
+type settingsAPI struct {
+	mutex   sync.Mutex
+	answers map[string]answer
+	calls   []call
+}
+
+type answer struct {
+	status int
+	body   string
+}
+
+type call struct {
+	request, match, noneMatch, body string
+}
+
+func (a *settingsAPI) set(request string, status int, body string) {
+	a.mutex.Lock()
+	defer a.mutex.Unlock()
+	a.answers[request] = answer{status, body}
+}
+
+func (a *settingsAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	a.mutex.Lock()
+	defer a.mutex.Unlock()
+	request := r.Method + " " + r.URL.Path
+	a.calls = append(a.calls, call{request, r.Header.Get("If-Match"), r.Header.Get("If-None-Match"), string(body)})
+	found, known := a.answers[request]
+	if !known {
+		found = answer{http.StatusNotFound, problem("not-found", 404)}
+	}
+	w.Header().Set("ETag", `"6"`)
+	w.WriteHeader(found.status)
+	_, _ = io.WriteString(w, found.body)
+}
+
+// changes gives all requests that store something.
+func (a *settingsAPI) changes() []call {
+	a.mutex.Lock()
+	defer a.mutex.Unlock()
+	var found []call
+	for _, made := range a.calls {
+		if strings.HasPrefix(made.request, "PUT") {
+			found = append(found, made)
+		}
+	}
+	return found
+}
+
+func problem(kind string, status int) string {
+	return fmt.Sprintf(`{"type":"/problems/%s","title":"Title","status":%d,"instance":"urn:trace:1"}`, kind, status)
+}
+
+type system struct {
+	api      *settingsAPI
+	provider *logintest.Provider
+	database *storetest.Database
+	sessions *session.Sessions
+	handler  http.Handler
+	log      *bytes.Buffer
+	id       string
+}
+
+// newSystem has one administrator who is logged in.
+func newSystem(t *testing.T) *system {
+	t.Helper()
+	s := &system{
+		api:      &settingsAPI{answers: map[string]answer{"GET /users/me": {http.StatusOK, `{"name":"A Person","roles":["Administrator"]}`}}},
+		provider: logintest.New(t), database: storetest.New(t), log: &bytes.Buffer{},
+	}
+	server := httptest.NewServer(s.api)
+	t.Cleanup(server.Close)
+	logger := platform.NewLogger(s.log, "admin-ui", slog.LevelInfo)
+	provider := login.NewProvider(login.Settings{Issuer: s.provider.Issuer, ClientID: logintest.ClientID, ClientSecret: logintest.ClientSecret, Address: origin})
+	data := s.database.Open(t)
+	sessions, err := session.New(logger, data, provider, bytes.Repeat([]byte{7}, 32))
+	noError(t, err)
+	s.sessions = sessions
+	s.handler, err = pages.New(pages.Parts{
+		Logger: logger, Sessions: sessions, Login: login.New(logger, data, sessions, provider),
+		API: apiclient.New(server.URL), Issuer: s.provider.Issuer,
+	})
+	noError(t, err)
+	s.logIn(t, time.Hour)
+	return s
+}
+
+func (s *system) logIn(t *testing.T, lifetime time.Duration) {
+	t.Helper()
+	id, err := s.sessions.Start(t.Context(), store.Account{Issuer: s.provider.Issuer, Subject: "7", Name: "A Person"},
+		session.Tokens{Access: "access", Refresh: "refresh", Expires: time.Now().Add(lifetime)})
+	noError(t, err)
+	s.id = id
+}
+
+type page struct {
+	status   int
+	location string
+	header   http.Header
+	body     string
+}
+
+func (s *system) send(r *http.Request) page {
+	r.Header.Set("X-Forwarded-For", "192.0.2.7")
+	if s.id != "" {
+		r.AddCookie(session.NewCookie("__Host-session", s.id, 0))
+	}
+	w := httptest.NewRecorder()
+	s.handler.ServeHTTP(w, r)
+	return page{w.Code, w.Header().Get("Location"), w.Header(), w.Body.String()}
+}
+
+func (s *system) get(path string) page {
+	return s.send(httptest.NewRequest(http.MethodGet, origin+path, http.NoBody))
+}
+
+func (s *system) post(path string, values url.Values) page {
+	r := httptest.NewRequest(http.MethodPost, origin+path, strings.NewReader(values.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Origin", origin)
+	return s.send(r)
+}
+
+func noError(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func equal[T comparable](t *testing.T, what string, got, want T) {
+	t.Helper()
+	if got != want {
+		t.Errorf("%s = %v, want %v", what, got, want)
+	}
+}
+
+// has checks the status and the texts of a page. A text with "!" before it must not be there.
+func (p page) has(t *testing.T, what string, status int, texts ...string) {
+	t.Helper()
+	equal(t, what+", status", p.status, status)
+	for _, text := range texts {
+		unwanted, absent := strings.CutPrefix(text, "!")
+		if strings.Contains(p.body, unwanted) == absent {
+			t.Errorf("%s: the page has %q: %t\n%s", what, unwanted, absent, p.body)
+		}
+	}
+}
+
+func (s *system) refusals(t *testing.T, reason string) int {
+	t.Helper()
+	count := 0
+	for text := range strings.Lines(s.log.String()) {
+		var line map[string]any
+		noError(t, json.Unmarshal([]byte(text), &line))
+		if line["msg"] == "requestRefused" && line["reason"] == reason && line["sourceAddress"] == "192.0.2.7" {
+			count++
+		}
+	}
+	return count
+}
+
+var paths = []string{"/domains", "/domains/new", "/domains/a.example", "/domains/a.example/changes/7"}
+
+func TestWithoutALogin(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.id = ""
+	for _, path := range paths {
+		equal(t, path, s.get(path).location, "/login")
+	}
+	equal(t, "start", s.get("/").location, "/domains")
+	equal(t, "save", s.post("/domains/new", url.Values{"domain": {"a.example"}}).location, "/login")
+	// The script of a page gets no other page.
+	s.get("/domains/a.example/changes/7/result").has(t, "result", http.StatusForbidden, "!<html")
+	equal(t, "refusals", s.refusals(t, "no login"), len(paths)+2)
+
+	s.id = "an-old-id"
+	equal(t, "ended session", s.get("/domains").location, "/login?reason=session-ended")
+	equal(t, "refusals", s.refusals(t, "session ended"), 1)
+	equal(t, "calls", len(s.api.calls), 0)
+}
+
+func TestLoginPage(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.id = ""
+	s.get("/login").has(t, "login", http.StatusOK, `<html lang="en">`, "<title>Log in", `action="/login"`, "!<input", "!Log out", "!reason")
+	texts := map[login.Reason]string{
+		login.ReasonEnded: "Your session has ended", login.ReasonProviderAway: "The login service does not answer. Try again later.",
+		login.ReasonFailed: "The login failed", login.ReasonUnavailable: "Try again later", login.ReasonOnlyHere: "still be logged in",
+	}
+	for reason, text := range texts {
+		s.get(login.Address(reason)).has(t, string(reason), http.StatusOK, text)
+	}
+	s.get("/login?reason=%3Cb%3Ex").has(t, "unknown reason", http.StatusOK, "!<b>x", "!&lt;b")
+	if target := s.post("/login", nil).location; !strings.HasPrefix(target, s.provider.Issuer+"/auth?") {
+		t.Errorf("the login goes to %q", target)
+	}
+}
+
+func TestWithoutTheRole(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.api.set("GET /users/me", http.StatusForbidden, problem("role-missing", 403))
+	for _, path := range append(paths, "/domains/a.example/changes/7/result") {
+		s.get(path).has(t, path, http.StatusForbidden, "Role missing", "A Person", "Log out", "!<table", "!<input")
+	}
+	s.post("/domains/new", url.Values{"domain": {"b.example"}}).has(t, "save", http.StatusForbidden, "Role missing")
+	equal(t, "refusals", s.refusals(t, "role missing"), len(paths)+2)
+	equal(t, "changes", len(s.api.changes()), 0)
+	if !strings.Contains(s.log.String(), `"account":"7"`) {
+		t.Error("the log does not name the account")
+	}
+}
+
+func TestATokenThatTheAPIRefusesEndsTheSession(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.api.set("GET /users/me", http.StatusUnauthorized, problem("unauthenticated", 401))
+	equal(t, "first page", s.get("/domains").location, "/login?reason=session-ended")
+	s.api.set("GET /users/me", http.StatusOK, `{"name":"A Person"}`)
+	equal(t, "next page", s.get("/domains").location, "/login?reason=session-ended")
+}
+
+func TestAPartDoesNotAnswer(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.api.set("GET /domains", http.StatusServiceUnavailable, problem("unavailable", 503))
+	s.get("/domains").has(t, "settings API", http.StatusServiceUnavailable, "Try again", "Log out", "!<table")
+
+	s.logIn(t, -time.Second)
+	s.provider.Away.Store(true)
+	s.get("/domains/new").has(t, "identity provider", http.StatusServiceUnavailable, "The login service does not answer. Try again later.")
+	s.post("/domains/new", url.Values{"domain": {"a.example"}}).has(t, "save", http.StatusServiceUnavailable, "The login service does not answer.")
+	equal(t, "changes", len(s.api.changes()), 0)
+	// The session stays.
+	s.provider.Away.Store(false)
+	s.get("/domains/new").has(t, "after that", http.StatusOK, "<form")
+
+	noError(t, s.database.Drop(t.Context()))
+	s.get("/domains").has(t, "database", http.StatusServiceUnavailable, "Try again")
+}
+
+func TestList(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.api.set("GET /domains", http.StatusOK, `{"domains":[]}`)
+	s.get("/domains").has(t, "empty list", http.StatusOK, `href="/domains/new"`, "Add domain", "No domain", "!<table", "A Person", `action="/logout"`)
+
+	s.api.set("GET /domains", http.StatusOK, `{"domains":[
+		{"domain":"a.example","nextHop":"mail.a.example:2525","spamLevel":10,"lastChange":{"revision":7,"result":"failed"}},
+		{"domain":"b.example","nextHop":"<script>x</script>","spamLevel":5,"lastChange":{"revision":8,"result":"applied in part"}}]}`)
+	s.get("/domains").has(t, "list", http.StatusOK, `href="/domains/a.example"`, "mail.a.example:2525", "failed",
+		"&lt;script&gt;x&lt;/script&gt;", "!<script>x", "applied in part")
+}
+
+func TestForms(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.get("/domains/new").has(t, "new domain", http.StatusOK, `action="/domains/new"`, `aria-describedby="domain-help"`,
+		`id="domain-help"`, "STARTTLS", `name="spamLevel" value="5"`, "!readonly", "!aria-invalid", `name="etag" value=""`)
+
+	s.api.set("GET /domains/a.example", http.StatusOK, oneDomain)
+	s.get("/domains/a.example").has(t, "domain", http.StatusOK, `action="/domains/a.example"`, "readonly", `value="mail.a.example:2525"`,
+		`name="spamLevel" value="10"`, `name="etag" value="&#34;6&#34;"`)
+	s.get("/domains/b.example").has(t, "absent domain", http.StatusNotFound, "Log out", "!<form method=\"post\" action=\"/domains")
+}
+
+func form(domain, nextHop, level, etag string) url.Values {
+	return url.Values{"domain": {domain}, "nextHop": {nextHop}, "spamLevel": {level}, "etag": {etag}}
+}
+
+func TestSave(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.api.set("PUT /domains/A.Example", http.StatusAccepted, fmt.Sprintf(change, "waiting"))
+	s.api.set("PUT /domains/a.example", http.StatusAccepted, fmt.Sprintf(change, "waiting"))
+	added := s.post("/domains/new", form("A.Example", "new.a.example", "5", ""))
+	equal(t, "status", added.status, http.StatusSeeOther)
+	equal(t, "address", added.location, "/domains/a.example/changes/7")
+	// The name of an existing domain comes from the address, not from the form.
+	changed := s.post("/domains/a.example", form("b.example", "new.a.example", "10", `"6"`))
+	equal(t, "address", changed.location, "/domains/a.example/changes/7")
+	made := s.api.changes()
+	equal(t, "add", made[0], call{"PUT /domains/A.Example", "", "*", `{"nextHop":"new.a.example","spamLevel":5}`})
+	equal(t, "change", made[1], call{"PUT /domains/a.example", `"6"`, "", `{"nextHop":"new.a.example","spamLevel":10}`})
+}
+
+func TestWrongValues(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.api.set("PUT /domains/a..example", http.StatusUnprocessableEntity, `{"type":"/problems/invalid-values","status":422,"errors":[
+		{"field":"domain","code":"not-a-domain-name","detail":"Detail 1."},{"field":"nextHop","code":"a-new-code","detail":"Detail <2>."}]}`)
+	got := s.post("/domains/new", form("a..example", `"><script>x</script>`, "5", ""))
+	got.has(t, "two wrong values", http.StatusUnprocessableEntity,
+		`<title>Error: `, `id="summary" tabindex="-1" autofocus`, `href="#domain"`, `href="#next-hop"`,
+		`aria-describedby="domain-help domain-error"`, `aria-describedby="next-hop-help next-hop-error"`, `id="domain-error"`, `id="next-hop-error"`,
+		`value="a..example"`, `value="&#34;&gt;&lt;script&gt;x&lt;/script&gt;"`, "!<script>x",
+		// The admin UI has its own text for each known code, and shows the text of the API for a new one.
+		"!Detail 1.", "Enter a name such as", "Detail &lt;2&gt;.")
+	equal(t, "wrong fields", strings.Count(got.body, `aria-invalid="true"`), 2)
+
+	// The spam level has no control yet, so its message is only in the summary.
+	s.api.set("PUT /domains/b.example", http.StatusUnprocessableEntity,
+		`{"type":"/problems/invalid-values","status":422,"errors":[{"field":"spamLevel","code":"not-an-offered-level","detail":"x"}]}`)
+	s.post("/domains/new", form("b.example", "mail.b.example", "high", "")).has(t, "level", http.StatusUnprocessableEntity,
+		"Use 1, 5 or 10", "!aria-invalid", `value="mail.b.example"`)
+}
+
+func TestASaveThatFails(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	const request = "PUT /domains/a.example"
+	values := form("a.example", "entered.a.example", "5", `"5"`)
+	s.api.set(request, http.StatusServiceUnavailable, problem("unavailable", 503))
+	s.post("/domains/a.example", values).has(t, "no answer", http.StatusServiceUnavailable, "The change was not saved. Try again.", `value="entered.a.example"`)
+	for _, kind := range []string{"domain-changed", "domain-exists"} {
+		s.api.set(request, http.StatusPreconditionFailed, problem(kind, 412))
+		s.post("/domains/a.example", values).has(t, kind, http.StatusConflict, "The change was not saved.", `value="entered.a.example"`)
+	}
+	s.api.set(request, http.StatusUnauthorized, problem("unauthenticated", 401))
+	equal(t, "ended session", s.post("/domains/a.example", values).location, "/login?reason=session-ended")
+
+	s.logIn(t, time.Hour)
+	large := form("a.example", strings.Repeat("a", 20000), "5", "")
+	s.post("/domains/new", large).has(t, "large form", http.StatusRequestEntityTooLarge, "Log out")
+}
+
+func TestChangePage(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.api.set("GET /domains/a.example", http.StatusOK, oneDomain)
+	const path = "/domains/a.example/changes/7"
+	for _, test := range []struct {
+		result string
+		final  bool
+	}{{"waiting", false}, {"applied", true}, {"failed", true}, {"applied in part", false}} {
+		s.api.set("GET /changes/7", http.StatusOK, fmt.Sprintf(change, test.result))
+		got := s.get(path)
+		got.has(t, test.result, http.StatusOK, `role="status"`, test.result, `src="/static/result.js"`, `value="mail.a.example:2525"`)
+		// Without the script, a link loads the page again while there is no result.
+		equal(t, test.result+", link", strings.Contains(got.body, "Update result"), !test.final)
+		only := s.get(path + "/result")
+		only.has(t, test.result+", for the script", http.StatusOK, test.result, "!<html", "!<form")
+		equal(t, test.result+", final", strings.Contains(only.body, "data-final"), test.final)
+		equal(t, "type", only.header.Get("Content-Type"), "text/html; charset=utf-8")
+	}
+	for _, wrong := range []string{"/domains/b.example/changes/7", "/domains/a.example/changes/8", "/domains/a.example/changes/x", "/domains/a.example/changes/-7"} {
+		s.get(wrong).has(t, wrong, http.StatusNotFound, "Log out", "!applied")
+		s.get(wrong+"/result").has(t, wrong+", for the script", http.StatusNotFound, "!applied")
+	}
+}
+
+// A new domain that failed is not in use, so only the record of the change has its values.
+func TestChangePageOfADomainThatIsNotInUse(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.api.set("GET /changes/7", http.StatusOK, fmt.Sprintf(change, "failed"))
+	s.get("/domains/a.example/changes/7").has(t, "page", http.StatusOK, "failed", `action="/domains/new"`,
+		`value="a.example"`, `value="new.a.example"`, `name="spamLevel" value="10"`, "!readonly")
+}
+
+func TestOnlyTheScriptDoesNotExtendTheSession(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.api.set("GET /changes/7", http.StatusOK, fmt.Sprintf(change, "waiting"))
+	s.api.set("GET /domains/a.example", http.StatusOK, oneDomain)
+	const path = "/domains/a.example/changes/7"
+	s.database.Age(t, 50*time.Minute, 50*time.Minute)
+	s.get(path).has(t, "page", http.StatusOK)
+	s.database.Age(t, 50*time.Minute, 50*time.Minute)
+	s.get(path+"/result").has(t, "script", http.StatusOK)
+	s.database.Age(t, 11*time.Minute, 11*time.Minute)
+	equal(t, "one hour after the page", s.get(path).location, "/login?reason=session-ended")
+}
+
+func TestFilesAndOtherAddresses(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.id = ""
+	for path, kind := range map[string]string{"tokens.css": "text/css", "app.css": "text/css", "result.js": "text/javascript"} {
+		got := s.get("/static/" + path)
+		got.has(t, path, http.StatusOK)
+		if !strings.HasPrefix(got.header.Get("Content-Type"), kind) {
+			t.Errorf("%s has the type %s", path, got.header.Get("Content-Type"))
+		}
+	}
+	for _, path := range []string{"/static/", "/static/x", "/x", "/domains/a.example/x"} {
+		s.get(path).has(t, path, http.StatusNotFound, `<html lang="en">`)
+	}
+	for _, path := range []string{"/", "/login", "/static/", "/domains"} {
+		if s.get(path).header.Get("Content-Security-Policy") == "" {
+			t.Errorf("%s has no content policy", path)
+		}
+	}
+	refused := s.send(httptest.NewRequest(http.MethodPost, origin+"/logout", http.NoBody))
+	refused.has(t, "logout from another origin", http.StatusForbidden, `<html lang="en">`)
+}

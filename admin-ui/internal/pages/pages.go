@@ -1,0 +1,186 @@
+// Package pages answers the requests of the browser with HTML. It gets all data from the settings API.
+package pages
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"path"
+
+	adminui "github.com/Scrollout/scrollout-f2/admin-ui"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/apiclient"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/login"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
+)
+
+// Parts are what the pages need.
+type Parts struct {
+	Logger   *slog.Logger
+	Sessions *session.Sessions
+	Login    *login.Login
+	API      *apiclient.Client
+	// Issuer is the address of the identity provider. The forms for login and logout go there.
+	Issuer string
+}
+
+// Pages has all pages of the admin UI.
+type Pages struct {
+	logger    *slog.Logger
+	sessions  *session.Sessions
+	api       *apiclient.Client
+	templates templateSet
+}
+
+// New reads all templates and texts, so a fault in them stops the start.
+func New(parts Parts) (http.Handler, error) {
+	known, err := loadTexts()
+	if err != nil {
+		return nil, err
+	}
+	templates, err := loadTemplates(known)
+	if err != nil {
+		return nil, err
+	}
+	p := &Pages{logger: parts.Logger, sessions: parts.Sessions, api: parts.API, templates: templates}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { redirect(w, r, "/domains") })
+	mux.HandleFunc("GET /login", p.loginPage)
+	mux.HandleFunc("POST /login", parts.Login.Start)
+	mux.HandleFunc("GET /login/callback", parts.Login.Callback)
+	mux.HandleFunc("POST /logout", parts.Login.Logout)
+	mux.HandleFunc("GET /domains", p.open(session.Use, p.list))
+	mux.HandleFunc("GET /domains/new", p.open(session.Use, p.newForm))
+	mux.HandleFunc("POST /domains/new", p.open(session.Use, p.add))
+	mux.HandleFunc("GET /domains/{domain}", p.open(session.Use, p.changeForm))
+	mux.HandleFunc("POST /domains/{domain}", p.open(session.Use, p.change))
+	mux.HandleFunc("GET /domains/{domain}/changes/{revision}", p.open(session.Use, p.changePage))
+	mux.HandleFunc("GET /domains/{domain}/changes/{revision}/result", p.open(session.Watch, p.result))
+	for _, name := range []string{"tokens.css", "app.css", "result.js"} {
+		mux.HandleFunc("GET /static/"+name, staticFile)
+	}
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		p.showMessage(w, r, http.StatusNotFound, "", textKey("notFound.title"), textKey("notFound.text"))
+	})
+	refuse := func(w http.ResponseWriter, r *http.Request) {
+		p.showMessage(w, r, http.StatusForbidden, "", textKey("wrongOrigin.title"), textKey("wrongOrigin.text"))
+	}
+	return protect(parts.Logger, parts.Issuer, refuse, mux), nil
+}
+
+// staticFile sends a file of the program. A new version of the program can change it, so the browser asks each time.
+func staticFile(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-cache")
+	http.ServeFileFS(w, r, adminui.Files, "static/"+path.Base(r.URL.Path))
+}
+
+// loginReasons are the texts for each reason in the address of the login page. It ignores any other text there.
+var loginReasons = map[login.Reason]textKey{
+	login.ReasonFailed:       textKey("login.failed"),
+	login.ReasonProviderAway: textKey("login.providerAway"),
+	login.ReasonUnavailable:  textKey("login.unavailable"),
+	login.ReasonEnded:        textKey("login.sessionEnded"),
+	login.ReasonOnlyHere:     textKey("login.onlyHere"),
+}
+
+func (p *Pages) loginPage(w http.ResponseWriter, r *http.Request) {
+	reason := loginReasons[login.Reason(r.URL.Query().Get("reason"))]
+	p.show(w, r, http.StatusOK, "login", view{Title: textKey("login.title"), Body: struct{ Reason textKey }{reason}})
+}
+
+// visit is one request of an administrator.
+type visit struct {
+	w       http.ResponseWriter
+	r       *http.Request
+	purpose session.Purpose
+	account store.Account
+	token   string
+}
+
+// open lets only administrators through. It asks the settings API for the role at each request (FR-005, FR-006).
+func (p *Pages) open(purpose session.Purpose, next func(visit)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		v := visit{w: w, r: r, purpose: purpose}
+		id := session.IDOf(r)
+		if id == "" {
+			p.toLogin(v, "no login", "/login")
+			return
+		}
+		opened, err := p.sessions.Open(r.Context(), id, purpose)
+		switch {
+		case errors.Is(err, session.ErrEnded):
+			p.toLogin(v, "session ended", login.Address(login.ReasonEnded))
+			return
+		case errors.Is(err, session.ErrProviderIsAway):
+			p.logger.WarnContext(r.Context(), "no new token", slog.Any("error", err))
+			p.showMessage(w, r, http.StatusServiceUnavailable, "", textKey("providerAway.title"), textKey("providerAway.text"))
+			return
+		case err != nil:
+			p.unavailable(v, err)
+			return
+		}
+		v.account, v.token = opened.Account, opened.Tokens.Access
+		if _, err := p.api.GetCurrentUser(r.Context(), v.token); err != nil {
+			p.fail(v, err)
+			return
+		}
+		next(v)
+	}
+}
+
+// toLogin refuses the request. The script of a page gets no other page, because it would show it as the result.
+func (p *Pages) toLogin(v visit, reason, address string) {
+	p.logRefusal(v, reason)
+	if v.purpose == session.Watch {
+		v.w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	redirect(v.w, v.r, address)
+}
+
+func (p *Pages) logRefusal(v visit, reason string) {
+	platform.LogEvent(v.r, p.logger, slog.LevelWarn, platform.EventRequestRefused,
+		slog.String("reason", reason), slog.String("account", v.account.Subject))
+}
+
+// fail shows the page for an error of the settings API that no form can show.
+func (p *Pages) fail(v visit, err error) {
+	switch problemType(err) {
+	case apiclient.TypeUnauthenticated:
+		// The API does not take this token any more, so the session has no use.
+		if _, endErr := p.sessions.End(v.r.Context(), session.IDOf(v.r)); endErr == nil {
+			platform.LogEvent(v.r, p.logger, slog.LevelInfo, platform.EventSessionEnded,
+				slog.String("reason", "token refused by the settings API"), slog.String("account", v.account.Subject))
+		}
+		p.toLogin(v, "token refused by the settings API", login.Address(login.ReasonEnded))
+	case apiclient.TypeRoleMissing:
+		p.logRefusal(v, "role missing")
+		p.showMessage(v.w, v.r, http.StatusForbidden, v.account.Name, textKey("roleMissing.title"), textKey("roleMissing.text"))
+	case apiclient.TypeNotFound:
+		p.notFound(v)
+	default:
+		p.unavailable(v, err)
+	}
+}
+
+func (p *Pages) notFound(v visit) {
+	p.showMessage(v.w, v.r, http.StatusNotFound, v.account.Name, textKey("notFound.title"), textKey("notFound.text"))
+}
+
+func (p *Pages) unavailable(v visit, err error) {
+	p.logger.WarnContext(v.r.Context(), "a page is not available", slog.Any("error", err))
+	p.showMessage(v.w, v.r, http.StatusServiceUnavailable, v.account.Name, textKey("unavailable.title"), textKey("unavailable.text"))
+}
+
+// problemType is empty if the error is no answer of the settings API.
+func problemType(err error) string {
+	if problem, found := errors.AsType[*apiclient.Problem](err); found {
+		return problem.Type
+	}
+	return ""
+}
+
+func redirect(w http.ResponseWriter, r *http.Request, target string) {
+	http.Redirect(w, r, target, http.StatusSeeOther)
+}

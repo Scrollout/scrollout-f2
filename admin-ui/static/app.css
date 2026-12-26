@@ -1,0 +1,264 @@
+/* Look of all pages. Each colour, space and size comes from tokens.css. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--color-background);
+  color: var(--color-text);
+  font-family: var(--font-family);
+  font-size: var(--font-size-body);
+  line-height: 1.5;
+  /* A long domain name or address must not make the page wider than the screen. */
+  overflow-wrap: anywhere;
+}
+
+h1 {
+  margin: 0 0 var(--space-4);
+  font-size: var(--font-size-page);
+  line-height: 1.25;
+}
+
+h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-title);
+  line-height: 1.25;
+}
+
+p {
+  margin: 0 0 var(--space-3);
+}
+
+a {
+  color: var(--color-accent);
+}
+
+:focus-visible {
+  outline: var(--focus-width) solid var(--color-accent);
+  outline-offset: var(--focus-width);
+}
+
+.skip {
+  position: absolute;
+  inset-inline-start: var(--space-3);
+  inset-block-start: -10rem;
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-background);
+}
+
+.skip:focus {
+  inset-block-start: var(--space-2);
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+  padding: var(--space-3);
+  background: var(--color-surface);
+  border-block-end: var(--border-width) solid var(--color-border);
+}
+
+.product {
+  font-weight: 600;
+}
+
+.person {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  margin-inline-start: auto;
+}
+
+main {
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-3) var(--space-6);
+}
+
+main:focus {
+  outline: none;
+}
+
+.button {
+  display: inline-block;
+  min-block-size: 2.75rem;
+  padding: var(--space-2) var(--space-4);
+  background: var(--color-accent);
+  border: var(--border-width) solid var(--color-accent);
+  border-radius: var(--radius);
+  color: var(--color-on-accent);
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button-quiet {
+  padding: var(--space-2) var(--space-3);
+  background: transparent;
+  color: var(--color-accent);
+}
+
+.panel,
+.summary {
+  max-width: 40rem;
+  margin: 0 0 var(--space-5);
+  padding: var(--space-4);
+  background: var(--color-surface);
+  border-radius: var(--radius);
+}
+
+.summary {
+  border: var(--focus-width) solid var(--color-error);
+}
+
+.summary ul {
+  margin: 0;
+  padding-inline-start: var(--space-4);
+}
+
+.summary a {
+  color: var(--color-error);
+}
+
+.field {
+  margin: 0 0 var(--space-4);
+}
+
+.label {
+  display: block;
+  font-weight: 600;
+}
+
+.help {
+  margin: 0 0 var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.error {
+  margin: 0 0 var(--space-2);
+  color: var(--color-error);
+  font-weight: 600;
+}
+
+.input {
+  inline-size: 100%;
+  min-block-size: 2.75rem;
+  padding: var(--space-2);
+  background: var(--color-background);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.input[readonly] {
+  background: var(--color-surface);
+  border-style: dashed;
+}
+
+.input[aria-invalid="true"] {
+  border: var(--focus-width) solid var(--color-error);
+}
+
+.table {
+  inline-size: 100%;
+  margin: var(--space-4) 0 0;
+  border-collapse: collapse;
+}
+
+.table caption {
+  margin: 0 0 var(--space-2);
+  color: var(--color-text-muted);
+  text-align: start;
+}
+
+.table th,
+.table td {
+  padding: var(--space-2) var(--space-3);
+  border-block-end: var(--border-width) solid var(--color-border);
+  text-align: start;
+  vertical-align: top;
+}
+
+.table thead th {
+  background: var(--color-surface);
+}
+
+/* Only a narrow screen shows the label of a cell, because the table then has no head. */
+.cell-label {
+  display: none;
+}
+
+.result {
+  font-weight: 600;
+}
+
+.result-applied {
+  color: var(--color-success);
+}
+
+.result-failed {
+  color: var(--color-error);
+}
+
+.result-waiting {
+  color: var(--color-waiting);
+}
+
+/* Each domain becomes a block, so nothing scrolls sideways (WCAG 1.4.10). */
+@media (width < 40rem) {
+  .person {
+    margin-inline-start: 0;
+  }
+
+  .table,
+  .table caption,
+  .table tbody,
+  .table tr,
+  .table th,
+  .table td {
+    display: block;
+  }
+
+  .table thead {
+    display: none;
+  }
+
+  .table tr {
+    margin: 0 0 var(--space-3);
+    padding: var(--space-3);
+    background: var(--color-surface);
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius);
+  }
+
+  .table th,
+  .table td {
+    padding: var(--space-1) 0;
+    border: 0;
+  }
+
+  .cell-label {
+    display: inline;
+    color: var(--color-text-muted);
+    font-weight: 400;
+  }
+}
+
+/* The colours of the system replace the tokens. A border keeps the shape of a button. */
+@media (forced-colors: active) {
+  .panel {
+    border: var(--border-width) solid CanvasText;
+  }
+
+  .button {
+    border-color: ButtonText;
+  }
+}

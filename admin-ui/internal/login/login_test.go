@@ -1,0 +1,380 @@
+package login_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/login"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/login/logintest"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store/storetest"
+)
+
+const address = "https://admin.example"
+
+type system struct {
+	provider *logintest.Provider
+	client   *login.Provider
+	database *storetest.Database
+	sessions *session.Sessions
+	login    *login.Login
+	log      *bytes.Buffer
+}
+
+func newSystem(t *testing.T) *system {
+	t.Helper()
+	s := &system{provider: logintest.New(t), database: storetest.New(t), log: &bytes.Buffer{}}
+	s.client = login.NewProvider(login.Settings{
+		Issuer: s.provider.Issuer, ClientID: logintest.ClientID, ClientSecret: logintest.ClientSecret,
+		Scopes: []string{"openid", "profile"}, Address: address,
+	})
+	data := s.database.Open(t)
+	logger := platform.NewLogger(s.log, "admin-ui", slog.LevelInfo)
+	sessions, err := session.New(logger, data, s.client, bytes.Repeat([]byte{7}, 32))
+	noError(t, err)
+	s.sessions, s.login = sessions, login.New(logger, data, sessions, s.client)
+	return s
+}
+
+func noError(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func equal(t *testing.T, what string, got, want any) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%s = %+v, want %+v", what, got, want)
+	}
+}
+
+func send(handler http.HandlerFunc, method, target string, cookies ...*http.Cookie) *http.Response {
+	r := httptest.NewRequest(method, target, http.NoBody)
+	r.Header.Set("X-Forwarded-For", "192.0.2.7")
+	for _, cookie := range cookies {
+		r.AddCookie(cookie)
+	}
+	w := httptest.NewRecorder()
+	handler(w, r)
+	return w.Result()
+}
+
+// cookie gives the cookie that the answer sets. An answer that deletes it gives a negative MaxAge.
+func cookie(t *testing.T, answer *http.Response, name string) *http.Cookie {
+	t.Helper()
+	for _, found := range answer.Cookies() {
+		if found.Name == name {
+			// Contract of the admin UI, table "Protection".
+			if !found.Secure || !found.HttpOnly || found.SameSite != http.SameSiteLaxMode || found.Path != "/" || found.Domain != "" {
+				t.Errorf("got the cookie %s", found)
+			}
+			return found
+		}
+	}
+	return nil
+}
+
+func redirect(t *testing.T, answer *http.Response) string {
+	t.Helper()
+	equal(t, "status", answer.StatusCode, http.StatusSeeOther)
+	return answer.Header.Get("Location")
+}
+
+// start begins a login. It gives the address of the provider and the cookie of this browser.
+func (s *system) start(t *testing.T) (string, *http.Cookie) {
+	t.Helper()
+	answer := send(s.login.Start, http.MethodPost, "/login")
+	target := redirect(t, answer)
+	browser := cookie(t, answer, "__Host-login")
+	if browser == nil {
+		t.Fatal("no cookie for the login")
+	}
+	return target, browser
+}
+
+func (s *system) callback(query url.Values, cookies ...*http.Cookie) *http.Response {
+	return send(s.login.Callback, http.MethodGet, "/login/callback?"+query.Encode(), cookies...)
+}
+
+// logIn does a complete login and gives the cookie of the session.
+func (s *system) logIn(t *testing.T, cookies ...*http.Cookie) *http.Cookie {
+	t.Helper()
+	target, browser := s.start(t)
+	answer := s.callback(s.provider.Approve(t, target), append(cookies, browser)...)
+	equal(t, "address after the login", redirect(t, answer), "/domains")
+	if left := cookie(t, answer, "__Host-login"); left == nil || left.MaxAge >= 0 {
+		t.Error("the cookie of the login is still there")
+	}
+	found := cookie(t, answer, "__Host-session")
+	if found == nil {
+		t.Fatal("no cookie for the session")
+	}
+	return found
+}
+
+func (s *system) isOpen(t *testing.T, id string) bool {
+	t.Helper()
+	_, err := s.sessions.Open(t.Context(), id, session.Use)
+	if err != nil && !errors.Is(err, session.ErrEnded) {
+		t.Fatal(err)
+	}
+	return err == nil
+}
+
+// event checks the last line of this event in the log.
+func (s *system) event(t *testing.T, name string, want map[string]string) {
+	t.Helper()
+	var last map[string]any
+	for text := range strings.Lines(s.log.String()) {
+		var line map[string]any
+		noError(t, json.Unmarshal([]byte(text), &line))
+		if line["msg"] == name {
+			last = line
+		}
+	}
+	if last == nil {
+		t.Fatalf("no line for %s in %s", name, s.log)
+	}
+	for key, value := range want {
+		equal(t, name+", "+key, last[key], any(value))
+	}
+}
+
+func TestLogin(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	target, _ := s.start(t)
+	parsed, err := url.Parse(target)
+	noError(t, err)
+	equal(t, "address of the provider", target[:len(s.provider.Issuer)+6], s.provider.Issuer+"/auth?")
+	equal(t, "redirect", parsed.Query().Get("redirect_uri"), address+"/login/callback")
+	equal(t, "scope", parsed.Query().Get("scope"), "openid profile")
+
+	id := s.logIn(t).Value
+	opened, err := s.sessions.Open(t.Context(), id, session.Use)
+	noError(t, err)
+	equal(t, "account", opened.Account, store.Account{Issuer: s.provider.Issuer, Subject: "7", Name: "A Person"})
+	if left := time.Until(opened.Tokens.Expires); left < 4*time.Minute || left > 5*time.Minute {
+		t.Errorf("the access token ends in %s", left)
+	}
+	s.event(t, "login", map[string]string{"result": "success", "account": "7", "sourceAddress": "192.0.2.7"})
+}
+
+func TestTheNameOfAnAccount(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	for _, step := range []struct{ without, want string }{{"name", "person"}, {"preferred_username", "7"}} {
+		s.provider.Claim(step.without, nil)
+		opened, err := s.sessions.Open(t.Context(), s.logIn(t).Value, session.Use)
+		noError(t, err)
+		equal(t, "name without "+step.without, opened.Account.Name, step.want)
+	}
+}
+
+func TestEachLoginStartsANewSession(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	first := s.logIn(t)
+	second := s.logIn(t, first)
+	equal(t, "same ID", first.Value == second.Value, false)
+	equal(t, "old session", s.isOpen(t, first.Value), false)
+	equal(t, "new session", s.isOpen(t, second.Value), true)
+	s.event(t, "sessionEnded", map[string]string{"account": "7", "reason": "new login"})
+}
+
+func TestWrongAnswersOfALogin(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		// before changes the provider, and change the answer and the cookies of the browser.
+		before func(*logintest.Provider)
+		change func(query url.Values, cookies []*http.Cookie) []*http.Cookie
+		reason login.Reason
+	}{
+		"no cookie":     {change: func(_ url.Values, _ []*http.Cookie) []*http.Cookie { return nil }, reason: login.ReasonFailed},
+		"no state":      {change: func(q url.Values, c []*http.Cookie) []*http.Cookie { q.Del("state"); return c }, reason: login.ReasonFailed},
+		"another state": {change: func(q url.Values, c []*http.Cookie) []*http.Cookie { q.Set("state", "x"); return c }, reason: login.ReasonFailed},
+		"another browser": {change: func(_ url.Values, _ []*http.Cookie) []*http.Cookie {
+			return []*http.Cookie{session.NewCookie("__Host-login", "x", 0)}
+		}, reason: login.ReasonFailed},
+		"no code":        {change: func(q url.Values, c []*http.Cookie) []*http.Cookie { q.Del("code"); return c }, reason: login.ReasonFailed},
+		"another code":   {change: func(q url.Values, c []*http.Cookie) []*http.Cookie { q.Set("code", "x"); return c }, reason: login.ReasonFailed},
+		"another issuer": {change: func(q url.Values, c []*http.Cookie) []*http.Cookie { q.Set("iss", "https://other.example"); return c }, reason: login.ReasonFailed},
+		"error": {change: func(q url.Values, c []*http.Cookie) []*http.Cookie {
+			q.Set("error", "access_denied")
+			return c
+		}, reason: login.ReasonFailed},
+		"wrong nonce":    {before: func(p *logintest.Provider) { p.Claim("nonce", "x") }, reason: login.ReasonFailed},
+		"no nonce":       {before: func(p *logintest.Provider) { p.Claim("nonce", nil) }, reason: login.ReasonFailed},
+		"other audience": {before: func(p *logintest.Provider) { p.Claim("aud", "other") }, reason: login.ReasonFailed},
+		"old token":      {before: func(p *logintest.Provider) { p.Claim("exp", 1) }, reason: login.ReasonFailed},
+		"no answer":      {before: func(p *logintest.Provider) { p.Away.Store(true) }, reason: login.ReasonProviderAway},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSystem(t)
+			target, browser := s.start(t)
+			query, cookies := s.provider.Approve(t, target), []*http.Cookie{browser}
+			secrets := []string{query.Get("code"), query.Get("state")}
+			if test.before != nil {
+				test.before(s.provider)
+			}
+			if test.change != nil {
+				cookies = test.change(query, cookies)
+			}
+			answer := s.callback(query, cookies...)
+			equal(t, "address", redirect(t, answer), "/login?reason="+string(test.reason))
+			if cookie(t, answer, "__Host-session") != nil {
+				t.Error("the answer starts a session")
+			}
+			s.event(t, "login", map[string]string{"result": "failure", "sourceAddress": "192.0.2.7"})
+			for _, secret := range secrets {
+				if strings.Contains(s.log.String(), secret) {
+					t.Error("the log has the code or the state")
+				}
+			}
+		})
+	}
+}
+
+func TestAnAnswerWorksOnce(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	target, browser := s.start(t)
+	query := s.provider.Approve(t, target)
+	equal(t, "first use", redirect(t, s.callback(query, browser)), "/domains")
+	equal(t, "second use", redirect(t, s.callback(query, browser)), "/login?reason="+string(login.ReasonFailed))
+	s.event(t, "login", map[string]string{"result": "failure"})
+}
+
+func TestALoginWithoutTheProvider(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.Away.Store(true)
+	answer := send(s.login.Start, http.MethodPost, "/login")
+	equal(t, "address", redirect(t, answer), "/login?reason="+string(login.ReasonProviderAway))
+	s.provider.Away.Store(false)
+	s.logIn(t)
+}
+
+func TestALoginWithoutTheDatabase(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	target, browser := s.start(t)
+	query := s.provider.Approve(t, target)
+	noError(t, s.database.Drop(t.Context()))
+	equal(t, "start", redirect(t, send(s.login.Start, http.MethodPost, "/login")), "/login?reason="+string(login.ReasonUnavailable))
+	equal(t, "answer", redirect(t, s.callback(query, browser)), "/login?reason="+string(login.ReasonUnavailable))
+	s.event(t, "login", map[string]string{"result": "failure"})
+}
+
+func TestLogout(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	browser := s.logIn(t)
+	opened, err := s.sessions.Open(t.Context(), browser.Value, session.Use)
+	noError(t, err)
+	answer := send(s.login.Logout, http.MethodPost, "/logout", browser)
+	target, err := url.Parse(redirect(t, answer))
+	noError(t, err)
+	equal(t, "address", target.Scheme+"://"+target.Host+target.Path, s.provider.Issuer+"/logout")
+	equal(t, "query", target.Query(), url.Values{
+		"id_token_hint": {opened.Tokens.ID}, "client_id": {logintest.ClientID}, "post_logout_redirect_uri": {address + "/login"},
+	})
+	if left := cookie(t, answer, "__Host-session"); left == nil || left.MaxAge >= 0 {
+		t.Error("the cookie is still there")
+	}
+	equal(t, "session", s.isOpen(t, browser.Value), false)
+	s.event(t, "logout", map[string]string{"account": "7", "reason": "requested by the person"})
+	if strings.Contains(s.log.String(), "eyJ") || strings.Contains(s.log.String(), browser.Value) {
+		t.Error("the log has a token or a cookie")
+	}
+	equal(t, "second logout", redirect(t, send(s.login.Logout, http.MethodPost, "/logout", browser)), "/login")
+	equal(t, "logout without a cookie", redirect(t, send(s.login.Logout, http.MethodPost, "/logout")), "/login")
+}
+
+func TestALogoutThatTheProviderDoesNotOffer(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.NoLogout.Store(true)
+	browser := s.logIn(t)
+	equal(t, "address", redirect(t, send(s.login.Logout, http.MethodPost, "/logout", browser)), "/login?reason="+string(login.ReasonOnlyHere))
+	equal(t, "session", s.isOpen(t, browser.Value), false)
+}
+
+func TestRefresh(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	person := store.Account{Issuer: s.provider.Issuer, Subject: "7"}
+	old := session.Tokens{Refresh: "refresh", ID: "old"}
+	got, err := s.client.Refresh(t.Context(), person, old)
+	noError(t, err)
+	if !strings.HasPrefix(got.Access, "access-") || !strings.HasPrefix(got.Refresh, "refresh-") || got.ID == "old" || time.Until(got.Expires) < 4*time.Minute {
+		t.Errorf("got the tokens %+v", got)
+	}
+
+	refused := func(what string, account store.Account, tokens session.Tokens) {
+		t.Helper()
+		if _, err := s.client.Refresh(t.Context(), account, tokens); !errors.Is(err, session.ErrRefused) {
+			t.Errorf("%s: got the error %v, want ErrRefused", what, err)
+		}
+	}
+	refused("tokens of another person", store.Account{Issuer: s.provider.Issuer, Subject: "8"}, old)
+	refused("no refresh token", person, session.Tokens{})
+	calls := s.provider.Calls()
+	s.provider.Removed.Store(true)
+	refused("removed account", person, old)
+	equal(t, "calls for one refresh", s.provider.Calls()-calls, 1)
+
+	s.provider.Removed.Store(false)
+	s.provider.Away.Store(true)
+	if _, err := s.client.Refresh(t.Context(), person, old); err == nil || errors.Is(err, session.ErrRefused) {
+		t.Errorf("no answer: got the error %v", err)
+	}
+}
+
+// A wrong client secret is a fault of the site. It must not end the sessions of all people.
+func TestAWrongSecretEndsNoSession(t *testing.T) {
+	t.Parallel()
+	provider := logintest.New(t)
+	client := login.NewProvider(login.Settings{Issuer: provider.Issuer, ClientID: logintest.ClientID, ClientSecret: "wrong", Address: address})
+	_, err := client.Refresh(t.Context(), store.Account{Subject: "7"}, session.Tokens{Refresh: "refresh"})
+	if err == nil || errors.Is(err, session.ErrRefused) {
+		t.Errorf("got the error %v", err)
+	}
+}
+
+// Without the circuit breaker, each request waits for the time limit of a provider that does not answer.
+func TestTheCircuitBreakerOpens(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	person, old := store.Account{Subject: "7"}, session.Tokens{Refresh: "refresh"}
+	_, err := s.client.Refresh(t.Context(), person, old)
+	noError(t, err)
+	s.provider.Away.Store(true)
+	before := s.provider.Calls()
+	for range 10 {
+		if _, err = s.client.Refresh(t.Context(), person, old); err == nil {
+			t.Error("got no error")
+		}
+	}
+	s.provider.Away.Store(false)
+	_, err = s.client.Refresh(t.Context(), person, old)
+	if err == nil || errors.Is(err, session.ErrRefused) {
+		t.Errorf("open circuit breaker: got the error %v", err)
+	}
+	equal(t, "calls while the circuit breaker is open", s.provider.Calls(), before)
+}

@@ -1,0 +1,30 @@
+package store
+
+import (
+	"context"
+
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store/queries"
+)
+
+// AddLoginAttempt also deletes the expired ones.
+func (s *Store) AddLoginAttempt(ctx context.Context, state Hash, attempt LoginAttempt) error {
+	return s.transaction(ctx, state, func(q *queries.Queries) error {
+		if err := q.DeleteExpiredLoginAttempts(ctx); err != nil {
+			return err
+		}
+		return q.InsertLoginAttempt(ctx, queries.InsertLoginAttemptParams{
+			StateHash: state[:], Nonce: attempt.Nonce, CodeVerifier: attempt.CodeVerifier,
+		})
+	})
+}
+
+// TakeLoginAttempt gives an attempt once. After that, or after 10 minutes, it is ErrNotFound.
+func (s *Store) TakeLoginAttempt(ctx context.Context, state Hash) (LoginAttempt, error) {
+	var attempt LoginAttempt
+	err := s.transaction(ctx, state, func(q *queries.Queries) error {
+		row, err := q.TakeLoginAttempt(ctx, state[:])
+		attempt = LoginAttempt{Nonce: row.Nonce, CodeVerifier: row.CodeVerifier}
+		return notFound(err)
+	})
+	return attempt, err
+}
