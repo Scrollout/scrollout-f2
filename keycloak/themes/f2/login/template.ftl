@@ -11,7 +11,7 @@
     <div class="${properties.kcInputGroup}">
       <div class="${properties.kcInputGroupItemClass} ${properties.kcFill}">
         <span class="${properties.kcInputClass} ${properties.kcFormReadOnlyClass}">
-          <input id="kc-attempted-username" aria-label="${label?trim}" value="${auth.attemptedUsername}" readonly>
+          <input id="kc-attempted-username" aria-label="<#compress>${label}</#compress>" value="${auth.attemptedUsername}" readonly>
         </span>
       </div>
       <div class="${properties.kcInputGroupItemClass}">
