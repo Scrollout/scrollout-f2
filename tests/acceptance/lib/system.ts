@@ -9,6 +9,8 @@ export const system = {
   adminHost: "admin.f2.test",
   apiHost: "api.f2.test",
   loginHost: "login.f2.test",
+  /** The tests connect from this address, so the logs show it as the source. */
+  runnerAddress: "172.30.43.40",
 } as const;
 
 export type TestClient = "client-1" | "client-2";

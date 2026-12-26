@@ -5,11 +5,21 @@ import type { Page } from "@playwright/test";
 import { nextCode, type Account } from "./accounts.ts";
 import { system } from "./system.ts";
 
+/** Fills the first page of the provider. */
+export async function fillPassword(page: Page, account: Account, password = account.password): Promise<void> {
+  await page.getByLabel("Username").fill(account.name);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign In" }).click();
+}
+
 /** Fills the pages of the provider: password, then the one-time code. At the first login, it sets up the code. */
 export async function fillLogin(page: Page, account: Account): Promise<void> {
-  await page.getByLabel("Username").fill(account.name);
-  await page.getByLabel("Password", { exact: true }).fill(account.password);
-  await page.getByRole("button", { name: "Sign In" }).click();
+  await fillPassword(page, account);
+  await fillCode(page, account);
+}
+
+/** Fills the page for the one-time code. At the first login, it sets up the code. */
+export async function fillCode(page: Page, account: Account): Promise<void> {
   if (account.oneTimeSecret === undefined) {
     account.oneTimeSecret = await page.locator("#totpSecret").inputValue();
     await page.getByLabel("Device Name").fill("acceptance test");
@@ -19,7 +29,38 @@ export async function fillLogin(page: Page, account: Account): Promise<void> {
 }
 
 const client = "settings-api-client";
-const endpoint = `https://${system.loginHost}/realms/f2/protocol/openid-connect`;
+export const endpoint = `https://${system.loginHost}/realms/f2/protocol/openid-connect`;
+
+export function challengeOf(verifier: string): string {
+  return createHash("sha256").update(verifier).digest("base64url");
+}
+
+/** The address that a program opens in the browser. A parameter with an empty value is left out. */
+export function authorizationUrl(redirect: string, changes: Readonly<Record<string, string>> = {}): string {
+  const query = new URLSearchParams({
+    client_id: client,
+    response_type: "code",
+    scope: "openid",
+    redirect_uri: redirect,
+    state: randomBytes(16).toString("base64url"),
+    code_challenge: challengeOf(randomBytes(32).toString("base64url")),
+    code_challenge_method: "S256",
+    ...changes,
+  });
+  for (const [name, value] of Object.entries(changes)) {
+    if (value === "") {
+      query.delete(name);
+    }
+  }
+  return `${endpoint}/auth?${query.toString()}`;
+}
+
+/** The answer of the provider to a program, before it asks for its token. */
+export interface Grant {
+  readonly redirect: string;
+  readonly code: string;
+  readonly verifier: string;
+}
 
 /** Waits on this machine for the answer of the provider, as a command-line program does (RFC 8252). */
 async function listen(): Promise<{ redirect: string; code: Promise<string> }> {
@@ -47,36 +88,37 @@ async function listen(): Promise<{ redirect: string; code: Promise<string> }> {
   return { redirect: `http://127.0.0.1:${port}/callback`, code: answer.promise };
 }
 
-/** Gets an access token for the settings API through the browser, as a script of an administrator does. */
-export async function apiToken(page: Page, account: Account): Promise<string> {
+/** Logs in for `settings-api-client` through the browser. `fill` fills the pages for the password and the code. */
+export async function authorize(page: Page, account: Account, fill = fillLogin): Promise<Grant> {
   const { redirect, code } = await listen();
   const verifier = randomBytes(32).toString("base64url");
-  const query = new URLSearchParams({
-    client_id: client,
-    response_type: "code",
-    scope: "openid",
-    redirect_uri: redirect,
-    state: randomBytes(16).toString("base64url"),
-    code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-    code_challenge_method: "S256",
-  });
-  await page.goto(`${endpoint}/auth?${query.toString()}`);
-  await fillLogin(page, account);
+  await page.goto(authorizationUrl(redirect, { code_challenge: challengeOf(verifier) }));
+  await fill(page, account);
   const consent = page.getByRole("button", { name: "Yes" });
   await consent.or(page.getByText("You can close this page.")).waitFor();
   if (await consent.isVisible()) {
     await consent.click();
   }
-  const answer = await fetch(`${endpoint}/token`, {
+  return { redirect, code: await code, verifier };
+}
+
+/** Asks for the tokens of a login. */
+export async function exchange(grant: Grant): Promise<Response> {
+  return await fetch(`${endpoint}/token`, {
     method: "POST",
     body: new URLSearchParams({
       grant_type: "authorization_code",
       client_id: client,
-      code: await code,
-      redirect_uri: redirect,
-      code_verifier: verifier,
+      code: grant.code,
+      redirect_uri: grant.redirect,
+      code_verifier: grant.verifier,
     }),
   });
+}
+
+/** Gets an access token for the settings API through the browser, as a script of an administrator does. */
+export async function apiToken(page: Page, account: Account): Promise<string> {
+  const answer = await exchange(await authorize(page, account));
   if (!answer.ok) {
     throw new Error(`no token: ${answer.status} ${await answer.text()}`);
   }

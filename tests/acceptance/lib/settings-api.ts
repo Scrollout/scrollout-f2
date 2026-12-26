@@ -1,6 +1,6 @@
 import { createAccount } from "./accounts.ts";
 import { apiToken } from "./login.ts";
-import { chromium } from "@playwright/test";
+import { chromium, expect } from "@playwright/test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { system } from "./system.ts";
 
@@ -9,11 +9,25 @@ export interface DomainSettings {
   readonly spamLevel: 1 | 5 | 10;
 }
 
+/** The record of a change: who, what and when. Format: settings-api.openapi.yaml. */
 export interface Change {
   readonly revision: number;
+  readonly changedAt: string;
+  readonly actor: { readonly issuer: string; readonly subject: string; readonly name: string };
   readonly domain: string;
+  readonly action: "add" | "change";
+  readonly oldValues?: DomainSettings;
+  readonly newValues: DomainSettings;
   readonly result: "waiting" | "applied" | "failed";
   readonly reason?: string;
+  readonly finishedAt?: string;
+}
+
+interface CallOptions {
+  readonly headers?: Record<string, string>;
+  readonly body?: unknown;
+  /** Sent as it is, also if it is not JSON. */
+  readonly rawBody?: string;
 }
 
 /** Calls the settings API as a script of an administrator does. */
@@ -24,11 +38,12 @@ export class SettingsApi {
     this.#token = token;
   }
 
-  async call(method: string, path: string, options: { headers?: Record<string, string>; body?: unknown } = {}): Promise<Response> {
+  async call(method: string, path: string, options: CallOptions = {}): Promise<Response> {
+    const body = options.rawBody ?? (options.body === undefined ? undefined : JSON.stringify(options.body));
     return await fetch(`https://${system.apiHost}${path}`, {
       method,
       headers: { authorization: `Bearer ${this.#token}`, "content-type": "application/json", ...options.headers },
-      ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+      ...(body === undefined ? {} : { body }),
     });
   }
 
@@ -46,6 +61,13 @@ export class SettingsApi {
       throw new Error(`${domain}: ${change.result} ${change.reason ?? ""}`);
     }
     return change;
+  }
+
+  /** The records of all changes to a domain, newest first. */
+  async changes(domain: string): Promise<Change[]> {
+    const answer = await this.call("GET", `/changes?domain=${encodeURIComponent(domain)}`);
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- settings-api.openapi.yaml.
+    return ((await answer.json()) as { changes: Change[] }).changes;
   }
 
   /** Waits for the result of a change, at most 10 seconds. */
@@ -74,4 +96,15 @@ export async function administratorApi(): Promise<SettingsApi> {
   } finally {
     await browser.close();
   }
+}
+
+/** settings-api.openapi.yaml: each error has the format of RFC 9457. */
+export async function expectProblem(answer: Response, status: number, type: string): Promise<Record<string, unknown>> {
+  expect(answer.status).toBe(status);
+  expect(answer.headers.get("content-type")).toMatch(/^application\/problem\+json\b/u);
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the checks below read it.
+  const problem = (await answer.json()) as Record<string, unknown>;
+  expect(problem).toMatchObject({ type: `/problems/${type}`, status });
+  expect(problem["title"]).toEqual(expect.stringMatching(/\S/u));
+  return problem;
 }
