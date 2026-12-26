@@ -1,0 +1,15 @@
+# Values of the local test system.
+addresses:
+  mail: 172.30.25.10
+  admin: 172.30.43.10
+
+hosts:
+  mail: mx.f2.test
+  admin: admin.f2.test
+  api: api.f2.test
+  login: login.f2.test
+
+mailServers: [f2]
+
+keycloak:
+  enabled: true

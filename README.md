@@ -1,8 +1,41 @@
 # Scrollout F2
 
-Scrollout F2 is an email gateway.
+> **For test systems only.** This version has no malware scan and no sender authentication. Do not use it to protect real mailboxes.
 
-There is no release yet.
+Scrollout F2 is an email gateway. There is no release yet.
+
+## Needs
+
+- Linux with Docker, Docker Compose and `make`.
+- All other tools run in containers with fixed versions.
+
+## Commands
+
+| Command | Effect |
+|---|---|
+| `make start` | Builds and starts the complete system on this machine |
+| `make stop` | Stops the system and keeps all data |
+| `make remove` | Stops the system and deletes all data. It asks first. |
+| `make check` | Runs static analysis, contract checks and the fast tests |
+| `make acceptance` | Runs all acceptance tests. `PART=<name>` runs one part. |
+| `make send TO=<address> MESSAGE=<name>` | Sends one test message |
+
+A command that has no function yet ends with an error.
+
+## Directories
+
+| Directory | Content |
+|---|---|
+| `contracts/` | HTTP contracts: TypeSpec sources and the OpenAPI files made from them |
+| `config-api/` | Settings API and the worker that applies changes |
+| `smtp-access/` | Answers the mail server and the filter with the settings in use |
+| `admin-ui/` | Web pages for the administrator |
+| `mta-in/` | Mail server (Postfix) |
+| `content-filter/` | Filter (Rspamd) |
+| `keycloak/` | Realm and login pages of the optional identity provider |
+| `deploy/` | Helm chart, platform versions and the local test system |
+| `tools/` | Fixed versions of the Go tools |
+| `tests/acceptance/` | Tests of the complete system |
 
 ## License
 

@@ -1,0 +1,5 @@
+app:
+  # Signers that the policies may approve.
+  approveSignerNames:
+    - issuers.cert-manager.io/*
+    - clusterissuers.cert-manager.io/*

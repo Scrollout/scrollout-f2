@@ -1,0 +1,64 @@
+{{- $labels := include "f2.labels" . }}
+{{- $image := required "Set images.smtp-access" (index .Values.images "smtp-access") }}
+{{- include "f2.localVolumes" (dict "context" . "name" "settings-copy" "claim" "settings-copy-smtp-access" "size" "1Gi") }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: smtp-access
+  labels: {{- $labels | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: smtp-access
+  labels: {{- $labels | nindent 4 }}
+spec:
+  selector: { app: smtp-access }
+  ports:
+    - { name: tcp-policy, port: 10031 }
+    - { name: tcp-socketmap, port: 10032 }
+    - { name: http-messages, port: 8080 }
+    - { name: http-state, port: 8081 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: smtp-access
+  labels: {{- $labels | nindent 4 }}
+spec:
+  serviceName: smtp-access
+  replicas: {{ len .Values.mailServers }}
+  selector: {{- include "f2.pods" "smtp-access" | nindent 4 }}
+  template:
+    metadata:
+      labels:
+        app: smtp-access
+        {{- $labels | nindent 8 }}
+    spec:
+      serviceAccountName: smtp-access
+      automountServiceAccountToken: false
+      securityContext: {{- include "f2.podSecurity" . | nindent 8 }}
+      tolerations: {{- include "f2.mailTolerations" . | nindent 8 }}
+      containers:
+        - name: smtp-access
+          image: {{ $image }}
+          env:
+            - { name: F2_SETTINGS_SOURCE, value: "http://config-read.{{ .Release.Namespace }}.svc:8081" }
+            - { name: F2_SETTINGS_FOLDER, value: /settings }
+          readinessProbe: { httpGet: { path: /readyz, port: 8082 }, periodSeconds: 2 }
+          # Postfix waits up to 100 s for a frozen process, so Kubernetes replaces it earlier.
+          # A frozen process does not react to a normal stop.
+          livenessProbe: { httpGet: { path: /healthz, port: 8082 }, periodSeconds: 3, timeoutSeconds: 1, failureThreshold: 3, terminationGracePeriodSeconds: 1 }
+          securityContext: {{- include "f2.containerSecurity" . | nindent 12 }}
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+            limits: { memory: 512Mi }
+          volumeMounts: [{ name: settings-copy, mountPath: /settings }]
+  volumeClaimTemplates:
+    - metadata: { name: settings-copy }
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: f2-local
+        resources: { requests: { storage: 1Gi } }

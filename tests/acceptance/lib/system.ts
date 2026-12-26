@@ -1,0 +1,143 @@
+import { execFile } from "node:child_process";
+
+/** Addresses and names of the local test system. They match deploy/local/. */
+export const system = {
+  mailAddress: "172.30.25.10",
+  adminAddress: "172.30.43.10",
+  podNetwork: "10.42.0.0/16",
+  serviceNetwork: "10.43.0.0/16",
+  adminHost: "admin.f2.test",
+  apiHost: "api.f2.test",
+  loginHost: "login.f2.test",
+} as const;
+
+export type TestClient = "client-1" | "client-2";
+
+/** Containers of deploy/local/compose.yaml. */
+export type Container = TestClient | "node" | "next-hop-1" | "next-hop-2" | "next-hop-plain" | "outside-mail";
+
+/** Parts of F2 that a test can stop, freeze or restart. */
+export type Part =
+  | "admin-ui"
+  | "config-read"
+  | "config-write"
+  | "config-worker"
+  | "content-filter"
+  | "keycloak"
+  | "mta-in"
+  | "postgresql"
+  | "smtp-access";
+
+const statefulParts: ReadonlySet<Part> = new Set<Part>(["mta-in", "smtp-access", "postgresql"]);
+
+interface RunOptions {
+  readonly input?: string;
+  /** Milliseconds. */
+  readonly timeout?: number;
+}
+
+/** Runs a program of the test runner and gives its output. It throws if the program fails. */
+export async function run(program: string, args: readonly string[], options: RunOptions = {}): Promise<string> {
+  const { promise, resolve, reject } = Promise.withResolvers<string>();
+  const child = execFile(
+    program,
+    [...args],
+    { maxBuffer: 64 * 1024 * 1024, timeout: options.timeout ?? 60_000 },
+    (error, stdout, stderr) => {
+      if (error === null) {
+        resolve(stdout);
+      } else {
+        reject(new Error(`${program} ${args.join(" ")}\n${stdout}${stderr}`, { cause: error }));
+      }
+    },
+  );
+  child.stdin?.end(options.input ?? "");
+  return await promise;
+}
+
+/** Runs a program in a container of the local system. */
+export async function runIn(
+  container: Container,
+  command: readonly string[],
+  options: RunOptions = {},
+): Promise<string> {
+  return await run("docker", ["exec", "--interactive", `f2-${container}-1`, ...command], options);
+}
+
+export async function kubectl(args: readonly string[], options: RunOptions = {}): Promise<string> {
+  return await run("kubectl", ["--namespace", "f2", ...args], options);
+}
+
+function workload(part: Part): string {
+  return `${statefulParts.has(part) ? "statefulset" : "deployment"}/${part}`;
+}
+
+/** Stops a part and waits until its pod is gone. */
+export async function stopPart(part: Part): Promise<void> {
+  await kubectl(["scale", workload(part), "--replicas=0"]);
+  await kubectl(["wait", "--for=delete", "pod", "--selector", `app=${part}`, "--timeout=60s"], { timeout: 70_000 });
+}
+
+/** Starts a part and waits until it is ready. */
+export async function startPart(part: Part): Promise<void> {
+  await kubectl(["scale", workload(part), "--replicas=1"]);
+  await waitForPart(part);
+}
+
+/** Replaces the pod of a part and waits until the new one is ready. */
+export async function restartPart(part: Part): Promise<void> {
+  await kubectl(["rollout", "restart", workload(part)]);
+  await waitForPart(part);
+}
+
+export async function waitForPart(part: Part): Promise<void> {
+  await kubectl(["rollout", "status", workload(part), "--timeout=120s"], { timeout: 130_000 });
+}
+
+/** Process IDs of a part on the node. */
+async function processesOf(part: Part): Promise<string[]> {
+  const ids = await kubectl([
+    "get",
+    "pods",
+    "--selector",
+    `app=${part}`,
+    "--output",
+    "jsonpath={.items[*].metadata.uid}",
+  ]);
+  const patterns = ids
+    .split(" ")
+    .filter((id) => id !== "")
+    .map((id) => id.replaceAll("-", "[-_]"));
+  if (patterns.length === 0) {
+    throw new Error(`${part} has no pod`);
+  }
+  const script = `grep -lE '${patterns.join("|")}' /proc/[0-9]*/cgroup 2>/dev/null | cut -d/ -f3`;
+  const output = await runIn("node", ["sh", "-c", script]);
+  return output.split("\n").filter((id) => id !== "");
+}
+
+/** Freezes each process of a part: it keeps its connections, but answers nothing. */
+export async function freezePart(part: Part): Promise<void> {
+  await runIn("node", ["kill", "-STOP", ...(await processesOf(part))]);
+}
+
+/** Ends the freeze. A process that Kubernetes replaced in the meantime is not frozen. */
+export async function thawPart(part: Part): Promise<void> {
+  await runIn("node", ["kill", "-CONT", ...(await processesOf(part))]);
+}
+
+/** Start time of each container of F2, to show that nothing restarted. */
+export async function startTimes(): Promise<string> {
+  return await kubectl([
+    "get",
+    "pods",
+    "--output",
+    'jsonpath={range .items[*]}{.metadata.name}{" "}{.status.containerStatuses[*].state.running.startedAt}{"\\n"}{end}',
+  ]);
+}
+
+/** Value of a Secret. A test never prints it. */
+export async function readSecret(name: string, key: string): Promise<string> {
+  const encoded = await kubectl(["get", "secret", name, "--output", `jsonpath={.data.${key}}`]);
+  return Buffer.from(encoded, "base64").toString("utf8");
+}

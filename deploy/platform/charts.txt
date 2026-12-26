@@ -1,0 +1,9 @@
+# release                 namespace             chart                                                      version   SHA-256 of the chart
+istio-base                istio-system          https://blob.istio.io/istio-release/charts/base            1.32.2    0f03833c6bc321914a79f65a252f55c73b8e7ed8989d785bed863f9634a14a90
+istiod                    istio-system          https://blob.istio.io/istio-release/charts/istiod          1.32.2    a9dac4cecc539a40783b896ddca99f91de4293215a18ecab29aa09c64381c3c5
+istio-cni                 istio-system          https://blob.istio.io/istio-release/charts/cni             1.32.2    9cee366a57150eaddd86c48f78382f54ace408aeb6a846bff531de7aaafd2932
+ztunnel                   istio-system          https://blob.istio.io/istio-release/charts/ztunnel         1.32.2    bc9409fec307c9adda8b1c33aa5f7aa20b1d711a2b623969a119915851602239
+cert-manager              cert-manager          oci://quay.io/jetstack/charts/cert-manager                 v1.22.0   32282a777ad6a5719960dc9792877520bfa209dd5344e27f642860f28bd19301
+cert-manager-csi-driver   cert-manager          oci://quay.io/jetstack/charts/cert-manager-csi-driver      v0.16.1   6cf4bc1ec33b0c0890aa54beca14242dececfec23714f3ad19d5289deb96a6a9
+approver-policy           cert-manager          oci://quay.io/jetstack/charts/cert-manager-approver-policy v0.29.0   26ed4380e709a6e0ef87bd9a5e4633806f66bc39896977143be17e2e4aa9d766
+envoy-gateway             envoy-gateway-system  oci://docker.io/envoyproxy/gateway-helm                    v1.10.1   dfbd40989c21e3a75434e45c5bbf0ecd4cdf5a05443861eaa4f1d80782cc3148

@@ -1,0 +1,11 @@
+Dockerfile
+.dockerignore
+**/*_test.go
+**/testdata/
+node_modules/
+package.json
+package-lock.json
+tsconfig.json
+.stylelintrc.json
+.env*
+*.log

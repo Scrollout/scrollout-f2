@@ -1,0 +1,128 @@
+package policy
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions"
+	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions/revisionstest"
+)
+
+func newPolicy(t *testing.T) (*Policy, *revisionstest.Settings) {
+	t.Helper()
+	settings := &revisionstest.Settings{}
+	return New(slog.New(slog.DiscardHandler), settings), settings
+}
+
+func ask(t *testing.T, p *Policy, text string) string {
+	t.Helper()
+	answer, err := p.Answer(t.Context(), bufio.NewReader(strings.NewReader(text)))
+	if err != nil {
+		return err.Error()
+	}
+	action, complete := strings.CutSuffix(strings.TrimPrefix(string(answer), "action="), "\n\n")
+	if !complete {
+		t.Errorf("answer %q has no end", answer)
+	}
+	return action
+}
+
+func recipient(instance, address string) string {
+	return fmt.Sprintf("request=smtpd_access_policy\nprotocol_state=RCPT\nsender=a=b@x\nrecipient=%s\ninstance=%s\nclient_address=192.0.2.1\n\n", address, instance)
+}
+
+func expect(t *testing.T, name, got, want string) {
+	t.Helper()
+	if got != want {
+		t.Errorf("%s: %q, want %q", name, got, want)
+	}
+}
+
+func TestAMessageKeepsItsRevisionAndItsDomain(t *testing.T) {
+	t.Parallel()
+	p, settings := newPolicy(t)
+	expect(t, "no settings yet", ask(t, p, recipient("0", "u@a.example")), tryAgain)
+	settings.Use(t, 7, "a.example", "b.example")
+	expect(t, "first recipient", ask(t, p, recipient("1", "u@A.Example")), "PREPEND X-F2-Revision: 7")
+	settings.Use(t, 8, "b.example", "c.example")
+	expect(t, "second recipient, after a change", ask(t, p, recipient("1", "v@a.example")), accept)
+	expect(t, "other domain", ask(t, p, recipient("1", "v@b.example")), otherDomain)
+	expect(t, "domain of a newer revision", ask(t, p, recipient("1", "v@c.example")), notHosted)
+	expect(t, "next message", ask(t, p, recipient("2", "v@a.example")), notHosted)
+	expect(t, "its hosted recipient", ask(t, p, recipient("2", "v@c.example")), "PREPEND X-F2-Revision: 8")
+	settings.Remove(7)
+	expect(t, "the revision failed", ask(t, p, recipient("1", "v@a.example")), tryAgain)
+}
+
+func TestOtherRequests(t *testing.T) {
+	t.Parallel()
+	p, settings := newPolicy(t)
+	settings.Use(t, 7, "a.example")
+	const start = "request=smtpd_access_policy\nprotocol_state=RCPT\n"
+	expect(t, "subdomain", ask(t, p, recipient("1", "u@x.a.example")), notHosted)
+	expect(t, "address without a domain", ask(t, p, recipient("1", "postmaster")), notHosted)
+	expect(t, "two @", ask(t, p, recipient("1", `"u@other.example"@a.example`)), "PREPEND X-F2-Revision: 7")
+	expect(t, "no instance", ask(t, p, start+"recipient=u@a.example\n\n"), tryAgain)
+	expect(t, "no recipient", ask(t, p, start+"instance=2\n\n"), tryAgain)
+	expect(t, "other kind", ask(t, p, "request=x\nprotocol_state=RCPT\ninstance=2\nrecipient=u@a.example\n\n"), tryAgain)
+	expect(t, "other state", ask(t, p, "request=smtpd_access_policy\nprotocol_state=DATA\ninstance=2\nrecipient=u@a.example\n\n"), accept)
+	expect(t, "end of the connection", ask(t, p, ""), io.EOF.Error())
+	expect(t, "half a line", ask(t, p, "request"), io.ErrUnexpectedEOF.Error())
+	expect(t, "no empty line", ask(t, p, start), io.ErrUnexpectedEOF.Error())
+	expect(t, "broken line", ask(t, p, "a\n\n"), `line "a" has no name`)
+	expect(t, "too large", ask(t, p, start+"x="+strings.Repeat("a", 64<<10)+"\n\n"), "the request is too large")
+	expect(t, "too many lines", ask(t, p, strings.Repeat("a=b\n", 20000)+"\n"), "the request is too large")
+}
+
+func TestMessagesAreForgotten(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := newMessages(revisions.MessageTime, 2)
+		m.add("1", message{})
+		time.Sleep(revisions.MessageTime / 2)
+		m.add("2", message{})
+		time.Sleep(revisions.MessageTime / 2)
+		_, first := m.find("1")
+		_, second := m.find("2")
+		if first || !second {
+			t.Errorf("after the time: %t %t", first, second)
+		}
+		m.add("3", message{})
+		m.add("4", message{})
+		if _, second = m.find("2"); second || len(m.known) != 2 || len(m.order) != 2 {
+			t.Errorf("over the limit: %d", len(m.known))
+		}
+	})
+}
+
+func FuzzReadRequest(f *testing.F) {
+	f.Add(recipient("1", "u@a.example"))
+	f.Add("a=\n\nb")
+	f.Fuzz(func(t *testing.T, text string) {
+		reader := bufio.NewReaderSize(strings.NewReader(text), 16)
+		got, err := readRequest(reader)
+		if err != nil {
+			if text != "" && errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Errorf("%q counts as an orderly end", text)
+			}
+			return
+		}
+		rest, _ := io.ReadAll(reader)
+		used := strings.TrimSuffix(text, string(rest))
+		if !strings.HasSuffix(used, "\n") || strings.Contains(strings.TrimSuffix(used, "\n"), "\n\n") {
+			t.Errorf("read %q", used)
+		}
+		values, _ := json.Marshal([]string{got.kind, got.state, got.instance, got.recipient, got.client})
+		if strings.Contains(string(values), `\n`) && !strings.Contains(used, `\n`) {
+			t.Errorf("a value has a line break: %s", values)
+		}
+	})
+}

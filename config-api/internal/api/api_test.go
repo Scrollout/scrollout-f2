@@ -1,0 +1,224 @@
+package api_test
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+
+	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
+	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
+)
+
+func TestOneDomainFromAddToApplied(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	stored := s.as(t, put("/domains/A.Example", goodBody, "If-None-Match", "*"))
+	expect(t, "add", stored, http.StatusAccepted, "")
+	equal(t, "domain", stored.body["domain"], any("a.example"))
+	equal(t, "next hop", fmt.Sprint(stored.body["newValues"]), "map[nextHop:mail.a.example spamLevel:5]")
+
+	location := stored.header.Get("Location")
+	equal(t, "result", s.as(t, get(location)).body["result"], any("waiting"))
+	_, err := s.worker.Publish(t.Context())
+	noError(t, err)
+	revision, err := domain.ParseRevisionNumber(strings.TrimPrefix(location, "/changes/"))
+	noError(t, err)
+	_, err = s.worker.StoreAnswer(t.Context(), store.Answer{Used: revision})
+	noError(t, err)
+	equal(t, "result", s.as(t, get(location)).body["result"], any("applied"))
+
+	found := s.as(t, get("/domains/a.example."))
+	expect(t, "get", found, http.StatusOK, "")
+	equal(t, "ETag", found.header.Get("ETag"), `"`+revision.String()+`"`)
+	expect(t, "change", s.as(t, put("/domains/a.example", goodBody, "If-Match", found.header.Get("ETag"))), http.StatusAccepted, "")
+	expect(t, "change with the old tag", s.as(t, put("/domains/a.example", goodBody, "If-Match", found.header.Get("ETag"))), http.StatusPreconditionFailed, "domain-changed")
+
+	equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 1)
+	equal(t, "number of changes", s.as(t, get("/changes?domain=a.example")).count(t, "changes"), 2)
+	equal(t, "one older change", s.as(t, get("/changes?domain=a.example&pageSize=1")).count(t, "changes"), 1)
+	equal(t, "name", s.as(t, get("/users/me")).body["name"], any("A Person"))
+}
+
+func TestAnswersToWrongRequests(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	expect(t, "add", s.as(t, put("/domains/a.example", goodBody, "If-None-Match", "*")), http.StatusAccepted, "")
+	large := `{"nextHop":"` + strings.Repeat("a", 20000) + `","spamLevel":5}`
+	withType := put("/domains/b.example", goodBody, "If-None-Match", "*")
+	withType.header["Content-Type"] = "text/plain"
+	both := put("/domains/a.example", goodBody, "If-None-Match", "*")
+	both.header["If-Match"] = `"1"`
+	tests := map[string]struct {
+		call    call
+		status  int
+		problem string
+	}{
+		"add an existing domain":    {put("/domains/a.example", goodBody, "If-None-Match", "*"), 412, "domain-exists"},
+		"change an absent domain":   {put("/domains/b.example", goodBody, "If-Match", `"1"`), 404, "not-found"},
+		"tag of another kind":       {put("/domains/a.example", goodBody, "If-Match", `"abc"`), 412, "domain-changed"},
+		"weak tag":                  {put("/domains/a.example", goodBody, "If-Match", `W/"1"`), 412, "domain-changed"},
+		"no precondition":           {put("/domains/a.example", goodBody, "X", ""), 428, "precondition-required"},
+		"both preconditions":        {both, 400, "malformed"},
+		"list of tags":              {put("/domains/a.example", goodBody, "If-Match", `"1", "2"`), 400, "malformed"},
+		"any tag":                   {put("/domains/a.example", goodBody, "If-Match", "*"), 400, "malformed"},
+		"tag without quotes":        {put("/domains/a.example", goodBody, "If-Match", "1"), 400, "malformed"},
+		"If-None-Match with a tag":  {put("/domains/a.example", goodBody, "If-None-Match", `"1"`), 400, "malformed"},
+		"no JSON":                   {put("/domains/b.example", "{", "If-None-Match", "*"), 400, "malformed"},
+		"a list":                    {put("/domains/b.example", "[]", "If-None-Match", "*"), 400, "malformed"},
+		"null":                      {put("/domains/b.example", "null", "If-None-Match", "*"), 400, "malformed"},
+		"two objects":               {put("/domains/b.example", goodBody+goodBody, "If-None-Match", "*"), 400, "malformed"},
+		"unknown field":             {put("/domains/b.example", `{"nextHop":"h","spamLevel":5,"x":1}`, "If-None-Match", "*"), 400, "malformed"},
+		"other case of a field":     {put("/domains/b.example", `{"NextHop":"h","spamLevel":5}`, "If-None-Match", "*"), 400, "malformed"},
+		"too large":                 {put("/domains/b.example", large, "If-None-Match", "*"), 413, "too-large"},
+		"other type of the body":    {withType, 415, "unsupported-media-type"},
+		"absent domain":             {get("/domains/b.example"), 404, "not-found"},
+		"no domain name":            {get("/domains/b"), 404, "not-found"},
+		"absent change":             {get("/changes/1"), 404, "not-found"},
+		"no revision number":        {get("/changes/x"), 404, "not-found"},
+		"changes without a domain":  {get("/changes"), 400, "malformed"},
+		"changes, page too large":   {get("/changes?domain=a.example&pageSize=101"), 400, "malformed"},
+		"changes, page without end": {get("/changes?domain=a.example&pageSize=x"), 400, "malformed"},
+		"changes before nothing":    {get("/changes?domain=a.example&before=0"), 400, "malformed"},
+		"unknown path":              {get("/x"), 404, "not-found"},
+		"unknown method":            {call{method: http.MethodDelete, path: "/domains/a.example"}, 405, "method-not-allowed"},
+	}
+	for name, test := range tests {
+		expect(t, name, s.as(t, test.call), test.status, test.problem)
+	}
+	equal(t, "number of changes", s.as(t, get("/changes?domain=a.example")).count(t, "changes"), 1)
+	equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 1)
+}
+
+func TestWrongValuesNameEachField(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	tests := map[string]struct {
+		domain, body, want string
+	}{
+		"domain":                      {"-a.example", goodBody, "domain not-a-domain-name"},
+		"next hop, not a name":        {"a.example", `{"nextHop":"a b","spamLevel":5}`, "nextHop not-a-next-hop"},
+		"next hop, port":              {"a.example", `{"nextHop":"h:0","spamLevel":5}`, "nextHop port-out-of-range"},
+		"next hop, gateway by name":   {"a.example", `{"nextHop":"mx.gateway.example","spamLevel":5}`, "nextHop is-the-gateway"},
+		"next hop, address of a pod":  {"a.example", `{"nextHop":"10.42.0.9","spamLevel":5}`, "nextHop is-the-gateway"},
+		"next hop, number":            {"a.example", `{"nextHop":7,"spamLevel":5}`, "nextHop not-a-next-hop"},
+		"next hop, null":              {"a.example", `{"nextHop":null,"spamLevel":5}`, "nextHop required"},
+		"next hop, empty":             {"a.example", `{"nextHop":"","spamLevel":5}`, "nextHop required"},
+		"next hop, absent":            {"a.example", `{"spamLevel":5}`, "nextHop required"},
+		"spam level, not offered":     {"a.example", `{"nextHop":"h","spamLevel":2}`, "spamLevel not-an-offered-level"},
+		"spam level, text":            {"a.example", `{"nextHop":"h","spamLevel":"high"}`, "spamLevel not-an-offered-level"},
+		"spam level, part":            {"a.example", `{"nextHop":"h","spamLevel":5.5}`, "spamLevel not-an-offered-level"},
+		"spam level, null":            {"a.example", `{"nextHop":"h","spamLevel":null}`, "spamLevel required"},
+		"spam level, absent":          {"a.example", `{"nextHop":"h"}`, "spamLevel required"},
+		"all fields at the same time": {"a", `{}`, "domain not-a-domain-name, nextHop required, spamLevel required"},
+	}
+	for name, test := range tests {
+		got := s.as(t, put("/domains/"+test.domain, test.body, "If-None-Match", "*"))
+		expect(t, name, got, http.StatusUnprocessableEntity, "invalid-values")
+		faults, _ := got.body["errors"].([]any)
+		texts := make([]string, 0, len(faults))
+		for _, fault := range faults {
+			fields, _ := fault.(map[string]any)
+			texts = append(texts, fmt.Sprint(fields["field"], " ", fields["code"]))
+			if fields["detail"] == "" {
+				t.Errorf("%s: no detail", name)
+			}
+		}
+		equal(t, name, strings.Join(texts, ", "), test.want)
+	}
+	equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 0)
+}
+
+func TestOnlyAdministratorsPass(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	other := newProvider(t)
+	bearer := func(changes map[string]any) string { return "Bearer " + s.provider.token(t, changes) }
+	tests := map[string]struct {
+		authorization string
+		status        int
+		problem       string
+	}{
+		"no token":                {"", 401, "unauthenticated"},
+		"other scheme":            {"Basic YTpi", 401, "unauthenticated"},
+		"no real token":           {"Bearer abc", 401, "unauthenticated"},
+		"expired":                 {bearer(map[string]any{"exp": time.Now().Add(-time.Minute).Unix()}), 401, "unauthenticated"},
+		"other audience":          {bearer(map[string]any{"aud": "admin-ui"}), 401, "unauthenticated"},
+		"no audience":             {bearer(map[string]any{"aud": nil}), 401, "unauthenticated"},
+		"other issuer":            {bearer(map[string]any{"iss": "https://other.example"}), 401, "unauthenticated"},
+		"key of another provider": {"Bearer " + sign(t, jose.RS256, other.key, s.provider.claims(nil)), 401, "unauthenticated"},
+		"symmetric key":           {"Bearer " + sign(t, jose.HS256, []byte(strings.Repeat("k", 32)), s.provider.claims(nil)), 401, "unauthenticated"},
+		"no role":                 {bearer(map[string]any{"roles": nil}), 403, "role-missing"},
+		"other role":              {bearer(map[string]any{"roles": []string{"administrator", "User"}}), 403, "role-missing"},
+		"role as one text":        {bearer(map[string]any{"roles": "Administrator"}), 200, ""},
+		"scheme in lower case":    {"bearer " + s.provider.token(t, nil), 200, ""},
+	}
+	for name, test := range tests {
+		sent := get("/domains")
+		sent.header = map[string]string{"Authorization": test.authorization, "X-Forwarded-For": "192.0.2.7"}
+		got := s.settings.send(t, sent)
+		expect(t, name, got, test.status, test.problem)
+		equal(t, name+", challenge", got.header.Get("WWW-Authenticate") != "", test.status == http.StatusUnauthorized)
+	}
+	sent := put("/domains/a.example", goodBody, "If-None-Match", "*")
+	expect(t, "change without a token", s.settings.send(t, sent), http.StatusUnauthorized, "unauthenticated")
+	sent.header["Authorization"] = bearer(map[string]any{"roles": nil})
+	expect(t, "change without the role", s.settings.send(t, sent), http.StatusForbidden, "role-missing")
+	equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 0)
+
+	log := s.log.String()
+	equal(t, "refusals in the log", strings.Count(log, `"msg":"requestRefused"`), 13)
+	for _, text := range []string{`"sourceAddress":"192.0.2.7"`, `"account":"7","caller":"admin-ui"`} {
+		if !strings.Contains(log, text) {
+			t.Errorf("the log does not have %s", text)
+		}
+	}
+	if strings.Contains(log, "eyJ") {
+		t.Error("the log has a token")
+	}
+}
+
+func TestProviderIsAway(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.away.Store(true)
+	expect(t, "before the first contact", s.as(t, get("/domains")), http.StatusServiceUnavailable, "unavailable")
+	s.provider.away.Store(false)
+	expect(t, "the provider is back", s.as(t, get("/domains")), http.StatusOK, "")
+	s.provider.away.Store(true)
+	expect(t, "known keys", s.as(t, get("/domains")), http.StatusOK, "")
+}
+
+func TestStoreIsAway(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	noError(t, s.database.Drop(t.Context()))
+	for _, sent := range []call{get("/domains"), get("/domains/a.example"), get("/changes/1"), put("/domains/a.example", goodBody, "If-None-Match", "*")} {
+		expect(t, sent.method+" "+sent.path, s.as(t, sent), http.StatusServiceUnavailable, "unavailable")
+	}
+	expect(t, "published list", s.published.send(t, get("/publishedRevisions")), http.StatusServiceUnavailable, "unavailable")
+}
+
+func TestPublishedRevisions(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	expect(t, "empty list", s.published.send(t, get("/publishedRevisions")), http.StatusOK, "")
+	stored := s.as(t, put("/domains/a.example", goodBody, "If-None-Match", "*"))
+	number := strings.TrimPrefix(stored.header.Get("Location"), "/changes/")
+	expect(t, "before the publication", s.published.send(t, get("/publishedRevisions/"+number)), http.StatusNotFound, "not-found")
+	_, err := s.worker.Publish(t.Context())
+	noError(t, err)
+
+	list := s.published.send(t, get("/publishedRevisions"))
+	equal(t, "revisions", list.count(t, "revisions"), 1)
+	again := get("/publishedRevisions")
+	again.header = map[string]string{"If-None-Match": list.header.Get("ETag")}
+	expect(t, "unchanged", s.published.send(t, again), http.StatusNotModified, "")
+	revision := s.published.send(t, get("/publishedRevisions/"+number))
+	expect(t, "revision", revision, http.StatusOK, "")
+	equal(t, "domains", revision.count(t, "domains"), 1)
+	expect(t, "no number", s.published.send(t, get("/publishedRevisions/x")), http.StatusNotFound, "not-found")
+}

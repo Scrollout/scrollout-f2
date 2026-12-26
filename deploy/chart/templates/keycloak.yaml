@@ -1,0 +1,93 @@
+{{- if .Values.keycloak.enabled }}
+{{- $labels := include "f2.labels" . }}
+{{- $database := printf "jdbc:postgresql://postgresql.%s.svc:5432/keycloak?sslmode=verify-full&sslrootcert=/certificates/ca.crt&sslcert=/certificates/tls.crt&sslkey=/certificates/tls.key" .Release.Namespace }}
+# The optional identity provider, for a site without an own one.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: keycloak
+  labels: {{- $labels | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  labels: {{- $labels | nindent 4 }}
+spec:
+  selector: { app: keycloak }
+  ports: [{ name: http, port: 8080 }]
+---
+{{ include "f2.adminRoute" (dict "context" . "name" "keycloak" "host" .Values.hosts.login "rules" (list (dict "service" "keycloak" "port" 8080))) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  labels: {{- $labels | nindent 4 }}
+spec:
+  replicas: 1
+  # Two versions of Keycloak must not use one database at the same time.
+  strategy: { type: Recreate }
+  selector: {{- include "f2.pods" "keycloak" | nindent 4 }}
+  template:
+    metadata:
+      labels:
+        app: keycloak
+        {{- $labels | nindent 8 }}
+    spec:
+      serviceAccountName: keycloak
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: keycloak
+          image: {{ required "Set images.keycloak" .Values.images.keycloak }}
+          env:
+            - { name: KC_HOSTNAME, value: "https://{{ .Values.hosts.login }}" }
+            # The admin proxy ends TLS. Keycloak takes the address of the client only from it.
+            - { name: KC_HTTP_ENABLED, value: "true" }
+            - { name: KC_PROXY_HEADERS, value: xforwarded }
+            - { name: KC_PROXY_TRUSTED_ADDRESSES, value: {{ .Values.networks.pods | quote }} }
+            - { name: KC_CACHE, value: local }
+            - { name: KC_DB_URL, value: {{ $database | quote }} }
+            - { name: KC_DB_USERNAME, value: keycloak }
+            - { name: KC_LOG_CONSOLE_OUTPUT, value: json }
+            # By default, only failed logins are visible.
+            - { name: KC_SPI_EVENTS_LISTENER__JBOSS_LOGGING__SUCCESS_LEVEL, value: info }
+            - { name: ADMIN_UI_URL, value: "https://{{ .Values.hosts.admin }}" }
+            - name: ADMIN_UI_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: admin-ui-client, key: secret } }
+            # Keycloak reads both only if it has no realm "master" yet.
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              valueFrom: { secretKeyRef: { name: keycloak-temporary-account, key: username } }
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: keycloak-temporary-account, key: password } }
+          ports: [{ containerPort: 8080 }, { containerPort: 9000 }]
+          startupProbe:
+            httpGet: { path: /health/started, port: 9000 }
+            periodSeconds: 2
+            failureThreshold: 150
+          readinessProbe:
+            httpGet: { path: /health/ready, port: 9000 }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health/live, port: 9000 }
+            periodSeconds: 10
+          securityContext: {{- include "f2.containerSecurity" . | nindent 12 }}
+          resources:
+            requests: { cpu: 100m, memory: 512Mi }
+            limits: { memory: 1Gi }
+          volumeMounts:
+            - { name: database-certificate, mountPath: /certificates, readOnly: true }
+            - { name: temporary, mountPath: /tmp }
+            - { name: temporary, mountPath: /opt/keycloak/data/tmp, subPath: keycloak }
+      volumes:
+        - {{- include "f2.databaseCertificate" (dict "role" "keycloak" "group" 1000) | nindent 10 }}
+        - name: temporary
+          emptyDir: {}
+{{- end }}

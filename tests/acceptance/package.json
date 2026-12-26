@@ -1,0 +1,18 @@
+{
+  "name": "f2-acceptance",
+  "private": true,
+  "type": "module",
+  "description": "Acceptance tests of Scrollout F2",
+  "scripts": {
+    "types": "tsc --noEmit",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.66.1",
+    "@types/node": "26.6.12",
+    "oxlint": "1.99.0",
+    "oxlint-tsgolint": "7.1.2000",
+    "typescript": "7.1.2"
+  }
+}

@@ -1,0 +1,58 @@
+{{- $labels := include "f2.labels" . }}
+{{- $image := required "Set images.content-filter" (index .Values.images "content-filter") }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: content-filter
+  labels: {{- $labels | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: content-filter
+  labels: {{- $labels | nindent 4 }}
+spec:
+  selector: { app: content-filter }
+  ports: [{ name: tcp-milter, port: 11332 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: content-filter
+  labels: {{- $labels | nindent 4 }}
+spec:
+  replicas: 1
+  selector: {{- include "f2.pods" "content-filter" | nindent 4 }}
+  template:
+    metadata:
+      labels:
+        app: content-filter
+        {{- $labels | nindent 8 }}
+    spec:
+      serviceAccountName: content-filter
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 11333
+        runAsGroup: 11333
+        fsGroup: 11333
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: content-filter
+          image: {{ $image }}
+          env:
+            # Rspamd has its own resolver, and needs the complete name.
+            - { name: RSPAMD_SMTP_ACCESS, value: smtp-access.{{ .Release.Namespace }}.svc.cluster.local }
+          # Rspamd logs each of these connections, so they are rare after the start.
+          startupProbe: { tcpSocket: { port: 11332 }, periodSeconds: 1, failureThreshold: 60 }
+          readinessProbe: { tcpSocket: { port: 11332 }, periodSeconds: 10 }
+          securityContext: {{- include "f2.containerSecurity" . | nindent 12 }}
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 1Gi }
+          volumeMounts:
+            - { name: work, mountPath: /var/lib/rspamd }
+            - { name: work, mountPath: /tmp, subPath: tmp }
+      volumes:
+        - { name: work, emptyDir: { sizeLimit: 1Gi } }

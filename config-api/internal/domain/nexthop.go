@@ -1,0 +1,120 @@
+package domain
+
+import (
+	"net"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// DefaultPort is the SMTP port. The text of a next hop leaves it out.
+const DefaultPort = 25
+
+// NextHop is the mail server that receives the mail of a domain.
+type NextHop struct {
+	host string
+	port uint16
+}
+
+// Host is a name in lower case, or an address without brackets.
+func (n NextHop) Host() string { return n.host }
+
+// Port is never 0.
+func (n NextHop) Port() uint16 { return n.port }
+
+func (n NextHop) String() string {
+	if n.port == DefaultPort {
+		return n.host
+	}
+	return net.JoinHostPort(n.host, strconv.Itoa(int(n.port)))
+}
+
+// Gateway has the names and addresses of the gateway itself. Mail to them would go in a circle.
+type Gateway struct {
+	// Names in lower case, without a final dot.
+	Names     []string
+	Addresses []netip.Addr
+	// Networks of the pods and services.
+	Networks []netip.Prefix
+}
+
+// ParseNextHop checks a host name, an IPv4 or an IPv6 address with an optional port. IPv6 with a port needs brackets.
+func ParseNextHop(text string, gateway Gateway) (NextHop, error) {
+	if text == "" {
+		return NextHop{}, FaultRequired
+	}
+	hostText, port, err := splitPort(text)
+	if err != nil {
+		return NextHop{}, err
+	}
+	if address, addressErr := netip.ParseAddr(hostText); addressErr == nil {
+		if address.Zone() != "" {
+			return NextHop{}, FaultNotANextHop
+		}
+		address = address.Unmap()
+		if gateway.hasAddress(address) {
+			return NextHop{}, FaultIsTheGateway
+		}
+		return NextHop{address.String(), port}, nil
+	}
+	name, valid := normalName(hostText)
+	if !valid {
+		return NextHop{}, FaultNotANextHop
+	}
+	if gateway.hasName(name) {
+		return NextHop{}, FaultIsTheGateway
+	}
+	return NextHop{name, port}, nil
+}
+
+// splitPort separates the port. An IPv6 address without brackets has no port.
+func splitPort(text string) (host string, port uint16, err error) {
+	inner, bracket := strings.CutPrefix(text, "[")
+	if bracket {
+		address, rest, closed := strings.Cut(inner, "]")
+		if !closed || !strings.Contains(address, ":") {
+			return "", 0, FaultNotANextHop
+		}
+		if rest == "" {
+			return address, DefaultPort, nil
+		}
+		digits, colon := strings.CutPrefix(rest, ":")
+		if !colon {
+			return "", 0, FaultNotANextHop
+		}
+		port, err = parsePort(digits)
+		return address, port, err
+	}
+	if strings.Count(text, ":") != 1 {
+		return text, DefaultPort, nil
+	}
+	host, digits, _ := strings.Cut(text, ":")
+	port, err = parsePort(digits)
+	return host, port, err
+}
+
+func parsePort(digits string) (uint16, error) {
+	if digits == "" || strings.Trim(digits, "0123456789") != "" {
+		return 0, FaultNotANextHop
+	}
+	port, err := strconv.ParseUint(digits, 10, 16)
+	if err != nil || port == 0 {
+		return 0, FaultPortOutOfRange
+	}
+	return uint16(port), nil
+}
+
+// hasAddress also covers each address that no other server can have.
+func (g Gateway) hasAddress(address netip.Addr) bool {
+	if address.IsLoopback() || address.IsUnspecified() || address.IsMulticast() || address.IsLinkLocalUnicast() {
+		return true
+	}
+	return slices.Contains(g.Addresses, address) ||
+		slices.ContainsFunc(g.Networks, func(network netip.Prefix) bool { return network.Contains(address) })
+}
+
+// hasName also covers the names that always mean the own machine (RFC 6761, section 6.3).
+func (g Gateway) hasName(name string) bool {
+	return name == "localhost" || strings.HasSuffix(name, ".localhost") || slices.Contains(g.Names, name)
+}

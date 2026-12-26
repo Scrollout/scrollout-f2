@@ -1,0 +1,186 @@
+{{/* Labels of each object. */}}
+{{- define "f2.labels" -}}
+app.kubernetes.io/part-of: scrollout-f2
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- end }}
+
+{{/* Selects the pods of one part: include "f2.pods" "mta-in" */}}
+{{- define "f2.pods" -}}
+matchLabels: { app: {{ . | quote }} }
+{{- end }}
+
+{{/* Selects the pods of one proxy: include "f2.proxyPods" "admin" */}}
+{{- define "f2.proxyPods" -}}
+namespaceSelector:
+  matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system }
+podSelector:
+  matchLabels: { gateway.envoyproxy.io/owning-gateway-name: {{ . | quote }} }
+{{- end }}
+
+{{/* A TCP port list for a NetworkPolicy. */}}
+{{- define "f2.tcpPorts" -}}
+{{- range . }}
+- { protocol: TCP, port: {{ . }} }
+{{- end }}
+{{- end }}
+
+{{/*
+The volume with the certificate for the login at PostgreSQL.
+The name in it is the service account, and the name of the database role.
+include "f2.databaseCertificate" (dict "role" "config-read" "group" 65532)
+*/}}
+{{- define "f2.databaseCertificate" -}}
+name: database-certificate
+csi:
+  driver: csi.cert-manager.io
+  readOnly: true
+  volumeAttributes:
+    csi.cert-manager.io/issuer-name: database-ca
+    csi.cert-manager.io/issuer-kind: Issuer
+    csi.cert-manager.io/common-name: {{ .role | quote }}
+    csi.cert-manager.io/duration: 24h
+    csi.cert-manager.io/key-usages: digital signature,client auth
+    csi.cert-manager.io/key-encoding: PKCS8
+    csi.cert-manager.io/fs-group: {{ .group | quote }}
+{{- end }}
+
+{{/* Security settings that each container of F2 has. */}}
+{{- define "f2.containerSecurity" -}}
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+capabilities: { drop: [ALL] }
+{{- end }}
+
+{{/*
+A route for one admin host. Only this template makes such routes, so each one sets HSTS.
+include "f2.adminRoute" (dict "context" . "name" "login" "host" "login.example" "rules" $rules)
+Each rule: service, port, and as an option methods.
+*/}}
+{{- define "f2.adminRoute" -}}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ .name }}
+  labels: {{- include "f2.labels" .context | nindent 4 }}
+spec:
+  parentRefs: [{ name: admin, sectionName: https }]
+  hostnames: [{{ .host | quote }}]
+  rules:
+    {{- range .rules }}
+    - filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set: [{ name: Strict-Transport-Security, value: max-age=31536000; includeSubDomains }]
+      backendRefs: [{ name: {{ .service }}, port: {{ .port }} }]
+      {{- with .methods }}
+      matches:
+        {{- range . }}
+        - method: {{ . }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+{{- end }}
+
+{{/* Gives one service account the right to use one policy. */}}
+{{- define "f2.certificatePolicyUse" -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .policy }}-use
+  labels: {{- include "f2.labels" .context | nindent 4 }}
+rules:
+  - apiGroups: [policy.cert-manager.io]
+    resources: [certificaterequestpolicies]
+    verbs: [use]
+    resourceNames: [{{ .policy }}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .policy }}-use
+  labels: {{- include "f2.labels" .context | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ .policy }}-use }
+subjects: [{ kind: ServiceAccount, name: {{ .account }}, namespace: {{ .namespace }} }]
+{{- end }}
+
+{{/* The login at PostgreSQL with the certificate: include "f2.databaseEnvironment" (dict "context" . "role" "config-read" "database" "settings") */}}
+{{- define "f2.databaseEnvironment" -}}
+- { name: PGHOST, value: postgresql.{{ .context.Release.Namespace }}.svc }
+- { name: PGDATABASE, value: {{ .database }} }
+- { name: PGUSER, value: {{ .role }} }
+- { name: PGSSLMODE, value: verify-full }
+- { name: PGSSLROOTCERT, value: /certificates/ca.crt }
+- { name: PGSSLCERT, value: /certificates/tls.crt }
+- { name: PGSSLKEY, value: /certificates/tls.key }
+{{- end }}
+
+{{/* Security settings of a pod with an own service. */}}
+{{- define "f2.podSecurity" -}}
+runAsNonRoot: true
+runAsUser: 65532
+runAsGroup: 65532
+fsGroup: 65532
+seccompProfile: { type: RuntimeDefault }
+{{- end }}
+
+{{/* The probes of an own service. */}}
+{{- define "f2.probes" -}}
+readinessProbe: { httpGet: { path: /readyz, port: 8082 }, periodSeconds: 2 }
+livenessProbe: { httpGet: { path: /healthz, port: 8082 }, periodSeconds: 10, timeoutSeconds: 2 }
+{{- end }}
+
+{{/* The address of the identity provider. Without an own one, a site uses the optional Keycloak. */}}
+{{- define "f2.issuer" -}}
+{{- if .Values.keycloak.enabled -}}
+https://{{ .Values.hosts.login }}/realms/f2
+{{- else -}}
+{{ required "Set identityProvider.issuer, or keycloak.enabled" .Values.identityProvider.issuer }}
+{{- end }}
+{{- end }}
+
+{{/* A pod reaches the admin hosts under their public names, through the admin proxy. */}}
+{{- define "f2.adminHosts" -}}
+- ip: {{ .Values.addresses.admin | quote }}
+  hostnames: {{ list .Values.hosts.api .Values.hosts.login | toJson }}
+{{- end }}
+
+{{/* The certificate of the test CA, without its key. Programs in Go add each file of SSL_CERT_DIR to the public CAs. */}}
+{{- define "f2.trustedCertificates" -}}
+name: trusted-certificates
+secret:
+  secretName: test-ca
+  items: [{ key: tls.crt, path: test-ca.crt }]
+{{- end }}
+
+{{/*
+One `local` volume on each mail server. The folder must exist there.
+include "f2.localVolumes" (dict "context" . "name" "settings-copy" "claim" "copy-smtp-access" "size" "1Gi")
+*/}}
+{{- define "f2.localVolumes" -}}
+{{- range $i, $server := .context.Values.mailServers }}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: f2-{{ $.name }}-{{ $i }}
+  labels: {{- include "f2.labels" $.context | nindent 4 }}
+  annotations: { helm.sh/resource-policy: keep }
+spec:
+  capacity: { storage: {{ $.size }} }
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: f2-local
+  claimRef: { namespace: {{ $.context.Release.Namespace }}, name: {{ $.claim }}-{{ $i }} }
+  local: { path: /var/lib/f2/{{ $.name }} }
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions: [{ key: kubernetes.io/hostname, operator: In, values: [{{ $server | quote }}] }]
+{{- end }}
+{{- end }}
+
+{{/* A mail pod stays on its server, also while the server is away. */}}
+{{- define "f2.mailTolerations" -}}
+- { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute }
+- { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute }
+{{- end }}

@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# Installs or updates Scrollout F2 on a Kubernetes cluster: install.sh <values file>...
+# Needs: helm, kubectl, and KUBECONFIG for the cluster. It asks no question.
+# A second run keeps all data, accounts and secrets.
+set -euo pipefail
+shopt -s inherit_errexit
+
+here=$(cd "$(dirname "$0")" && pwd)
+charts=${F2_CHART_CACHE:-$(mktemp -d)}
+namespace=f2
+
+values=()
+for file in "$@"; do values+=(--values "${file}"); done
+
+say() { echo "==> $*"; }
+
+# A stopped installation leaves a lock, and each later one would fail. Helm goes back to the release before it.
+end_interrupted() {
+  local release=$1 target=$2 state
+  state=$(helm status "${release}" --namespace "${target}" --output json 2>/dev/null | jq --raw-output .info.status) || return 0
+  case "${state}" in
+    pending-install) helm uninstall "${release}" --namespace "${target}" --wait >/dev/null ;;
+    pending-*) helm rollback "${release}" --namespace "${target}" >/dev/null ;;
+    *) return 0 ;;
+  esac
+  say "The last installation of ${release} did not end. It starts again."
+}
+
+# Creates a namespace if it does not exist.
+create_namespace() {
+  kubectl create namespace "$1" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+}
+
+# Downloads one platform chart, compares its checksum, and installs it.
+install_chart() {
+  local wanted=$1 release target chart version checksum file
+  read -r release target chart version checksum < <(grep -E "^${wanted} " "${here}/platform/charts.txt")
+  file="${charts}/$(basename "${chart}")-${version}.tgz"
+  if [[ ! -f "${file}" ]]; then
+    if [[ "${chart}" == oci://* ]]; then
+      helm pull "${chart}" --version "${version}" --destination "${charts}" >/dev/null 2>&1
+    else
+      helm pull "$(basename "${chart}")" --repo "$(dirname "${chart}")" --version "${version}" --destination "${charts}" >/dev/null
+    fi
+  fi
+  echo "${checksum}  ${file}" | sha256sum -c >/dev/null 2>&1 || {
+    echo "The chart ${chart} ${version} has a wrong checksum." >&2
+    return 1
+  }
+  end_interrupted "${release}" "${target}"
+  helm upgrade --install "${release}" "${file}" --namespace "${target}" \
+    --values "${here}/platform/values/${release}.yaml" --wait --timeout 10m >/dev/null
+  say "${release} ${version} is ready"
+}
+
+install_mesh() {
+  install_chart istio-base
+  install_chart istiod
+  install_chart istio-cni
+  install_chart ztunnel
+}
+
+install_certificates() {
+  install_chart cert-manager
+  install_chart cert-manager-csi-driver &
+  local driver=$!
+  install_chart approver-policy
+  wait "${driver}"
+}
+
+# The three groups do not depend on each other.
+install_platform() {
+  local pids=() pid
+  install_mesh & pids+=($!)
+  install_certificates & pids+=($!)
+  install_chart envoy-gateway & pids+=($!)
+  for pid in "${pids[@]}"; do wait "${pid}"; done
+}
+
+# Creates a Secret with a random value of 256 bits, only if it does not exist: <name> <key> [<more literals>]
+create_secret() {
+  local name=$1 key=$2
+  shift 2
+  if kubectl --namespace "${namespace}" get secret "${name}" >/dev/null 2>&1; then return; fi
+  # The value goes through a file descriptor, so no process list shows it.
+  kubectl --namespace "${namespace}" create secret generic "${name}" "$@" \
+    --from-file="${key}"=<(head -c 32 /dev/urandom | base64 | tr -d '\n') >/dev/null
+}
+
+create_missing_secrets() {
+  create_secret keycloak-temporary-account password --from-literal=username=temporary-admin
+  create_secret admin-ui-client secret
+  create_secret admin-ui-session-key key
+}
+
+create_namespace istio-system
+create_namespace cert-manager
+create_namespace envoy-gateway-system
+create_namespace "${namespace}"
+# The mesh encrypts the calls between all parts of F2.
+kubectl label namespace "${namespace}" istio.io/dataplane-mode=ambient --overwrite >/dev/null
+
+say "Installing the platform"
+install_platform
+create_missing_secrets
+
+say "Installing Scrollout F2"
+end_interrupted f2 "${namespace}"
+helm upgrade --install f2 "${here}/chart" --namespace "${namespace}" "${values[@]}" --wait --wait-for-jobs --timeout 10m >/dev/null
+kubectl --namespace "${namespace}" wait --for=condition=Programmed gateway --all --timeout=2m >/dev/null
+say "All parts are ready"
+
+value() { helm --namespace "${namespace}" get values f2 --all --output json | jq --raw-output "$1"; }
+
+# Keycloak has the account until a person deletes it.
+temporary_account_exists() {
+  local found
+  found=$(kubectl --namespace "${namespace}" exec postgresql-0 --container postgresql -- psql -qAt keycloak --command \
+    "select 1 from user_entity u join realm r on r.id = u.realm_id where r.name = 'master' and u.username = 'temporary-admin'")
+  [[ ${found} == 1 ]]
+}
+
+echo
+echo "Admin UI:      https://$(value .hosts.admin)"
+echo "Settings API:  https://$(value .hosts.api)"
+if [[ $(value .keycloak.enabled) == true ]]; then
+  echo "Keycloak:      https://$(value .hosts.login)/admin"
+  if temporary_account_exists; then
+    echo
+    echo "WARNING: The temporary account of Keycloak exists. Create a named account, then delete the temporary one."
+    echo "Show its name and password:"
+    echo "  ${F2_KUBECTL:-kubectl} --namespace ${namespace} get secret keycloak-temporary-account" \
+      "--output go-template='{{range .data}}{{base64decode .}} {{end}}'"
+  fi
+fi
+echo
+echo "WARNING: For test systems only. This version has no malware scan and no sender authentication."

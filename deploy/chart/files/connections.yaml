@@ -1,0 +1,36 @@
+# All connections between the parts of F2. What is not here is refused.
+# The NetworkPolicies and the rules of the mesh are made from this list.
+# Only the owner of a database, and its migration, connect to PostgreSQL.
+connections:
+  - { from: mta-in, to: smtp-access, ports: [10031, 10032] }
+  - { from: mta-in, to: content-filter, ports: [11332] }
+  - { from: content-filter, to: smtp-access, ports: [8080] }
+  - { from: config-worker, to: smtp-access, ports: [8081] }
+  - { from: smtp-access, to: config-read, ports: [8081] }
+  - { from: config-read, to: postgresql, ports: [5432] }
+  - { from: config-write, to: postgresql, ports: [5432] }
+  - { from: config-worker, to: postgresql, ports: [5432] }
+  - { from: config-migrate, to: postgresql, ports: [5432] }
+  - { from: admin-ui, to: postgresql, ports: [5432] }
+  - { from: admin-ui-migrate, to: postgresql, ports: [5432] }
+  - { from: keycloak, to: postgresql, ports: [5432] }
+
+# From a proxy to a part. The proxies are outside the mesh.
+fromProxy:
+  - { proxy: mail, to: mta-in, ports: [25] }
+  - { proxy: admin, to: admin-ui, ports: [8080] }
+  - { proxy: admin, to: config-read, ports: [8080] }
+  - { proxy: admin, to: config-write, ports: [8080] }
+  - { proxy: admin, to: keycloak, ports: [8080] }
+
+# To a public host name, through the admin proxy.
+toAdminProxy: [admin-ui, config-read, config-write]
+
+# Host names that the cluster DNS resolves.
+usesDns: [mta-in, content-filter, smtp-access, config-read, config-write, config-worker, config-migrate, admin-ui, admin-ui-migrate, keycloak]
+
+# To mail servers outside the cluster. A next hop can have each port.
+toMailServers: [mta-in]
+
+# To the Kubernetes API.
+toKubernetes: [config-worker]

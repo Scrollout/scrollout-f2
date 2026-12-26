@@ -1,0 +1,4 @@
+app:
+  driver:
+    # The service account of the pod asks for its certificate, not the driver.
+    useTokenRequest: true

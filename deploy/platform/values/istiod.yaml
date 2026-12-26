@@ -1,0 +1,6 @@
+profile: ambient
+autoscaleEnabled: false
+global:
+  platform: k3s
+resources:
+  requests: { cpu: 50m, memory: 128Mi }

@@ -1,0 +1,137 @@
+{{- $labels := include "f2.labels" . }}
+{{- /* Each role logs in at PostgreSQL with its own name. The role and the service account have the same name. */}}
+{{- $roles := list "config-read" "config-write" "config-worker" "config-migrate" "admin-ui" "admin-ui-migrate" "keycloak" }}
+{{- $database := printf "postgresql.%s.svc" .Release.Namespace }}
+# cert-manager creates the key of each CA once and keeps it. The test CA is only for test systems.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: self-signed
+  labels: {{- $labels | nindent 4 }}
+spec:
+  selfSigned: {}
+---
+apiVersion: policy.cert-manager.io/v1alpha1
+kind: CertificateRequestPolicy
+metadata:
+  name: f2-ca
+  labels: {{- $labels | nindent 4 }}
+spec:
+  allowed:
+    isCA: true
+    commonName: { value: "Scrollout F2 *", required: true }
+    usages: [cert sign, crl sign]
+  selector:
+    issuerRef: { name: self-signed, kind: Issuer, group: cert-manager.io }
+    namespace: { matchNames: [{{ .Release.Namespace }}] }
+---
+{{ include "f2.certificatePolicyUse" (dict "context" . "policy" "f2-ca" "account" "cert-manager" "namespace" "cert-manager") }}
+{{- range $name, $title := dict "test-ca" "Scrollout F2 test CA" "database-ca" "Scrollout F2 database CA" }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  secretName: {{ $name }}
+  isCA: true
+  commonName: {{ $title }}
+  issuerRef: { name: self-signed, kind: Issuer, group: cert-manager.io }
+  duration: 87600h
+  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Never }
+  usages: [cert sign, crl sign]
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ $name }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  ca: { secretName: {{ $name }} }
+{{- end }}
+---
+# The admin hosts. The admin proxy reads this Secret.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: admin-hosts
+  labels: {{- $labels | nindent 4 }}
+spec:
+  secretName: admin-hosts
+  dnsNames: {{ list .Values.hosts.admin .Values.hosts.api .Values.hosts.login | toJson }}
+  issuerRef: { name: test-ca, kind: Issuer, group: cert-manager.io }
+  duration: 2160h
+  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
+  usages: [digital signature, server auth]
+---
+apiVersion: policy.cert-manager.io/v1alpha1
+kind: CertificateRequestPolicy
+metadata:
+  name: f2-admin-hosts
+  labels: {{- $labels | nindent 4 }}
+spec:
+  allowed:
+    dnsNames: { values: {{ list .Values.hosts.admin .Values.hosts.api .Values.hosts.login | toJson }}, required: true }
+    usages: [digital signature, server auth]
+  constraints: { maxDuration: 2160h }
+  selector:
+    issuerRef: { name: test-ca, kind: Issuer, group: cert-manager.io }
+    namespace: { matchNames: [{{ .Release.Namespace }}] }
+---
+{{ include "f2.certificatePolicyUse" (dict "context" . "policy" "f2-admin-hosts" "account" "cert-manager" "namespace" "cert-manager") }}
+---
+apiVersion: policy.cert-manager.io/v1alpha1
+kind: CertificateRequestPolicy
+metadata:
+  name: f2-postgresql
+  labels: {{- $labels | nindent 4 }}
+spec:
+  allowed:
+    commonName: { value: postgresql, required: true }
+    dnsNames: { values: [{{ $database }}], required: true }
+    usages: [digital signature, server auth]
+  constraints: { maxDuration: 24h }
+  selector:
+    issuerRef: { name: database-ca, kind: Issuer, group: cert-manager.io }
+    namespace: { matchNames: [{{ .Release.Namespace }}] }
+---
+{{ include "f2.certificatePolicyUse" (dict "context" . "policy" "f2-postgresql" "account" "postgresql" "namespace" .Release.Namespace) }}
+{{- range $roles }}
+---
+apiVersion: policy.cert-manager.io/v1alpha1
+kind: CertificateRequestPolicy
+metadata:
+  name: f2-{{ . }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  allowed:
+    commonName: { value: {{ . }}, required: true }
+    usages: [digital signature, client auth]
+  constraints: { maxDuration: 24h }
+  selector:
+    issuerRef: { name: database-ca, kind: Issuer, group: cert-manager.io }
+    namespace: { matchNames: [{{ $.Release.Namespace }}] }
+---
+{{ include "f2.certificatePolicyUse" (dict "context" $ "policy" (printf "f2-%s" .) "account" . "namespace" $.Release.Namespace) }}
+{{- end }}
+---
+# A pod asks for its own certificate. It cannot read or approve one.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: request-certificates
+  labels: {{- $labels | nindent 4 }}
+rules:
+  - { apiGroups: [cert-manager.io], resources: [certificaterequests], verbs: [create] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: request-certificates
+  labels: {{- $labels | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: request-certificates }
+subjects:
+  {{- range concat $roles (list "postgresql" "mta-in") }}
+  - { kind: ServiceAccount, name: {{ . }}, namespace: {{ $.Release.Namespace }} }
+  {{- end }}

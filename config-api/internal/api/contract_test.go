@@ -1,0 +1,243 @@
+package api_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/getkin/kin-openapi/routers"
+	"github.com/getkin/kin-openapi/routers/gorillamux"
+	"github.com/go-jose/go-jose/v4"
+
+	"github.com/Scrollout/scrollout-f2/config-api/internal/api"
+	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
+	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
+	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
+	"github.com/Scrollout/scrollout-f2/config-api/internal/store/storetest"
+)
+
+// provider is an identity provider for one test. It signs real tokens.
+type provider struct {
+	server *httptest.Server
+	key    *rsa.PrivateKey
+	away   atomic.Bool
+}
+
+func newProvider(t *testing.T) *provider {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	noError(t, err)
+	p := &provider{key: key}
+	mux := http.NewServeMux()
+	write := func(w http.ResponseWriter, body any) {
+		if p.away.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(body)
+	}
+	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		write(w, map[string]any{
+			"issuer": p.server.URL, "jwks_uri": p.server.URL + "/keys", "authorization_endpoint": p.server.URL,
+			"token_endpoint": p.server.URL, "id_token_signing_alg_values_supported": []string{"RS256"},
+		})
+	})
+	mux.HandleFunc("GET /keys", func(w http.ResponseWriter, _ *http.Request) {
+		write(w, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: key.Public(), KeyID: "1", Algorithm: "RS256", Use: "sig"}}})
+	})
+	p.server = httptest.NewServer(mux)
+	t.Cleanup(p.server.Close)
+	return p
+}
+
+func sign(t *testing.T, algorithm jose.SignatureAlgorithm, key any, claims map[string]any) string {
+	t.Helper()
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: algorithm, Key: key}, (&jose.SignerOptions{}).WithHeader("kid", "1"))
+	noError(t, err)
+	payload, err := json.Marshal(claims)
+	noError(t, err)
+	signed, err := signer.Sign(payload)
+	noError(t, err)
+	token, err := signed.CompactSerialize()
+	noError(t, err)
+	return token
+}
+
+// claims are those of an administrator, with some changes. A nil value removes a claim.
+func (p *provider) claims(changes map[string]any) map[string]any {
+	claims := map[string]any{
+		"iss": p.server.URL, "sub": "7", "aud": "config-api", "azp": "admin-ui", "name": "A Person",
+		"iat": time.Now().Unix(), "exp": time.Now().Add(time.Minute).Unix(), "roles": []string{"Administrator"},
+	}
+	maps.Copy(claims, changes)
+	maps.DeleteFunc(claims, func(_ string, value any) bool { return value == nil })
+	return claims
+}
+
+func (p *provider) token(t *testing.T, changes map[string]any) string {
+	t.Helper()
+	return sign(t, jose.RS256, p.key, p.claims(changes))
+}
+
+func noError(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// system runs all handlers of config-api and checks each answer against its contract.
+type system struct {
+	provider  *provider
+	database  *storetest.Database
+	worker    *store.Store
+	log       *bytes.Buffer
+	settings  contract
+	published contract
+}
+
+type contract struct {
+	router routers.Router
+	// One handler for reads, one for all other methods, as the proxy sends them.
+	read, write http.Handler
+}
+
+func loadRouter(t *testing.T, file string) routers.Router {
+	t.Helper()
+	document, err := openapi3.NewLoader().LoadFromFile("../../../contracts/" + file)
+	noError(t, err)
+	noError(t, document.Validate(t.Context()))
+	document.Servers = nil
+	router, err := gorillamux.NewRouter(document)
+	noError(t, err)
+	return router
+}
+
+func newSystem(t *testing.T) *system {
+	t.Helper()
+	s := &system{provider: newProvider(t), database: storetest.New(t), log: &bytes.Buffer{}}
+	s.worker = s.database.Open(t, storetest.Worker)
+	logger := platform.NewLogger(s.log, "test", slog.LevelInfo)
+	tokens := api.NewTokens(api.TokenRules{Issuer: s.provider.server.URL, Audience: "config-api", RoleClaim: "roles", Role: "Administrator"})
+	gateway := domain.Gateway{Names: []string{"mx.gateway.example"}, Networks: []netip.Prefix{netip.MustParsePrefix("10.42.0.0/16")}}
+	reader := api.New(logger, s.database.Open(t, storetest.Reader), tokens, gateway)
+	writer := api.New(logger, s.database.Open(t, storetest.Writer), tokens, gateway)
+	s.settings = contract{loadRouter(t, "settings-api.openapi.yaml"), platform.Observe(logger, reader.Read()), platform.Observe(logger, writer.Write())}
+	s.published = contract{router: loadRouter(t, "published-revisions.openapi.yaml"), read: platform.Observe(logger, reader.Published())}
+	return s
+}
+
+type call struct {
+	method, path, body string
+	header             map[string]string
+}
+
+type answer struct {
+	status int
+	header http.Header
+	body   map[string]any
+}
+
+// count gives the length of a list.
+func (a answer) count(t *testing.T, field string) int {
+	t.Helper()
+	list, isList := a.body[field].([]any)
+	if !isList {
+		t.Errorf("%s is not a list: %v", field, a.body)
+	}
+	return len(list)
+}
+
+// send fails the test if the answer does not match the contract.
+func (c contract) send(t *testing.T, sent call) answer {
+	t.Helper()
+	request := httptest.NewRequestWithContext(t.Context(), sent.method, sent.path, strings.NewReader(sent.body))
+	if sent.body != "" {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	for name, value := range sent.header {
+		request.Header.Set(name, value)
+	}
+	handler := c.write
+	if sent.method == http.MethodGet {
+		handler = c.read
+	}
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	c.validate(t, request, recorder)
+	result := answer{status: recorder.Code, header: recorder.Header()}
+	if recorder.Body.Len() > 0 {
+		noError(t, json.Unmarshal(recorder.Body.Bytes(), &result.body))
+	}
+	return result
+}
+
+func (c contract) validate(t *testing.T, request *http.Request, recorder *httptest.ResponseRecorder) {
+	t.Helper()
+	// The router compares only path and method.
+	plain := &http.Request{Method: request.Method, URL: &url.URL{Path: request.URL.Path}, Header: request.Header}
+	route, parameters, err := c.router.FindRoute(plain)
+	if err != nil {
+		return // A path or method outside the contract. The test checks its answer itself.
+	}
+	err = openapi3filter.ValidateResponse(context.WithoutCancel(t.Context()), &openapi3filter.ResponseValidationInput{
+		RequestValidationInput: &openapi3filter.RequestValidationInput{Request: plain, PathParams: parameters, Route: route},
+		Status:                 recorder.Code,
+		Header:                 recorder.Header(),
+		Body:                   io.NopCloser(bytes.NewReader(recorder.Body.Bytes())),
+		Options:                &openapi3filter.Options{IncludeResponseStatus: true},
+	})
+	if err != nil {
+		t.Errorf("%s %s does not match the contract: %v", request.Method, request.URL.Path, err)
+	}
+}
+
+// as adds a token of an administrator.
+func (s *system) as(t *testing.T, sent call) answer {
+	t.Helper()
+	header := map[string]string{"Authorization": "Bearer " + s.provider.token(t, nil)}
+	maps.Copy(header, sent.header)
+	sent.header = header
+	return s.settings.send(t, sent)
+}
+
+func expect(t *testing.T, name string, got answer, status int, problem string) {
+	t.Helper()
+	kind, _ := got.body["type"].(string)
+	if got.status != status || strings.TrimPrefix(kind, "/problems/") != problem {
+		t.Errorf("%s: %d %q %v, want %d %q", name, got.status, kind, got.body, status, problem)
+	}
+	if instance, _ := got.body["instance"].(string); problem != "" && !strings.HasPrefix(instance, "urn:trace:") {
+		t.Errorf("%s: instance = %q", name, instance)
+	}
+}
+
+const goodBody = `{"nextHop":"mail.a.example:25","spamLevel":5}`
+
+func put(path, body, name, value string) call {
+	return call{method: http.MethodPut, path: path, body: body, header: map[string]string{name: value}}
+}
+
+func get(path string) call { return call{method: http.MethodGet, path: path} }
+
+func equal(t *testing.T, what string, got, want any) {
+	t.Helper()
+	if got != want {
+		t.Errorf("%s = %v, want %v", what, got, want)
+	}
+}

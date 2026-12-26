@@ -1,0 +1,106 @@
+{{- $labels := include "f2.labels" . }}
+{{- $image := required "Set images.mta-in" (index .Values.images "mta-in") }}
+{{- $name := required "Set hosts.mail" .Values.hosts.mail }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mta-in
+  labels: {{- $labels | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mta-in
+  labels: {{- $labels | nindent 4 }}
+spec:
+  selector: { app: mta-in }
+  ports: [{ name: tcp-smtp, port: 25 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: TCPRoute
+metadata:
+  name: smtp
+  labels: {{- $labels | nindent 4 }}
+spec:
+  parentRefs: [{ name: mail, sectionName: smtp }]
+  rules: [{ backendRefs: [{ name: mta-in, port: 25 }] }]
+---
+# Postfix sees the address of the client, not of the proxy.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: smtp
+  labels: {{- $labels | nindent 4 }}
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: TCPRoute, name: smtp }]
+  proxyProtocol: { version: V2 }
+---
+apiVersion: policy.cert-manager.io/v1alpha1
+kind: CertificateRequestPolicy
+metadata:
+  name: f2-mta-in
+  labels: {{- $labels | nindent 4 }}
+spec:
+  allowed:
+    dnsNames: { values: [{{ $name | quote }}], required: true }
+    usages: [digital signature, server auth]
+  constraints: { maxDuration: 24h }
+  selector:
+    issuerRef: { name: test-ca, kind: Issuer, group: cert-manager.io }
+    namespace: { matchNames: [{{ .Release.Namespace }}] }
+---
+{{ include "f2.certificatePolicyUse" (dict "context" . "policy" "f2-mta-in" "account" "mta-in" "namespace" .Release.Namespace) }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mta-in
+  labels: {{- $labels | nindent 4 }}
+spec:
+  serviceName: mta-in
+  replicas: {{ len .Values.mailServers }}
+  selector: {{- include "f2.pods" "mta-in" | nindent 4 }}
+  template:
+    metadata:
+      labels:
+        app: mta-in
+        {{- $labels | nindent 8 }}
+    spec:
+      serviceAccountName: mta-in
+      automountServiceAccountToken: false
+      securityContext: { seccompProfile: { type: RuntimeDefault } }
+      tolerations: {{- include "f2.mailTolerations" . | nindent 8 }}
+      containers:
+        - name: mta-in
+          image: {{ $image }}
+          env: [{ name: F2_MAIL_NAME, value: {{ $name | quote }} }]
+          readinessProbe: { exec: { command: [postfix, status] }, periodSeconds: 2, timeoutSeconds: 3 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            # The master process of Postfix starts as root. It gives its other processes the user "postfix".
+            capabilities: { drop: [ALL], add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, NET_BIND_SERVICE, SETGID, SETUID] }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 1Gi }
+          volumeMounts:
+            - { name: certificate, mountPath: /certificates, readOnly: true }
+            - { name: configuration, mountPath: /etc/postfix }
+            - { name: queue, mountPath: /var/spool/postfix }
+            - { name: state, mountPath: /var/lib/postfix }
+      volumes:
+        - name: certificate
+          csi:
+            driver: csi.cert-manager.io
+            readOnly: true
+            volumeAttributes:
+              csi.cert-manager.io/issuer-name: test-ca
+              csi.cert-manager.io/issuer-kind: Issuer
+              csi.cert-manager.io/dns-names: {{ $name | quote }}
+              csi.cert-manager.io/duration: 24h
+              csi.cert-manager.io/key-usages: digital signature,server auth
+              csi.cert-manager.io/key-encoding: PKCS8
+        - { name: configuration, emptyDir: { medium: Memory } }
+        - { name: queue, emptyDir: {} }
+        - { name: state, emptyDir: { medium: Memory } }

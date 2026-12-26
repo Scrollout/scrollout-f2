@@ -1,0 +1,44 @@
+# Each value that differs between sites. An installation gives its own file with --values.
+
+# Own images. `make start` sets each one to the ID of its build.
+images: {}
+
+postgresql:
+  image: postgres:18.7@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+  storage: 2Gi
+
+# One address of the server for each network. Port 25 opens only on `mail`, port 443 only on `admin`.
+addresses:
+  mail: ""
+  admin: ""
+
+# Host names on the admin network.
+# `mail` is the name of the gateway for other mail servers.
+hosts:
+  mail: ""
+  admin: ""
+  api: ""
+  login: ""
+
+# Networks of the cluster. These are the values of K3s.
+networks:
+  pods: 10.42.0.0/16
+  services: 10.43.0.0/16
+
+envoyProxy:
+  image: envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+
+# The optional identity provider. Without it, a site uses its own provider.
+keycloak:
+  enabled: false
+
+# Kubernetes names of the mail servers. Each one needs the folders /var/lib/f2/settings-copy and /var/lib/f2/mail-queue.
+mailServers: []
+
+# How the tokens of the provider look. A company provider and Keycloak differ only here.
+identityProvider:
+  # Only for an own provider.
+  issuer: ""
+  audience: config-api
+  roleClaim: roles
+  administratorRole: Administrator

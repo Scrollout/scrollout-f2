@@ -1,0 +1,105 @@
+{{- $labels := include "f2.labels" . }}
+{{- $proxies := list
+  (dict "name" "mail" "address" .Values.addresses.mail "port" 25)
+  (dict "name" "admin" "address" .Values.addresses.admin "port" 443) }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: scrollout-f2
+  labels: {{- $labels | nindent 4 }}
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+{{- range $proxies }}
+---
+# Opens port {{ .port }} of the server itself, only on the address of its network. So F2 sees the real address of the client.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: {{ .name }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyService: { type: ClusterIP }
+      envoyDaemonSet:
+        container:
+          image: {{ $.Values.envoyProxy.image }}
+          resources: { requests: { cpu: 20m, memory: 64Mi } }
+        patch:
+          type: StrategicMerge
+          value:
+            spec:
+              template:
+                spec:
+                  containers:
+                    - name: envoy
+                      ports:
+                        - name: public
+                          protocol: TCP
+                          containerPort: {{ add 10000 .port }}
+                          hostPort: {{ .port }}
+                          hostIP: {{ required "Set addresses.mail and addresses.admin" .address | quote }}
+  {{- if eq .name "admin" }}
+  telemetry:
+    accessLog:
+      settings:
+        - sinks: [{ type: File, file: { path: /dev/stdout } }]
+          # No path and no query: the answer of a login has its code there.
+          format:
+            type: JSON
+            json:
+              time: "%START_TIME(%Y-%m-%dT%H:%M:%S.%3fZ)%"
+              method: "%REQ(:METHOD)%"
+              host: "%REQ(:AUTHORITY)%"
+              status: "%RESPONSE_CODE%"
+              flags: "%RESPONSE_FLAGS%"
+              durationMs: "%DURATION%"
+              bytesReceived: "%BYTES_RECEIVED%"
+              bytesSent: "%BYTES_SENT%"
+              sourceAddress: "%DOWNSTREAM_DIRECT_REMOTE_ADDRESS_WITHOUT_PORT%"
+              route: "%ROUTE_NAME%"
+              traceparent: "%REQ(TRACEPARENT)%"
+  {{- end }}
+{{- end }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: mail
+  labels: {{- $labels | nindent 4 }}
+spec:
+  gatewayClassName: scrollout-f2
+  infrastructure: { parametersRef: { group: gateway.envoyproxy.io, kind: EnvoyProxy, name: mail } }
+  listeners:
+    - { name: smtp, port: 25, protocol: TCP, allowedRoutes: { kinds: [{ kind: TCPRoute }] } }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: admin
+  labels: {{- $labels | nindent 4 }}
+spec:
+  gatewayClassName: scrollout-f2
+  infrastructure: { parametersRef: { group: gateway.envoyproxy.io, kind: EnvoyProxy, name: admin } }
+  listeners:
+    - name: https
+      port: 443
+      protocol: HTTPS
+      tls: { mode: Terminate, certificateRefs: [{ kind: Secret, name: admin-hosts }] }
+---
+# TLS 1.2 and 1.3, and the hybrid key exchange first. Port 25 gets its TLS from the mail server.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: admin
+  labels: {{- $labels | nindent 4 }}
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: Gateway, name: admin }]
+  tls:
+    minVersion: "1.2"
+    maxVersion: "1.3"
+    ecdhCurves: [X25519MLKEM768, X25519, P-256]
+  # A client cannot choose its own address: the proxy removes this header, then sets it itself.
+  headers:
+    earlyRequestHeaders: { remove: [X-Forwarded-For, X-Real-IP, Forwarded] }

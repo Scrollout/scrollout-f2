@@ -1,0 +1,6 @@
+/* On a narrow page, the hidden help text of the button "Restart login" makes the page scroll sideways. */
+@media (max-width: 40rem) {
+  .kc-login-tooltip .kc-tooltip-text {
+    display: none;
+  }
+}

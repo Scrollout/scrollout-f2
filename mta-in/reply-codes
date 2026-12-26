@@ -1,0 +1,3 @@
+# Text of the reply from Rspamd or Postfix, then the reply to the client.
+/^55[0-9] 5\.7\.1 (Spam message rejected.*|Gtube pattern.*)$/ 550 5.7.1 ${1}
+/^4[0-9][0-9] 4\.[0-9]\.[0-9] (Service unavailable.*|Try again later.*|Settings not available.*)$/ 451 4.3.0 ${1}

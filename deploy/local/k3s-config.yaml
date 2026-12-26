@@ -1,0 +1,20 @@
+node-name: f2
+node-ip: 172.30.43.10
+# The Kubernetes API listens only on the admin network.
+bind-address: 172.30.43.10
+flannel-iface: admin0
+tls-san: [node]
+write-kubeconfig: /kubeconfig/config
+write-kubeconfig-mode: "0644"
+
+# Kubernetes Secrets are encrypted on the disk.
+secrets-encryption: true
+
+# F2 has its own proxy. It opens its ports itself, only on the address of its network.
+disable: [traefik, servicelb, metrics-server, gateway-api-crd]
+disable-cloud-controller: true
+
+kubelet-arg:
+  # The disk is the disk of the developer. Do not remove pods or images because other programs fill it.
+  - eviction-hard=nodefs.available<1%,imagefs.available<1%,memory.available<100Mi
+  - image-gc-high-threshold=100

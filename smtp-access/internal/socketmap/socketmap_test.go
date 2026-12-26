@@ -1,0 +1,79 @@
+package socketmap
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions/revisionstest"
+)
+
+func netstring(text string) string { return fmt.Sprintf("%d:%s,", len(text), text) }
+
+func ask(t *testing.T, maps *Maps, text string) string {
+	t.Helper()
+	answer, err := maps.Answer(t.Context(), bufio.NewReader(strings.NewReader(text)))
+	if err != nil {
+		return err.Error()
+	}
+	return string(answer)
+}
+
+func TestAnswers(t *testing.T) {
+	t.Parallel()
+	settings := &revisionstest.Settings{}
+	maps := New(settings.Current)
+	if got := ask(t, maps, netstring("domains a.example")); got != netstring("TEMP no settings") {
+		t.Errorf("without settings: %q", got)
+	}
+	settings.Use(t, 7, "a.example")
+	for text, want := range map[string]string{
+		"domains a.example":             "OK yes",
+		"domains A.EXAMPLE":             "OK yes",
+		"domains x.a.example":           "NOTFOUND ",
+		"domains *":                     "NOTFOUND ",
+		"domains":                       "NOTFOUND ",
+		"domains u@a.example":           "NOTFOUND ",
+		"nexthops u@a.example":          "OK relay:[next.a.example]:2525",
+		"nexthops U@A.Example":          "OK relay:[next.a.example]:2525",
+		`nexthops "a b@x"@a.example`:    "OK relay:[next.a.example]:2525",
+		"nexthops a.example":            "NOTFOUND ",
+		"nexthops *":                    "NOTFOUND ",
+		"nexthops u@x.a.example":        "NOTFOUND ",
+		"nexthops u@a.example@b.sample": "NOTFOUND ",
+		"other a.example":               "PERM unknown map",
+	} {
+		if got := ask(t, maps, netstring(text)); got != netstring(want) {
+			t.Errorf("%s: %q, want %q", text, got, want)
+		}
+	}
+	for text, want := range map[string]string{
+		"": io.EOF.Error(), "1": io.ErrUnexpectedEOF.Error(), "3:ab": io.ErrUnexpectedEOF.Error(), "1:ab": "the request has no end",
+		":a,": `':' is not a length`, "-1:": `'-' is not a length`, "99999999999999999999:": "the request is too large",
+	} {
+		if got := ask(t, maps, text); got != want {
+			t.Errorf("%q: %q, want %q", text, got, want)
+		}
+	}
+}
+
+func FuzzReadNetstring(f *testing.F) {
+	f.Add("3:a b,", "rest")
+	f.Add("0:,", "")
+	f.Fuzz(func(t *testing.T, text, rest string) {
+		if got, err := readNetstring(bufio.NewReader(strings.NewReader(text))); err == nil && !strings.HasPrefix(strings.TrimLeft(text, "0"), strings.TrimLeft(netstring(got), "0")) {
+			t.Errorf("%q gives %q", text, got)
+		}
+		if len(text) > 60000 {
+			return
+		}
+		reader := bufio.NewReader(strings.NewReader(netstring(text) + rest))
+		got, err := readNetstring(reader)
+		left, _ := io.ReadAll(reader)
+		if err != nil || got != text || string(left) != rest {
+			t.Errorf("%q, %q, %v", got, left, err)
+		}
+	})
+}

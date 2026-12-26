@@ -1,0 +1,15 @@
+{
+  "name": "f2-admin-ui-checks",
+  "private": true,
+  "type": "module",
+  "description": "Checks for the style sheets and the script of the admin UI. Nothing of it is in the image.",
+  "scripts": {
+    "styles": "stylelint --max-warnings 0 \"static/**/*.css\"",
+    "types": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "stylelint": "18.3.0",
+    "stylelint-declaration-strict-value": "1.13.0",
+    "typescript": "7.1.2"
+  }
+}

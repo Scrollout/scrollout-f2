@@ -1,0 +1,148 @@
+{{- $labels := include "f2.labels" . }}
+{{- $image := required "Set images.config-api" (index .Values.images "config-api") }}
+{{- range $process := list "read" "write" "worker" "migrate" }}
+{{- $name := printf "config-%s" $process }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels: {{- $labels | nindent 4 }}
+automountServiceAccountToken: false
+{{- end }}
+{{- range $process := list "read" "write" "worker" }}
+{{- $name := printf "config-%s" $process }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  replicas: 1
+  selector: {{- include "f2.pods" $name | nindent 4 }}
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}
+        {{- $labels | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      # Only the worker uses the Kubernetes API.
+      automountServiceAccountToken: {{ eq $process "worker" }}
+      securityContext: {{- include "f2.podSecurity" $ | nindent 8 }}
+      {{- if ne $process "worker" }}
+      hostAliases: {{- include "f2.adminHosts" $ | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: {{ $name }}
+          image: {{ $image }}
+          args: [{{ $process }}]
+          env:
+            {{- include "f2.databaseEnvironment" (dict "context" $ "role" $name "database" "settings") | nindent 12 }}
+            {{- if eq $process "worker" }}
+            - { name: F2_NAMESPACE, value: {{ $.Release.Namespace }} }
+            - { name: F2_MAIL_SERVERS, value: smtp-access }
+            {{- else }}
+            - { name: F2_ISSUER, value: {{ include "f2.issuer" $ | quote }} }
+            - { name: F2_AUDIENCE, value: {{ $.Values.identityProvider.audience | quote }} }
+            - { name: F2_ROLE_CLAIM, value: {{ $.Values.identityProvider.roleClaim | quote }} }
+            - { name: F2_ADMINISTRATOR_ROLE, value: {{ $.Values.identityProvider.administratorRole | quote }} }
+            - { name: SSL_CERT_DIR, value: /trust }
+            {{- end }}
+            {{- if eq $process "write" }}
+            # A next hop with one of these values would send mail in a circle.
+            - { name: F2_GATEWAY_NAMES, value: {{ $.Values.hosts | values | sortAlpha | join "," | quote }} }
+            - { name: F2_GATEWAY_ADDRESSES, value: {{ $.Values.addresses | values | sortAlpha | join "," | quote }} }
+            - { name: F2_CLUSTER_NETWORKS, value: {{ $.Values.networks | values | sortAlpha | join "," | quote }} }
+            {{- end }}
+          {{- include "f2.probes" $ | nindent 10 }}
+          securityContext: {{- include "f2.containerSecurity" $ | nindent 12 }}
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - { name: database-certificate, mountPath: /certificates, readOnly: true }
+            {{- if ne $process "worker" }}
+            - { name: trusted-certificates, mountPath: /trust, readOnly: true }
+            {{- end }}
+      volumes:
+        - {{- include "f2.databaseCertificate" (dict "role" $name "group" 65532) | nindent 10 }}
+        {{- if ne $process "worker" }}
+        - {{- include "f2.trustedCertificates" $ | nindent 10 }}
+        {{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: config-read
+  labels: {{- $labels | nindent 4 }}
+spec:
+  selector: { app: config-read }
+  ports: [{ name: http-settings, port: 8080 }, { name: http-published, port: 8081 }]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: config-write
+  labels: {{- $labels | nindent 4 }}
+spec:
+  selector: { app: config-write }
+  ports: [{ name: http-settings, port: 8080 }]
+---
+{{- $reads := dict "service" "config-read" "port" 8080 "methods" (list "GET" "HEAD" "OPTIONS") }}
+{{- $changes := dict "service" "config-write" "port" 8080 }}
+{{ include "f2.adminRoute" (dict "context" . "name" "settings-api" "host" .Values.hosts.api "rules" (list $reads $changes)) }}
+---
+# The worker reads how many mail servers there must be, and where they are. It has no other right.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: config-worker
+  labels: {{- $labels | nindent 4 }}
+rules:
+  - { apiGroups: [apps], resources: [statefulsets], resourceNames: [smtp-access], verbs: [get] }
+  - { apiGroups: [""], resources: [pods], verbs: [list] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: config-worker
+  labels: {{- $labels | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: config-worker }
+subjects: [{ kind: ServiceAccount, name: config-worker, namespace: {{ .Release.Namespace }} }]
+---
+# The program itself waits for PostgreSQL, so Kubernetes does not repeat the job.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: config-migrate
+  labels: {{- $labels | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app: config-migrate
+        {{- $labels | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: config-migrate
+      automountServiceAccountToken: false
+      securityContext: {{- include "f2.podSecurity" . | nindent 8 }}
+      containers:
+        - name: config-migrate
+          image: {{ $image }}
+          args: [migrate]
+          env: {{- include "f2.databaseEnvironment" (dict "context" . "role" "config-migrate" "database" "settings") | nindent 12 }}
+          securityContext: {{- include "f2.containerSecurity" . | nindent 12 }}
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 256Mi }
+          volumeMounts: [{ name: database-certificate, mountPath: /certificates, readOnly: true }]
+      volumes:
+        - {{- include "f2.databaseCertificate" (dict "role" "config-migrate" "group" 65532) | nindent 10 }}
