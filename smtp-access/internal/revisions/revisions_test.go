@@ -354,3 +354,45 @@ func TestAStopBeforeAnyStepDoesNoHarm(t *testing.T) {
 		}
 	})
 }
+
+// The process stops after the rename and before the sync. After its start, it uses this revision, so a power failure must not take it away.
+func TestARevisionInUseAfterAStartStaysAfterAPowerFailure(t *testing.T) {
+	t.Parallel()
+	from := newSource(1)
+	s := start(t, t.TempDir(), from)
+	s.round(t)
+	*from = *newSource(2)
+	stopped := false
+	s.folder.before = func(step string) error {
+		stopped = stopped || step == "sync"
+		if stopped {
+			return errStopped
+		}
+		return nil
+	}
+	_ = s.Round(t.Context())
+	if files := s.filesOnDisk(t); !stopped || files != "1 2" {
+		t.Fatalf("stopped %t, files %q", stopped, files)
+	}
+
+	folder, err := OpenFolder(s.path)
+	noError(t, err)
+	t.Cleanup(func() { _ = folder.Close() })
+	durable := "1"
+	folder.before = func(step string) error {
+		if step == "sync" {
+			durable = s.filesOnDisk(t)
+		}
+		return nil
+	}
+	again, err := Open(slog.New(slog.DiscardHandler), folder, from)
+	noError(t, err)
+	used := again.State().Current
+
+	for name := range strings.FieldsSeq(s.filesOnDisk(t)) {
+		if !slices.Contains(strings.Fields(durable), name) {
+			noError(t, os.Remove(filepath.Join(s.path, revisionFolder, name+".json")))
+		}
+	}
+	s.restart(t).expect(t, "after the power failure", used, nil, nil)
+}

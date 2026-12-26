@@ -61,6 +61,11 @@ func Open(logger *slog.Logger, folder *Folder, source Source) (*Revisions, error
 	for _, number := range state.Marked {
 		r.marked[number] = true
 	}
+	// The last process can have stopped between a rename and its sync. A power failure must not take away a revision that is in use.
+	if err = folder.syncFolder(revisionFolder); err != nil {
+		// Mail continues with the copy.
+		logger.ErrorContext(ctx, "the settings folder is not synced", slog.Any("error", err))
+	}
 	numbers, err := folder.numbers()
 	if err != nil {
 		return nil, fmt.Errorf("list the settings folder: %w", err)
