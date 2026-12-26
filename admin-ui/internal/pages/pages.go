@@ -57,6 +57,7 @@ func New(parts Parts) (http.Handler, error) {
 	mux.HandleFunc("POST /domains/{domain}", p.open(session.Use, p.change))
 	mux.HandleFunc("GET /domains/{domain}/changes/{revision}", p.open(session.Use, p.changePage))
 	mux.HandleFunc("GET /domains/{domain}/changes/{revision}/result", p.open(session.Watch, p.result))
+	mux.HandleFunc("GET /domains/{domain}/changes/{revision}/form", p.open(session.Watch, p.changedForm))
 	for _, name := range []string{"tokens.css", "app.css", "result.js"} {
 		mux.HandleFunc("GET /static/"+name, staticFile)
 	}

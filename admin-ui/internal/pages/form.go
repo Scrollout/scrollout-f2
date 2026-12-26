@@ -29,6 +29,10 @@ type formView struct {
 	DomainFault  *fault
 	NextHopFault *fault
 	Summary      *summary
+	// Current has the values in use, if another person changed them in the meantime.
+	Current *apiclient.DomainValues
+	// LastFailed is the address of the last change, if it failed.
+	LastFailed string
 	// Change is only on the page of a change.
 	Change *changeView
 }
@@ -51,6 +55,8 @@ type fault struct {
 	Key textKey
 	// Detail is the text of the API, for a code that is newer than this program.
 	Detail string
+	// Address is the domain that has the entered name already.
+	Address string
 }
 
 // faultTexts has a text for each code of the settings API.
@@ -80,13 +86,23 @@ func (p *Pages) newForm(v visit) {
 	p.showForm(v, http.StatusOK, newDomainForm("", apiclient.DomainValues{SpamLevel: standardLevel}))
 }
 
+// changeForm shows the values in use, with a note if the last change failed (FR-049).
 func (p *Pages) changeForm(v visit) {
 	found, err := p.api.GetDomain(v.r.Context(), v.token, v.r.PathValue("domain"))
 	if err != nil {
 		p.fail(v, err)
 		return
 	}
-	p.showForm(v, http.StatusOK, existingDomainForm(found))
+	last, err := p.api.LastChange(v.r.Context(), v.token, found.Domain)
+	if err != nil {
+		p.fail(v, err)
+		return
+	}
+	form := existingDomainForm(found)
+	if last.Result == apiclient.Failed {
+		form.LastFailed = changeAddress(last.Domain, last.Revision)
+	}
+	p.showForm(v, http.StatusOK, form)
 }
 
 func (p *Pages) showForm(v visit, status int, form formView) {
@@ -161,9 +177,34 @@ func (p *Pages) afterSave(v visit, form formView, change apiclient.Change, err e
 	case apiclient.TypeInvalidValues:
 		form.addFaults(err)
 		p.showForm(v, http.StatusUnprocessableEntity, form)
-	case apiclient.TypeDomainChanged, apiclient.TypeDomainExists:
-		form.Summary = &summary{Text: textKey("error.conflict")}
+	case apiclient.TypeDomainExists:
+		form.DomainFault = &fault{Key: textKey("fault.domainExists"), Address: domainAddress(form.Domain)}
+		form.Summary = &summary{Text: textKey("error.values"), Fields: []fieldFault{
+			{Label: textKey("field.domain"), Target: "domain", Fault: form.DomainFault},
+		}}
 		p.showForm(v, http.StatusConflict, form)
+	case apiclient.TypeDomainChanged:
+		p.showConflict(v, form)
+	default:
+		p.notSaved(v, form, err)
+	}
+}
+
+// showConflict shows the values in use next to the entered ones. The next save is based on the version in use (FR-022).
+func (p *Pages) showConflict(v visit, form formView) {
+	current, err := p.api.GetDomain(v.r.Context(), v.token, form.Domain)
+	if err != nil {
+		// The form keeps the old version, so the next save finds the conflict again.
+		p.notSaved(v, form, err)
+		return
+	}
+	form.ETag, form.Current = current.ETag, &current.DomainValues
+	form.Summary = &summary{Text: textKey("error.domainChanged")}
+	p.showForm(v, http.StatusConflict, form)
+}
+
+func (p *Pages) notSaved(v visit, form formView, err error) {
+	switch problemType(err) {
 	case apiclient.TypeUnauthenticated, apiclient.TypeRoleMissing, apiclient.TypeNotFound:
 		p.fail(v, err)
 	default:

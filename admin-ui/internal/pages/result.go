@@ -24,26 +24,42 @@ func (p *Pages) changePage(v visit) {
 	if !found {
 		return
 	}
-	domain, err := p.api.GetDomain(v.r.Context(), v.token, change.Domain)
-	var form formView
-	switch {
-	case err == nil:
-		form = existingDomainForm(domain)
-	case problemType(err) == apiclient.TypeNotFound:
-		// The addition of the domain failed, so it is not in use. The person can save the same values again.
-		form = newDomainForm(change.Domain, change.NewValues)
-	default:
-		p.fail(v, err)
-		return
+	if form, found := p.formOf(v, change); found {
+		form.Change = &changeView{Result: newResultView(change.Result), Address: changeAddress(change.Domain, change.Revision)}
+		p.showForm(v, http.StatusOK, form)
 	}
-	form.Change = &changeView{Result: newResultView(change.Result), Address: changeAddress(change.Domain, change.Revision)}
-	p.showForm(v, http.StatusOK, form)
 }
 
-// result sends only the word, for the script of the page.
+// changedForm sends only the form, for the script of the page. After a failed change, other values are in use.
+func (p *Pages) changedForm(v visit) {
+	change, found := p.readChange(v)
+	if !found {
+		return
+	}
+	if form, found := p.formOf(v, change); found {
+		p.render(v.w, v.r, http.StatusOK, p.templates["form"], "form", form)
+	}
+}
+
+// formOf has the values in use. It answers itself if the settings API does not give them.
+func (p *Pages) formOf(v visit, change apiclient.Change) (formView, bool) {
+	domain, err := p.api.GetDomain(v.r.Context(), v.token, change.Domain)
+	switch {
+	case err == nil:
+		return existingDomainForm(domain), true
+	case problemType(err) == apiclient.TypeNotFound:
+		// The addition of the domain failed, so it is not in use. The person can save the same values again.
+		return newDomainForm(change.Domain, change.NewValues), true
+	default:
+		p.fail(v, err)
+		return formView{}, false
+	}
+}
+
+// result sends only the word and its note, for the script of the page.
 func (p *Pages) result(v visit) {
 	if change, found := p.readChange(v); found {
-		p.render(v.w, v.r, http.StatusOK, p.templates["result"], "result", newResultView(change.Result))
+		p.render(v.w, v.r, http.StatusOK, p.templates["result"], "outcome", newResultView(change.Result))
 	}
 }
 

@@ -9,12 +9,46 @@ const start = Date.now();
 const box = document.querySelector("#result");
 
 /**
+ * @param {string} part
+ * @returns {Promise<Response>}
+ */
+async function ask(part) {
+  return await fetch(`${location.pathname}/${part}`, { signal: AbortSignal.timeout(answerTime) });
+}
+
+/**
+ * After a failed change, other values are in use. Text that the person typed in the meantime stays, and so does the focus.
+ * @returns {Promise<boolean>} False if there is no new form yet.
+ */
+async function updateForm() {
+  const answer = await ask("form");
+  const old = document.querySelector("#form");
+  const form = new DOMParser().parseFromString(await answer.text(), "text/html").querySelector("#form");
+  if (!answer.ok || old === null || !(form instanceof HTMLFormElement)) {
+    return false;
+  }
+  for (const input of old.querySelectorAll("input")) {
+    const next = form.elements.namedItem(input.id);
+    if (input.value !== input.defaultValue && next instanceof HTMLInputElement) {
+      next.value = input.value;
+    }
+  }
+  const focused = old.contains(document.activeElement) ? document.activeElement?.id : undefined;
+  old.replaceWith(form);
+  const control = form.elements.namedItem(focused ?? "");
+  if (control instanceof HTMLElement) {
+    control.focus();
+  }
+  return true;
+}
+
+/**
  * The element stays, and only its content changes. So a screen reader announces the new word.
  * @param {Element} result
  * @returns {Promise<void>}
  */
 async function update(result) {
-  const answer = await fetch(`${location.pathname}/result`, { signal: AbortSignal.timeout(answerTime) });
+  const answer = await ask("result");
   if (answer.status === 403) {
     // The session or the role is gone. The page itself then shows why.
     location.reload();
@@ -24,6 +58,10 @@ async function update(result) {
     return;
   }
   const { body } = new DOMParser().parseFromString(await answer.text(), "text/html");
+  // The form comes first. Without it, the word stays, and the next question tries both again.
+  if (body.querySelector("[data-previous]") !== null && !(await updateForm())) {
+    return;
+  }
   if (body.textContent.trim() !== result.textContent.trim()) {
     result.replaceChildren(...body.childNodes);
   }

@@ -100,6 +100,18 @@ func (c *Client) GetChange(ctx context.Context, token string, revision int64) (C
 	return change, err
 }
 
+// LastChange gives the newest change of a domain, also if it failed. It is empty if the domain never had a change.
+func (c *Client) LastChange(ctx context.Context, token, domain string) (Change, error) {
+	var list struct {
+		Changes []Change `json:"changes"`
+	}
+	query := url.Values{"domain": {domain}, "pageSize": {"1"}}
+	if _, err := c.read(ctx, token, "/changes?"+query.Encode(), &list); err != nil || len(list.Changes) == 0 {
+		return Change{}, err
+	}
+	return list.Changes[0], nil
+}
+
 // AddDomain stores a domain that must not exist yet.
 func (c *Client) AddDomain(ctx context.Context, token, domain string, values DomainValues) (Change, error) {
 	return c.put(ctx, token, domain, "If-None-Match", "*", values)

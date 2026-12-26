@@ -42,6 +42,8 @@ type resultView struct {
 	Class string
 	// Final says that the result does not change any more.
 	Final bool
+	// Previous says that the settings from before the change are in use (FR-029).
+	Previous bool
 }
 
 func newResultView(result apiclient.Result) resultView {
@@ -51,7 +53,7 @@ func newResultView(result apiclient.Result) resultView {
 	case apiclient.Applied:
 		return resultView{Word: textKey("result.applied"), Icon: "✓", Class: "result-applied", Final: true}
 	case apiclient.Failed:
-		return resultView{Word: textKey("result.failed"), Icon: "✕", Class: "result-failed", Final: true}
+		return resultView{Word: textKey("result.failed"), Icon: "✕", Class: "result-failed", Final: true, Previous: true}
 	default:
 		return resultView{Text: string(result)}
 	}

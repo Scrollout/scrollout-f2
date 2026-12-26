@@ -71,6 +71,8 @@ test("a failed change says so, and mail flows with the previous settings (1.6, F
   await expectDelivery(domain, "next-hop-1");
   await repairSettingsDisk();
 
+  // The script of the page brings the values in use, without a reload.
+  await expect(field(page, "Next hop")).toHaveValue(before.nextHop);
   // The page, the form and the list show the values in use, with a note about the failed change (FR-049).
   await page.reload();
   await expect(field(page, "Next hop")).toHaveValue(before.nextHop);
@@ -97,6 +99,8 @@ test("a new domain that fails is not in the list, and its form keeps the values 
   await saveAndWait(page, domain, "failed");
   await repairSettingsDisk();
   await expect(field(page, "Domain")).toHaveValue(domain);
+  // The domain is not in use, so this is the form for a new domain again.
+  await expect(field(page, "Domain")).toBeEditable();
   await expect(field(page, "Next hop")).toHaveValue(after.nextHop);
   const changePage = page.url();
   await expect(await openEntry(page, domain)).toHaveCount(0);
@@ -126,7 +130,13 @@ test("a change on a waiting one fails with it, and both stay failed (FR-050, FR-
   const savedSecond = Date.now();
   await save(other);
   await Promise.all([expectChangePage(page, first), expectChangePage(other, second)]);
+  // Text that the administrator types while a change waits stays there, with the focus.
+  const typed = "next-hop-2.f2.test:2525";
+  await field(other, "Next hop").fill(typed);
   await Promise.all([expectResult(page, "failed", savedFirst), expectResult(other, "failed", savedSecond)]);
+  await expect(field(page, "Next hop")).toHaveValue(before.nextHop);
+  await expect(field(other, "Next hop")).toHaveValue(typed);
+  await expect(field(other, "Next hop")).toBeFocused();
 
   const [[one], [two]] = await Promise.all([api.changes(first), api.changes(second)]);
   // The second change was stored while the first one was waiting.

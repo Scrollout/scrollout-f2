@@ -54,6 +54,7 @@ type answer struct {
 type call struct {
 	operation string
 	path      string
+	query     string
 	header    http.Header
 	body      string
 }
@@ -107,7 +108,7 @@ func (s *contractServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.t.Errorf("%s breaks the contract: %v", route.Operation.OperationID, err)
 	}
 	s.mu.Lock()
-	s.calls = append(s.calls, call{route.Operation.OperationID, r.URL.EscapedPath(), r.Header.Clone(), string(body)})
+	s.calls = append(s.calls, call{route.Operation.OperationID, r.URL.EscapedPath(), r.URL.RawQuery, r.Header.Clone(), string(body)})
 	s.mu.Unlock()
 	s.send(w, request)
 }
@@ -238,6 +239,22 @@ func TestGetChange(t *testing.T) {
 	}
 }
 
+func TestLastChange(t *testing.T) {
+	for body, want := range map[string]Result{`{"changes":[` + changeJSON + `]}`: Failed, `{"changes":[]}`: ""} {
+		server, address := newServer(t, found(body))
+		got, err := New(address).LastChange(t.Context(), token, "a.example")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if made := server.onlyCall("listChanges"); made.query != "domain=a.example&pageSize=1" {
+			t.Errorf("got the query %s", made.query)
+		}
+		if got.Result != want {
+			t.Errorf("got the last change %+v, want the result %q", got, want)
+		}
+	}
+}
+
 // checkValues finds a field that the contract does not have. The library of the contract does not refuse it.
 func checkValues(t *testing.T, body string) {
 	t.Helper()
@@ -331,6 +348,7 @@ func TestErrors(t *testing.T) {
 		"getCurrentUser": func(c *Client) error { _, err := c.GetCurrentUser(t.Context(), token); return err },
 		"listDomains":    func(c *Client) error { _, err := c.ListDomains(t.Context(), token); return err },
 		"getDomain":      func(c *Client) error { _, err := c.GetDomain(t.Context(), token, domain); return err },
+		"listChanges":    func(c *Client) error { _, err := c.LastChange(t.Context(), token, domain); return err },
 		"getChange":      func(c *Client) error { _, err := c.GetChange(t.Context(), token, revision); return err },
 		"putDomain": func(c *Client) error {
 			_, err := c.ChangeDomain(t.Context(), token, domain, etag, values)
@@ -347,6 +365,7 @@ func TestErrors(t *testing.T) {
 	answers := map[string][]answer{
 		"getCurrentUser": all,
 		"listDomains":    all,
+		"listChanges":    append([]answer{problem(http.StatusBadRequest, "malformed", "")}, all...),
 		"getDomain":      append([]answer{notFound}, all...),
 		"getChange":      append([]answer{notFound}, all...),
 		"putDomain": append([]answer{

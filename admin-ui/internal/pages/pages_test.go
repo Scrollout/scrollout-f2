@@ -296,6 +296,7 @@ func TestForms(t *testing.T) {
 		`id="domain-help"`, "STARTTLS", `name="spamLevel" value="5"`, "!readonly", "!aria-invalid", `name="etag" value=""`)
 
 	s.api.set("GET /domains/a.example", http.StatusOK, oneDomain)
+	s.api.set("GET /changes", http.StatusOK, `{"changes":[]}`)
 	s.get("/domains/a.example").has(t, "domain", http.StatusOK, `action="/domains/a.example"`, "readonly", `value="mail.a.example:2525"`,
 		`name="spamLevel" value="10"`, `name="etag" value="&#34;6&#34;"`)
 	s.get("/domains/b.example").has(t, "absent domain", http.StatusNotFound, "Log out", "!<form method=\"post\" action=\"/domains")
@@ -349,16 +350,58 @@ func TestASaveThatFails(t *testing.T) {
 	values := form("a.example", "entered.a.example", "5", `"5"`)
 	s.api.set(request, http.StatusServiceUnavailable, problem("unavailable", 503))
 	s.post("/domains/a.example", values).has(t, "no answer", http.StatusServiceUnavailable, "The change was not saved. Try again.", `value="entered.a.example"`)
-	for _, kind := range []string{"domain-changed", "domain-exists"} {
-		s.api.set(request, http.StatusPreconditionFailed, problem(kind, 412))
-		s.post("/domains/a.example", values).has(t, kind, http.StatusConflict, "The change was not saved.", `value="entered.a.example"`)
-	}
 	s.api.set(request, http.StatusUnauthorized, problem("unauthenticated", 401))
 	equal(t, "ended session", s.post("/domains/a.example", values).location, "/login?reason=session-ended")
 
 	s.logIn(t, time.Hour)
 	large := form("a.example", strings.Repeat("a", 20000), "5", "")
 	s.post("/domains/new", large).has(t, "large form", http.StatusRequestEntityTooLarge, "Log out")
+}
+
+// The page shows the current values next to the entered ones, and the next save uses the new version (FR-022).
+func TestAnotherPersonChangedTheDomain(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	const request = "PUT /domains/a.example"
+	values := form("a.example", "entered.a.example", "5", `"5"`)
+	s.api.set(request, http.StatusPreconditionFailed, problem("domain-changed", 412))
+	s.api.set("GET /domains/a.example", http.StatusOK, oneDomain)
+	s.post("/domains/a.example", values).has(t, "conflict", http.StatusConflict,
+		`id="summary" tabindex="-1" autofocus`, "Another person changed this domain.", `action="/domains/a.example"`, "readonly",
+		`value="entered.a.example"`, `aria-describedby="next-hop-help next-hop-current"`, `id="next-hop-current"`, "mail.a.example:2525",
+		`name="spamLevel" value="5"`, `id="spam-level-current"`, `name="etag" value="&#34;6&#34;"`, "!aria-invalid")
+
+	// Without the current values, the old version stays. So the next save finds the conflict again.
+	s.api.set("GET /domains/a.example", http.StatusServiceUnavailable, problem("unavailable", 503))
+	s.post("/domains/a.example", values).has(t, "no current values", http.StatusServiceUnavailable,
+		"The change was not saved. Try again.", `value="entered.a.example"`, `name="etag" value="&#34;5&#34;"`, "!next-hop-current")
+	s.api.set("GET /domains/a.example", http.StatusUnauthorized, problem("unauthenticated", 401))
+	equal(t, "ended session", s.post("/domains/a.example", values).location, "/login?reason=session-ended")
+}
+
+func TestTheDomainExists(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.api.set("PUT /domains/A.Example", http.StatusPreconditionFailed, problem("domain-exists", 412))
+	s.post("/domains/new", form("A.Example", "entered.a.example", "5", "")).has(t, "conflict", http.StatusConflict,
+		`id="summary" tabindex="-1" autofocus`, `href="#domain"`, `aria-describedby="domain-help domain-error"`, `aria-invalid="true"`,
+		`href="/domains/A.Example"`, `action="/domains/new"`, `value="A.Example"`, `value="entered.a.example"`, "!readonly")
+}
+
+const previousInUse = "The previous settings are still in use."
+
+// The form of a domain has a note while its last change is a failed one (FR-049).
+func TestFormAfterAFailedChange(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.api.set("GET /domains/a.example", http.StatusOK, oneDomain)
+	for result, note := range map[string]string{"failed": "", "applied": "!", "waiting": "!"} {
+		s.api.set("GET /changes", http.StatusOK, `{"changes":[`+fmt.Sprintf(change, result)+`]}`)
+		s.get("/domains/a.example").has(t, result, http.StatusOK, `value="mail.a.example:2525"`, "!new.a.example",
+			note+"failed", note+previousInUse, note+`href="/domains/a.example/changes/7"`)
+	}
+	s.api.set("GET /changes", http.StatusServiceUnavailable, problem("unavailable", 503))
+	s.get("/domains/a.example").has(t, "no answer", http.StatusServiceUnavailable, "Try again")
 }
 
 func TestChangePage(t *testing.T) {
@@ -375,13 +418,16 @@ func TestChangePage(t *testing.T) {
 		got.has(t, test.result, http.StatusOK, `role="status"`, test.result, `src="/static/result.js"`, `value="mail.a.example:2525"`)
 		// Without the script, a link loads the page again while there is no result.
 		equal(t, test.result+", link", strings.Contains(got.body, "Update result"), !test.final)
+		equal(t, test.result+", note", strings.Contains(got.body, previousInUse), test.result == "failed")
 		only := s.get(path + "/result")
+		equal(t, test.result+", note for the script", strings.Contains(only.body, previousInUse), test.result == "failed")
 		only.has(t, test.result+", for the script", http.StatusOK, test.result, "!<html", "!<form")
 		equal(t, test.result+", final", strings.Contains(only.body, "data-final"), test.final)
 		equal(t, "type", only.header.Get("Content-Type"), "text/html; charset=utf-8")
 	}
 	for _, wrong := range []string{"/domains/b.example/changes/7", "/domains/a.example/changes/8", "/domains/a.example/changes/x", "/domains/a.example/changes/-7"} {
 		s.get(wrong).has(t, wrong, http.StatusNotFound, "Log out", "!applied")
+		s.get(wrong+"/form").has(t, wrong+", form for the script", http.StatusNotFound, "!mail.a.example")
 		s.get(wrong+"/result").has(t, wrong+", for the script", http.StatusNotFound, "!applied")
 	}
 }
@@ -393,6 +439,11 @@ func TestChangePageOfADomainThatIsNotInUse(t *testing.T) {
 	s.api.set("GET /changes/7", http.StatusOK, fmt.Sprintf(change, "failed"))
 	s.get("/domains/a.example/changes/7").has(t, "page", http.StatusOK, "failed", `action="/domains/new"`,
 		`value="a.example"`, `value="new.a.example"`, `name="spamLevel" value="10"`, "!readonly")
+	s.get("/domains/a.example/changes/7/form").has(t, "form for the script", http.StatusOK, `action="/domains/new"`,
+		`value="a.example"`, `value="new.a.example"`, "!readonly", "!<html", "!<h1")
+	s.api.set("GET /domains/a.example", http.StatusOK, oneDomain)
+	s.get("/domains/a.example/changes/7/form").has(t, "form with the values in use", http.StatusOK, `action="/domains/a.example"`,
+		`value="mail.a.example:2525"`, "!new.a.example", "readonly", "!<html")
 }
 
 func TestOnlyTheScriptDoesNotExtendTheSession(t *testing.T) {
@@ -405,6 +456,7 @@ func TestOnlyTheScriptDoesNotExtendTheSession(t *testing.T) {
 	s.get(path).has(t, "page", http.StatusOK)
 	s.database.Age(t, 50*time.Minute, 50*time.Minute)
 	s.get(path+"/result").has(t, "script", http.StatusOK)
+	s.get(path+"/form").has(t, "script", http.StatusOK)
 	s.database.Age(t, 11*time.Minute, 11*time.Minute)
 	equal(t, "one hour after the page", s.get(path).location, "/login?reason=session-ended")
 }

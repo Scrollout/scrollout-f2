@@ -122,7 +122,8 @@ main:focus {
   padding-inline-start: var(--space-4);
 }
 
-.summary a {
+.summary a,
+.error a {
   color: var(--color-error);
 }
 
@@ -145,6 +146,12 @@ main:focus {
   margin: 0 0 var(--space-2);
   color: var(--color-error);
   font-weight: 600;
+}
+
+.current {
+  margin: 0 0 var(--space-2);
+  padding-inline-start: var(--space-2);
+  border-inline-start: var(--focus-width) solid var(--color-accent);
 }
 
 .input {
