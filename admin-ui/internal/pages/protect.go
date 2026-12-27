@@ -7,11 +7,13 @@ import (
 	"net/url"
 
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 )
 
 // protect sets the security headers of each answer, and refuses each change that does not come from the admin UI (FR-007).
 // `refuse` sends the page with the status 403.
-func protect(logger *slog.Logger, issuer string, refuse http.HandlerFunc, next http.Handler) http.Handler {
+func protect(logger *slog.Logger, issuer string, accountOf func(*http.Request) store.Account,
+	refuse func(http.ResponseWriter, *http.Request, store.Account), next http.Handler) http.Handler {
 	origins := http.NewCrossOriginProtection()
 	policy := contentPolicy(issuer)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -22,8 +24,10 @@ func protect(logger *slog.Logger, issuer string, refuse http.HandlerFunc, next h
 		header.Set("Content-Security-Policy", policy)
 		header.Set("Cache-Control", "no-store")
 		if err := checkOrigin(origins, r); err != nil {
-			platform.LogEvent(r, logger, slog.LevelWarn, platform.EventRequestRefused, slog.String("reason", "wrong origin"))
-			refuse(w, r)
+			account := accountOf(r)
+			platform.LogEvent(r, logger, slog.LevelWarn, platform.EventRequestRefused,
+				slog.String("reason", "wrong origin"), slog.String("account", account.Subject))
+			refuse(w, r, account)
 			return
 		}
 		next.ServeHTTP(w, r)

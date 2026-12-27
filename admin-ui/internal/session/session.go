@@ -121,7 +121,7 @@ func (s *Sessions) Start(ctx context.Context, account store.Account, tokens Toke
 	return id, nil
 }
 
-// Open gives the session with a valid access token, or ErrEnded, or ErrProviderIsAway. With the last one, it gives only the account.
+// Open gives the session with a valid access token, or ErrEnded, or ErrProviderIsAway. With an error, it gives only the account, if known.
 func (s *Sessions) Open(ctx context.Context, id string, purpose Purpose) (Session, error) {
 	// A person can close the page while the provider gives new tokens. The old refresh token does not work after that,
 	// so the new one must still be stored.
@@ -155,7 +155,7 @@ func (s *Sessions) Open(ctx context.Context, id string, purpose Purpose) (Sessio
 		return Session{Account: opened.Account}, fmt.Errorf("open the session: %w", err)
 	case ended != "":
 		s.logEnd(ctx, opened.Account, ended)
-		return Session{}, ErrEnded
+		return Session{Account: opened.Account}, ErrEnded
 	}
 	return opened, nil
 }

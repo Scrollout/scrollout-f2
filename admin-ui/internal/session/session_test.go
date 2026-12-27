@@ -170,8 +170,10 @@ func TestTimeLimits(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	id := s.start(t, tokens("a", 48*time.Hour))
+	var account store.Account
 	open := func(use session.Purpose) error {
-		_, err := s.sessions.Open(t.Context(), id, use)
+		opened, err := s.sessions.Open(t.Context(), id, use)
+		account = opened.Account
 		return err
 	}
 	// Each use gives one more hour, but a question of the script does not.
@@ -181,6 +183,7 @@ func TestTimeLimits(t *testing.T) {
 	noError(t, open(session.Watch))
 	s.database.Age(t, 11*time.Minute, 11*time.Minute)
 	isError(t, "one hour without use", open(session.Use), session.ErrEnded)
+	equal(t, "account of the ended session", account, person)
 	s.event(t, "sessionEnded", "time limit")
 
 	id = s.start(t, tokens("a", 48*time.Hour))
@@ -188,6 +191,7 @@ func TestTimeLimits(t *testing.T) {
 	isError(t, "24 hours in total", open(session.Use), session.ErrEnded)
 	s.event(t, "sessionEnded", "time limit")
 	isError(t, "ended session", open(session.Use), session.ErrEnded)
+	equal(t, "account of an absent session", account, store.Account{})
 }
 
 func TestALoginLogsTheEndOfOldSessions(t *testing.T) {

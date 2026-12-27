@@ -247,6 +247,61 @@ func TestLoginPage(t *testing.T) {
 	}
 }
 
+// Each page with a session names the account (contract, "Each page").
+func TestLoginPageWithASession(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.get("/login").has(t, "open session", http.StatusOK, "A Person", "Log out", `action="/login"`)
+	s.id = "an-old-id"
+	s.get("/login").has(t, "unknown session", http.StatusOK, "!A Person", "!Log out", `action="/login"`)
+	s.logIn(t, time.Hour)
+	s.database.Age(t, 0, 2*time.Hour)
+	s.get("/login").has(t, "ended session", http.StatusOK, "!A Person", "!Log out", `action="/login"`)
+}
+
+// A refusal names the account if the session is known (FR-057).
+func TestARefusalNamesTheAccount(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	refuse := func() {
+		r := httptest.NewRequest(http.MethodPost, "https://admin.example/domains/new", http.NoBody)
+		r.Header.Set("Origin", "https://outside.example")
+		r.Header.Set("X-Forwarded-For", "192.0.2.7")
+		if s.id != "" {
+			r.AddCookie(session.NewCookie("__Host-session", s.id, 0))
+		}
+		w := httptest.NewRecorder()
+		s.handler.ServeHTTP(w, r)
+		equal(t, "status", w.Code, http.StatusForbidden)
+	}
+	known := s.id
+	for _, s.id = range []string{known, "an-old-id", ""} {
+		refuse()
+	}
+	equal(t, "accounts, wrong origin", fmt.Sprint(s.refusedAccounts(t, "wrong origin")), "[7 <nil> <nil>]")
+
+	s.id = known
+	s.database.Age(t, 0, 2*time.Hour)
+	s.get("/domains")
+	s.get("/domains")
+	// The first request removes the session, so the second one belongs to nobody.
+	equal(t, "accounts, session ended", fmt.Sprint(s.refusedAccounts(t, "session ended")), "[7 <nil>]")
+}
+
+// refusedAccounts gives the account of each refusal with this reason.
+func (s *system) refusedAccounts(t *testing.T, reason string) []any {
+	t.Helper()
+	var accounts []any
+	for text := range strings.Lines(s.log.String()) {
+		var line map[string]any
+		noError(t, json.Unmarshal([]byte(text), &line))
+		if line["msg"] == "requestRefused" && line["reason"] == reason {
+			accounts = append(accounts, line["account"])
+		}
+	}
+	return accounts
+}
+
 func TestWithoutTheRole(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)

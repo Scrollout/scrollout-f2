@@ -62,12 +62,12 @@ func New(parts Parts) (http.Handler, error) {
 		mux.HandleFunc("GET /static/"+name, staticFile)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		p.showMessage(w, r, http.StatusNotFound, p.accountOf(r), textKey("notFound.title"), textKey("notFound.text"))
+		p.showMessage(w, r, http.StatusNotFound, p.accountOf(r).Name, textKey("notFound.title"), textKey("notFound.text"))
 	})
-	refuse := func(w http.ResponseWriter, r *http.Request) {
-		p.showMessage(w, r, http.StatusForbidden, p.accountOf(r), textKey("wrongOrigin.title"), textKey("wrongOrigin.text"))
+	refuse := func(w http.ResponseWriter, r *http.Request, account store.Account) {
+		p.showMessage(w, r, http.StatusForbidden, account.Name, textKey("wrongOrigin.title"), textKey("wrongOrigin.text"))
 	}
-	return protect(parts.Logger, parts.Issuer, refuse, mux), nil
+	return protect(parts.Logger, parts.Issuer, p.accountOf, refuse, mux), nil
 }
 
 // staticFile sends a file of the program. A new version of the program can change it, so the browser asks each time.
@@ -87,7 +87,9 @@ var loginReasons = map[login.Reason]textKey{
 
 func (p *Pages) loginPage(w http.ResponseWriter, r *http.Request) {
 	reason := loginReasons[login.Reason(r.URL.Query().Get("reason"))]
-	p.show(w, r, http.StatusOK, "login", view{Title: textKey("login.title"), Body: struct{ Reason textKey }{reason}})
+	p.show(w, r, http.StatusOK, "login", view{
+		Title: textKey("login.title"), Account: p.accountOf(r).Name, Body: struct{ Reason textKey }{reason},
+	})
 }
 
 // visit is one request of an administrator.
@@ -139,16 +141,16 @@ func (p *Pages) openOr(purpose session.Purpose, failed func(visit, error), next 
 }
 
 // accountOf names the person for a page that needs no session. It is empty without one.
-func (p *Pages) accountOf(r *http.Request) string {
+func (p *Pages) accountOf(r *http.Request) store.Account {
 	id := session.IDOf(r)
 	if id == "" {
-		return ""
+		return store.Account{}
 	}
 	account, err := p.sessions.AccountOf(r.Context(), id)
 	if err != nil && !errors.Is(err, session.ErrEnded) {
 		p.logger.WarnContext(r.Context(), "the page does not name the account", slog.Any("error", err))
 	}
-	return account.Name
+	return account
 }
 
 // toLogin refuses the request. The script of a page gets no other page, because it would show it as the result.

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 )
 
 func TestOnlyTheAdminUIChangesSomething(t *testing.T) {
@@ -37,7 +38,8 @@ func TestOnlyTheAdminUIChangesSomething(t *testing.T) {
 			var log bytes.Buffer
 			called := false
 			handler := protect(platform.NewLogger(&log, "admin-ui", slog.LevelInfo), "https://login.example/realms/f2",
-				func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) },
+				func(*http.Request) store.Account { return store.Account{Subject: "7"} },
+				func(w http.ResponseWriter, _ *http.Request, _ store.Account) { w.WriteHeader(http.StatusForbidden) },
 				http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
 			r := httptest.NewRequest(test.method, own+"/domains/new", http.NoBody)
 			r.Header.Set("X-Forwarded-For", "192.0.2.7")
@@ -49,7 +51,7 @@ func TestOnlyTheAdminUIChangesSomething(t *testing.T) {
 			if called != test.allowed || (w.Code == http.StatusForbidden) == test.allowed {
 				t.Errorf("called = %t, status %d", called, w.Code)
 			}
-			refused := strings.Contains(log.String(), `"msg":"requestRefused","service":"admin-ui","reason":"wrong origin","sourceAddress":"192.0.2.7"`)
+			refused := strings.Contains(log.String(), `"msg":"requestRefused","service":"admin-ui","reason":"wrong origin","account":"7","sourceAddress":"192.0.2.7"`)
 			if refused == test.allowed {
 				t.Errorf("got the log %s", log.String())
 			}
