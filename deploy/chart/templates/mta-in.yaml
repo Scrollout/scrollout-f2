@@ -1,6 +1,8 @@
 {{- $labels := include "f2.labels" . }}
 {{- $image := required "Set images.mta-in" (index .Values.images "mta-in") }}
 {{- $name := required "Set hosts.mail" .Values.hosts.mail }}
+{{- include "f2.localVolumes" (dict "context" . "name" "mail-queue" "claim" "queue-mta-in" "size" "10Gi") }}
+---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -102,5 +104,10 @@ spec:
               csi.cert-manager.io/key-usages: digital signature,server auth
               csi.cert-manager.io/key-encoding: PKCS8
         - { name: configuration, emptyDir: { medium: Memory } }
-        - { name: queue, emptyDir: {} }
         - { name: state, emptyDir: { medium: Memory } }
+  volumeClaimTemplates:
+    - metadata: { name: queue }
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: f2-local
+        resources: { requests: { storage: 10Gi } }

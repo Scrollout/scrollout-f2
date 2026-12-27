@@ -6,7 +6,7 @@
       {{- with .Fields}}
       <ul>
         {{- range .}}
-        <li>{{if .Target}}<a href="#{{.Target}}">{{t .Label}}</a>{{else}}{{t .Label}}{{end}}: {{template "fault" .Fault}}</li>
+        <li><a href="#{{.Target}}">{{t .Label}}</a>: {{template "fault" .Fault}}</li>
         {{- end}}
       </ul>
       {{- end}}
@@ -50,14 +50,19 @@
         {{- end}}
         <input class="input" type="text" id="next-hop" name="nextHop" value="{{.NextHop}}" autocapitalize="none" spellcheck="false" aria-describedby="next-hop-help{{if .Current}} next-hop-current{{end}}{{if .NextHopFault}} next-hop-error{{end}}"{{if .NextHopFault}} aria-invalid="true"{{end}}>
       </div>
-      <div class="field">
-        <span class="label">{{t "field.spamLevel"}}</span>
+      <fieldset class="field" role="radiogroup" aria-labelledby="spam-level-label" aria-describedby="spam-level-help{{if .Current}} spam-level-current{{end}}{{if .SpamLevelFault}} spam-level-error{{end}}"{{if .SpamLevelFault}} aria-invalid="true"{{end}}>
+        <legend class="label" id="spam-level-label">{{t "field.spamLevel"}}</legend>
+        <p class="help" id="spam-level-help">{{t "form.spamLevelHelp"}}</p>
+        {{- with .SpamLevelFault}}
+        <p class="error" id="spam-level-error">{{template "fault" .}}</p>
+        {{- end}}
         {{- with .Current}}
         <p class="current" id="spam-level-current">{{t "form.currentValue"}} {{.SpamLevel}}</p>
         {{- end}}
-        <span>{{.SpamLevel}}</span>
-        <input type="hidden" name="spamLevel" value="{{.SpamLevel}}">
-      </div>
+        <label class="choice"><input type="radio" id="spam-level-1" name="spamLevel" value="1"{{if eq .SpamLevel "1"}} checked{{end}}> {{t "form.spamLevel1"}}</label>
+        <label class="choice"><input type="radio" id="spam-level-5" name="spamLevel" value="5"{{if eq .SpamLevel "5"}} checked{{end}}> {{t "form.spamLevel5"}}</label>
+        <label class="choice"><input type="radio" id="spam-level-10" name="spamLevel" value="10"{{if eq .SpamLevel "10"}} checked{{end}}> {{t "form.spamLevel10"}}</label>
+      </fieldset>
       <button class="button" id="save" type="submit">{{t "form.save"}}</button>
     </form>
 {{- end}}

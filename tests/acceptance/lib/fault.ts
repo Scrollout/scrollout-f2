@@ -1,4 +1,4 @@
-import { runIn } from "./system.ts";
+import { runIn, startPart, stopPart } from "./system.ts";
 
 /** The settings copy of `smtp-access` on the node. */
 const folders = ["/var/lib/f2/settings-copy", "/var/lib/f2/settings-copy/revisions"];
@@ -11,4 +11,37 @@ export async function breakSettingsDisk(): Promise<void> {
 /** Ends the fault. It does nothing if there is none. */
 export async function repairSettingsDisk(): Promise<void> {
   await runIn("node", ["chattr", "-i", ...folders]);
+}
+
+const [copy] = folders;
+
+/** Removes the settings copy, as on a new mail server. `smtp-access` must not run. */
+export async function removeSettingsCopy(): Promise<void> {
+  await runIn("node", ["sh", "-c", `rm -rf ${copy}/revisions ${copy}/current.json`]);
+}
+
+/** Changes one byte in the content of each revision of the copy. `smtp-access` must not run. */
+export async function damageSettingsCopy(): Promise<void> {
+  const change = 'printf "#" | dd of="$file" bs=1 seek=100 conv=notrunc 2>/dev/null';
+  await runIn("node", ["sh", "-c", `for file in ${copy}/revisions/*.json; do ${change} || exit 1; done`]);
+}
+
+const queue = "/var/lib/f2/mail-queue";
+const isMounted = `grep -q ' ${queue} ' /proc/mounts`;
+
+/** A real full disk: the mail queue is on a small file system with less space than one message can need. */
+export async function fillQueueDisk(): Promise<void> {
+  await stopPart("mta-in");
+  await runIn("node", ["sh", "-c", `mount -t tmpfs -o size=30m,mode=755 tmpfs ${queue}`]);
+  await startPart("mta-in");
+}
+
+/** Brings the queue of before the fault back. It does nothing if there is no fault. */
+export async function freeQueueDisk(): Promise<void> {
+  const state = await runIn("node", ["sh", "-c", `${isMounted} && echo full || true`]);
+  if (state.trim() === "full") {
+    await stopPart("mta-in");
+    await runIn("node", ["umount", queue]);
+    await startPart("mta-in");
+  }
 }

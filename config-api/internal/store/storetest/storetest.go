@@ -73,7 +73,18 @@ func New(t *testing.T) *Database {
 // Open gives a store with the login of a role.
 func (d *Database) Open(t *testing.T, role string) *store.Store {
 	t.Helper()
-	opened, err := store.Open(t.Context(), d.Address(role, d.name))
+	return d.OpenThrough(t, role, d.server.Host)
+}
+
+// Server is the host and the port of PostgreSQL.
+func (d *Database) Server() string { return d.server.Host }
+
+// OpenThrough connects to another host and port, which must pass the connection on to the server.
+func (d *Database) OpenThrough(t *testing.T, role, host string) *store.Store {
+	t.Helper()
+	through := *d
+	through.server.Host = host
+	opened, err := store.Open(t.Context(), through.Address(role, d.name))
 	if err != nil {
 		t.Fatal(err)
 	}

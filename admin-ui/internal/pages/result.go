@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/apiclient"
 )
@@ -18,6 +19,16 @@ func changeAddress(domain string, revision int64) string {
 	return domainAddress(domain) + "/changes/" + strconv.FormatInt(revision, 10)
 }
 
+// confirmationTime is how long the result page waits before it says that a confirmation is missing (FR-030).
+const confirmationTime = time.Minute
+
+// newOutcome is the result with its notes. The list shows only the word.
+func newOutcome(change apiclient.Change) resultView {
+	outcome := newResultView(change.Result)
+	outcome.Late = change.Result == apiclient.Waiting && time.Since(change.ChangedAt) > confirmationTime
+	return outcome
+}
+
 // changePage shows the result of a change, and the form with the values in use (FR-027).
 func (p *Pages) changePage(v visit) {
 	change, found := p.readChange(v)
@@ -25,7 +36,7 @@ func (p *Pages) changePage(v visit) {
 		return
 	}
 	if form, found := p.formOf(v, change); found {
-		form.Change = &changeView{Result: newResultView(change.Result), Address: changeAddress(change.Domain, change.Revision)}
+		form.Change = &changeView{Result: newOutcome(change), Address: changeAddress(change.Domain, change.Revision)}
 		p.showForm(v, http.StatusOK, form)
 	}
 }
@@ -59,7 +70,7 @@ func (p *Pages) formOf(v visit, change apiclient.Change) (formView, bool) {
 // result sends only the word and its note, for the script of the page.
 func (p *Pages) result(v visit) {
 	if change, found := p.readChange(v); found {
-		p.render(v.w, v.r, http.StatusOK, p.templates["result"], "outcome", newResultView(change.Result))
+		p.render(v.w, v.r, http.StatusOK, p.templates["result"], "outcome", newOutcome(change))
 	}
 }
 

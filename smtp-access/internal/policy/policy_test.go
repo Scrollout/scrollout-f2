@@ -82,6 +82,24 @@ func TestOtherRequests(t *testing.T) {
 	expect(t, "too many lines", ask(t, p, strings.Repeat("a=b\n", 20000)+"\n"), "the request is too large")
 }
 
+// The load test compares this time with its threshold.
+func TestTheLogHasTheTimeOfEachAnswer(t *testing.T) {
+	t.Parallel()
+	var log strings.Builder
+	p := New(slog.New(slog.NewJSONHandler(&log, nil)), &revisionstest.Settings{})
+	expect(t, "answer", ask(t, p, recipient("1", "u@a.example")), tryAgain)
+	var line struct {
+		Domain     string `json:"domain"`
+		DurationMs *int64 `json:"durationMs"`
+	}
+	if err := json.Unmarshal([]byte(log.String()), &line); err != nil {
+		t.Fatal(err)
+	}
+	if line.Domain != "a.example" || line.DurationMs == nil || *line.DurationMs < 0 {
+		t.Errorf("log line %s", log.String())
+	}
+}
+
 func TestMessagesAreForgotten(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

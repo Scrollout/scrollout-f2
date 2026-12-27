@@ -69,6 +69,23 @@ test("the domain name can have upper case (FR-034)", async () => {
   await waitForMail("next-hop-2", subject);
 });
 
+test("a domain that was refused before gets mail after its change is applied (FR-033)", async () => {
+  test.setTimeout(90_000);
+  const domain = `late-${run}.example`;
+  const recipient = `user@${domain}`;
+  const subject = `late ${randomUUID()}`;
+  const mail = { from: "sender@outside.example", recipients: [recipient], message: cleanMessage(recipient, subject) };
+  const refused = await sendMail(mail);
+  expect(refused.recipients).toEqual([expect.stringMatching(/^550 5\.7\.1 /u)]);
+  const api = await administratorApi();
+  await api.apply(domain, { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 });
+  // The same sender and recipient: Postfix must not answer from memory.
+  const result = await sendMail(mail);
+  expect(result.recipients).toEqual([expect.stringMatching(/^250 2\.1\.5 /u)]);
+  expect(result.data).toMatch(/^250 2\.0\.0 /u);
+  await waitForMail("next-hop-1", subject);
+});
+
 test("no address form opens the relay (1.3, SC-005)", async () => {
   const recipients = [
     `user%other.example@${domainA}`,

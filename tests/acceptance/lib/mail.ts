@@ -1,3 +1,4 @@
+import { expect } from "@playwright/test";
 import { runIn, system, type Container, type TestClient } from "./system.ts";
 import type { SmtpRequest, SmtpResult } from "./smtp-client.ts";
 
@@ -30,18 +31,40 @@ export interface ReceivedMail {
 }
 
 /** Asks the API of a receiving server from a client, because only the mail network reaches it. */
-async function mailpit(server: NextHop, path: string, method: "GET" | "DELETE" = "GET"): Promise<string> {
-  const script = "const [u, m] = process.argv.slice(1); process.stdout.write(await (await fetch(u, { method: m })).text())";
+async function mailpit(server: NextHop, path: string, method = "GET", body?: unknown): Promise<string> {
+  const script = `
+    const [url, method, body] = process.argv.slice(1);
+    const answer = await fetch(url, { method, body });
+    if (!answer.ok) throw new Error(url + ": " + answer.status + " " + (await answer.text()));
+    process.stdout.write(await answer.text());`;
   const url = `http://${server}:8025${path}`;
-  return await runIn("client-1", ["node", "--input-type=module", "--eval", script, url, method]);
+  const values = body === undefined ? [] : [JSON.stringify(body)];
+  return await runIn("client-1", ["node", "--input-type=module", "--eval", script, url, method, ...values]);
 }
 
-/** Messages with this text in the subject that a server received, newest first. */
-export async function receivedMails(server: NextHop, subject: string): Promise<ReceivedMail[]> {
-  const query = encodeURIComponent(`subject:"${subject}"`);
+/** The server refuses each recipient for good, or takes all of them again. */
+export async function refuseRecipients(server: "next-hop-2", refuse: boolean): Promise<void> {
+  await mailpit(server, "/api/v1/chaos", "PUT", { Recipient: { ErrorCode: 550, Probability: refuse ? 100 : 0 } });
+}
+
+/** Messages with this text in a header or in the body that a server received, newest first. */
+export async function receivedMails(server: NextHop, text: string): Promise<ReceivedMail[]> {
+  const query = encodeURIComponent(`"${text}"`);
   const output = await mailpit(server, `/api/v1/search?limit=500&query=${query}`);
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- format of the Mailpit API.
   return (JSON.parse(output) as { messages: ReceivedMail[] }).messages;
+}
+
+/** Waits for a large message to this domain, then deletes it. Many of them make each later search slow. */
+export async function removeLargeMail(server: NextHop, domain: string): Promise<void> {
+  const search = `/api/v1/search?query=${encodeURIComponent(`to:"${domain}" larger:1M`)}`;
+  await expect
+    .poll(async () => {
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- format of the Mailpit API.
+      return (JSON.parse(await mailpit(server, search)) as { messages: unknown[] }).messages.length;
+    }, { message: `${server} receives the large message`, timeout: 30_000 })
+    .toBe(1);
+  await mailpit(server, search, "DELETE");
 }
 
 /** The complete message as the server received it. */

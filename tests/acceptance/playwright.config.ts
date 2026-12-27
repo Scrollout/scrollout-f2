@@ -3,8 +3,8 @@ import { defineConfig } from "@playwright/test";
 /** Parts that do not stop or change a helper. They run in parallel. */
 const parallelParts = ["login", "domains", "accessibility", "deliver", "filter", "networks"];
 
-/** Parts that stop or change a helper. They run one after the other, after the parallel parts. */
-const serialParts = ["failed-apply", "helpers", "queue", "control-plane"];
+/** Parts that stop or change a helper, or that need the complete machine. They run one after the other, after the parallel parts. */
+const serialParts = ["failed-apply", "helpers", "queue", "control-plane", "load"];
 
 /** Reads the logs of all other parts, so it runs last. */
 const lastPart = "logs";

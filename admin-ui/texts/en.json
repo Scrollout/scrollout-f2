@@ -46,6 +46,10 @@
   "form.domainHelp": "The part of a mail address after the @, e.g. example.com. You cannot change this name later.",
   "form.domainFixed": "The part of a mail address after the @, e.g. example.com. You cannot change this name.",
   "form.nextHopHelp": "The mail server that gets the mail of this domain, e.g. mail.example.com. You can add a port, e.g. mail.example.com:2525. Without one, the port is 25. A wrong server gets the mail of this domain. The server must offer encryption (STARTTLS). If it does not, the mail waits and then goes back to the sender.",
+  "form.spamLevelHelp": "How strictly the gateway filters spam. Level 1 can reject good mail. Level 10 lets more spam pass.",
+  "form.spamLevel1": "1 (strict)",
+  "form.spamLevel5": "5 (standard)",
+  "form.spamLevel10": "10 (permissive)",
   "form.save": "Save",
   "form.currentValue": "Current value:",
   "form.showDomain": "Open this domain",
@@ -70,5 +74,6 @@
   "result.waiting": "waiting",
   "result.applied": "applied",
   "result.failed": "failed",
-  "result.previousInUse": "The previous settings are still in use."
+  "result.previousInUse": "The previous settings are still in use.",
+  "result.notConfirmed": "The mail server has not confirmed this change yet. The previous settings can still be in use."
 }

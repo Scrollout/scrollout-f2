@@ -16,10 +16,14 @@ function parse(line: string): LogLine[] {
   }
 }
 
+/** The text lines that a part wrote in the last minutes. Postfix and Rspamd write no JSON. */
+export async function textLines(part: Part): Promise<string[]> {
+  return (await kubectl(["logs", "--selector", `app=${part}`, "--tail=-1", "--since=15m"])).split("\n");
+}
+
 /** The JSON lines that a part wrote in the last minutes. */
 export async function logLines(part: Part): Promise<LogLine[]> {
-  const output = await kubectl(["logs", "--selector", `app=${part}`, "--tail=-1", "--since=15m"]);
-  return output.split("\n").flatMap((line) => parse(line));
+  return (await textLines(part)).flatMap((line) => parse(line));
 }
 
 /** The contract names the event of a line, but not its key. So this looks at each value. */

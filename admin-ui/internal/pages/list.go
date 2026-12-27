@@ -44,6 +44,8 @@ type resultView struct {
 	Final bool
 	// Previous says that the settings from before the change are in use (FR-029).
 	Previous bool
+	// Late says that no mail server has confirmed the change in time (FR-030).
+	Late bool
 }
 
 func newResultView(result apiclient.Result) resultView {

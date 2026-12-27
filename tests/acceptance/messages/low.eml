@@ -1,0 +1,7 @@
+To: <{{recipient}}>
+Subject:
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Hello, the meeting starts at ten.
+Reference {{id}}

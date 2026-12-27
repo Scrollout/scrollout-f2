@@ -5,6 +5,7 @@
  */
 import { connect as connectTcp, type Socket } from "node:net";
 import { text } from "node:stream/consumers";
+import { setTimeout as sleep } from "node:timers/promises";
 import { connect as connectTls, type ConnectionOptions, type TLSSocket } from "node:tls";
 import { pathToFileURL } from "node:url";
 
@@ -22,6 +23,10 @@ export interface SmtpRequest {
   /** Complete message, lines with CRLF. Without it, the session ends after the recipients. */
   readonly message?: string;
   readonly startTls?: TlsOffer;
+  /** Bytes that the client announces with the parameter SIZE (RFC 1870). */
+  readonly announcedSize?: number;
+  /** Milliseconds between the last recipient and the message. */
+  readonly pause?: number;
   /** Milliseconds for each reply. */
   readonly timeout?: number;
 }
@@ -33,6 +38,9 @@ export interface SmtpResult {
   readonly tls?: string;
   readonly mail: string;
   readonly recipients: string[];
+  /** Times of the last reply to a recipient and of the start of the message, in milliseconds since 1970. */
+  readonly recipientsAt?: number;
+  readonly dataAt?: number;
   /** The final reply. Absent if no recipient was accepted, or if the request has no message. */
   readonly data?: string;
   /** Absent if the session ended without an error. */
@@ -45,10 +53,13 @@ type Result = { -readonly [key in keyof SmtpResult]: SmtpResult[key] };
 class Session {
   #socket: Socket;
   #buffer = "";
+  /** Why the server can send nothing more. */
+  #end: Error | undefined;
+  #wake: (() => void) | undefined;
   readonly #timeout: number;
 
   constructor(socket: Socket, timeout: number) {
-    this.#socket = socket;
+    this.#socket = this.#watch(socket);
     this.#timeout = timeout;
   }
 
@@ -57,7 +68,7 @@ class Session {
     let end = Session.#endOfReply(this.#buffer);
     while (end === -1) {
       // oxlint-disable-next-line no-await-in-loop -- each part of a reply comes after the one before it.
-      this.#buffer += await this.#read(deadline);
+      await this.#more(deadline);
       end = Session.#endOfReply(this.#buffer);
     }
     const reply = this.#buffer.slice(0, end).trimEnd();
@@ -72,6 +83,7 @@ class Session {
 
   async startTls(offer: TlsOffer): Promise<string> {
     const { promise, resolve, reject } = Promise.withResolvers<TLSSocket>();
+    this.#socket.removeAllListeners("data");
     // The gateway has a certificate of the test CA. A sending server does not check it.
     const options: ConnectionOptions = { socket: this.#socket, rejectUnauthorized: false };
     if (offer.groups !== undefined) {
@@ -87,7 +99,7 @@ class Session {
       resolve(socket);
     });
     socket.once("error", reject);
-    this.#socket = await promise;
+    this.#socket = this.#watch(await promise);
     const info = socket.getEphemeralKeyInfo();
     return `${socket.getProtocol() ?? "none"} ${info !== null && "name" in info ? (info.name ?? "") : ""}`;
   }
@@ -96,28 +108,36 @@ class Session {
     this.#socket.destroy();
   }
 
-  async #read(signal: AbortSignal): Promise<string> {
-    const { promise, resolve, reject } = Promise.withResolvers<string>();
-    const socket = this.#socket;
-    const onData = (chunk: Buffer): void => {
-      resolve(chunk.toString("latin1"));
+  /** Keeps each reply and the end of the connection, also while nobody waits for it. */
+  #watch<Kind extends Socket>(socket: Kind): Kind {
+    socket.on("data", (chunk: Buffer) => {
+      this.#buffer += chunk.toString("latin1");
+      this.#wake?.();
+    });
+    const end = (error: Error): void => {
+      this.#end ??= error;
+      this.#wake?.();
     };
-    const onError = (error: Error): void => {
-      reject(error);
-    };
-    const onClose = (): void => {
-      reject(new Error("connection closed"));
-    };
-    const onAbort = (): void => {
-      reject(new Error("no reply in time"));
-    };
-    socket.once("data", onData).once("error", onError).once("close", onClose);
-    signal.addEventListener("abort", onAbort, { once: true });
-    try {
-      return await promise;
-    } finally {
-      socket.off("data", onData).off("error", onError).off("close", onClose);
-      signal.removeEventListener("abort", onAbort);
+    socket.on("error", end);
+    socket.on("close", () => {
+      end(new Error("connection closed"));
+    });
+    return socket;
+  }
+
+  /** Waits until the server sends something. */
+  async #more(deadline: AbortSignal): Promise<void> {
+    if (this.#end !== undefined) {
+      throw this.#end;
+    }
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.#wake = resolve;
+    deadline.addEventListener("abort", () => {
+      resolve();
+    }, { once: true });
+    await promise;
+    if (deadline.aborted) {
+      throw new Error("no reply in time");
     }
   }
 
@@ -157,9 +177,15 @@ async function talk(session: Session, request: SmtpRequest, result: Result): Pro
     result.tls = await session.startTls(request.startTls);
     result.ehlo = await session.command("EHLO client.outside.example");
   }
-  result.mail = await session.command(`MAIL FROM:<${request.from}>`);
+  const size = request.announcedSize === undefined ? "" : ` SIZE=${request.announcedSize}`;
+  result.mail = await session.command(`MAIL FROM:<${request.from}>${size}`);
   await sendRecipients(session, request, result);
+  result.recipientsAt = Date.now();
+  if (request.pause !== undefined) {
+    await sleep(request.pause);
+  }
   if (request.message !== undefined && result.recipients.some(accepted)) {
+    result.dataAt = Date.now();
     result.data = await sendMessage(session, request.message);
   }
   await session.command("QUIT");

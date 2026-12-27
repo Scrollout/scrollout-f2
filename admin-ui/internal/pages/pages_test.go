@@ -293,13 +293,43 @@ func TestForms(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	s.get("/domains/new").has(t, "new domain", http.StatusOK, `action="/domains/new"`, `aria-describedby="domain-help"`,
-		`id="domain-help"`, "STARTTLS", `name="spamLevel" value="5"`, "!readonly", "!aria-invalid", `name="etag" value=""`)
+		`id="domain-help"`, "STARTTLS", "!readonly", "!aria-invalid", `name="etag" value=""`)
 
 	s.api.set("GET /domains/a.example", http.StatusOK, oneDomain)
 	s.api.set("GET /changes", http.StatusOK, `{"changes":[]}`)
 	s.get("/domains/a.example").has(t, "domain", http.StatusOK, `action="/domains/a.example"`, "readonly", `value="mail.a.example:2525"`,
-		`name="spamLevel" value="10"`, `name="etag" value="&#34;6&#34;"`)
+		`name="etag" value="&#34;6&#34;"`)
 	s.get("/domains/b.example").has(t, "absent domain", http.StatusNotFound, "Log out", "!<form method=\"post\" action=\"/domains")
+}
+
+// hasLevels finds the three radio buttons, and only the wanted one is on. Empty: none is on.
+func (p page) hasLevels(t *testing.T, name, selected string) {
+	t.Helper()
+	for _, level := range []string{"1", "5", "10"} {
+		button := fmt.Sprintf(`type="radio" id="spam-level-%s" name="spamLevel" value="%s"`, level, level)
+		p.has(t, name, p.status, button)
+		equal(t, name+", level "+level+" is on", strings.Contains(p.body, button+" checked"), level == selected)
+	}
+	equal(t, name+", levels", strings.Count(p.body, `name="spamLevel"`), 3)
+}
+
+// One control sets the level, and its help text names both risks (FR-011, FR-012).
+func TestSpamLevel(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	added := s.get("/domains/new")
+	added.hasLevels(t, "new domain", "5")
+	added.has(t, "new domain", http.StatusOK, `role="radiogroup"`, `aria-describedby="spam-level-help"`, `id="spam-level-help"`,
+		"reject good mail", "more spam")
+
+	s.api.set("GET /domains/a.example", http.StatusOK, oneDomain)
+	s.api.set("GET /changes", http.StatusOK, `{"changes":[]}`)
+	s.get("/domains/a.example").hasLevels(t, "domain", "10")
+
+	// The entered level stays after another wrong value (FR-013).
+	s.api.set("PUT /domains/a.example", http.StatusUnprocessableEntity,
+		`{"type":"/problems/invalid-values","status":422,"errors":[{"field":"nextHop","code":"not-a-next-hop","detail":"x"}]}`)
+	s.post("/domains/a.example", form("a.example", "http://x", "1", `"6"`)).hasLevels(t, "wrong next hop", "1")
 }
 
 func form(domain, nextHop, level, etag string) url.Values {
@@ -336,11 +366,14 @@ func TestWrongValues(t *testing.T) {
 		"!Detail 1.", "Enter a name such as", "Detail &lt;2&gt;.")
 	equal(t, "wrong fields", strings.Count(got.body, `aria-invalid="true"`), 2)
 
-	// The spam level has no control yet, so its message is only in the summary.
+	// Only a changed form can send such a level. No button is on, and the message is at the control.
 	s.api.set("PUT /domains/b.example", http.StatusUnprocessableEntity,
 		`{"type":"/problems/invalid-values","status":422,"errors":[{"field":"spamLevel","code":"not-an-offered-level","detail":"x"}]}`)
-	s.post("/domains/new", form("b.example", "mail.b.example", "high", "")).has(t, "level", http.StatusUnprocessableEntity,
-		"Use 1, 5 or 10", "!aria-invalid", `value="mail.b.example"`)
+	level := s.post("/domains/new", form("b.example", "mail.b.example", "high", ""))
+	level.has(t, "level", http.StatusUnprocessableEntity, "Use 1, 5 or 10", `href="#spam-level-1"`, `id="spam-level-error"`,
+		`aria-describedby="spam-level-help spam-level-error" aria-invalid="true"`, `value="mail.b.example"`)
+	level.hasLevels(t, "level", "")
+	equal(t, "wrong fields", strings.Count(level.body, `aria-invalid="true"`), 1)
 }
 
 func TestASaveThatFails(t *testing.T) {
@@ -366,10 +399,12 @@ func TestAnotherPersonChangedTheDomain(t *testing.T) {
 	values := form("a.example", "entered.a.example", "5", `"5"`)
 	s.api.set(request, http.StatusPreconditionFailed, problem("domain-changed", 412))
 	s.api.set("GET /domains/a.example", http.StatusOK, oneDomain)
-	s.post("/domains/a.example", values).has(t, "conflict", http.StatusConflict,
+	conflict := s.post("/domains/a.example", values)
+	conflict.hasLevels(t, "conflict", "5")
+	conflict.has(t, "conflict", http.StatusConflict,
 		`id="summary" tabindex="-1" autofocus`, "Another person changed this domain.", `action="/domains/a.example"`, "readonly",
 		`value="entered.a.example"`, `aria-describedby="next-hop-help next-hop-current"`, `id="next-hop-current"`, "mail.a.example:2525",
-		`name="spamLevel" value="5"`, `id="spam-level-current"`, `name="etag" value="&#34;6&#34;"`, "!aria-invalid")
+		`id="spam-level-current"`, `aria-describedby="spam-level-help spam-level-current"`, `name="etag" value="&#34;6&#34;"`, "!aria-invalid")
 
 	// Without the current values, the old version stays. So the next save finds the conflict again.
 	s.api.set("GET /domains/a.example", http.StatusServiceUnavailable, problem("unavailable", 503))
@@ -432,13 +467,39 @@ func TestChangePage(t *testing.T) {
 	}
 }
 
+// After 60 seconds, the page says that no mail server has confirmed the change (FR-030).
+func TestAChangeThatWaitsLong(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.api.set("GET /domains/a.example", http.StatusOK, oneDomain)
+	const note = "The mail server has not confirmed this change yet. The previous settings can still be in use."
+	for _, test := range []struct {
+		result string
+		age    time.Duration
+		noted  bool
+	}{
+		{"waiting", 50 * time.Second, false}, {"waiting", 61 * time.Second, true}, {"waiting", 48 * time.Hour, true},
+		{"applied", time.Hour, false}, {"failed", time.Hour, false}, {"applied in part", time.Hour, false},
+	} {
+		name := fmt.Sprintf("%s after %s", test.result, test.age)
+		body := strings.Replace(fmt.Sprintf(change, test.result), "{", `{"changedAt":"`+time.Now().Add(-test.age).UTC().Format(time.RFC3339Nano)+`",`, 1)
+		s.api.set("GET /changes/7", http.StatusOK, body)
+		for _, path := range []string{"/domains/a.example/changes/7", "/domains/a.example/changes/7/result"} {
+			got := s.get(path)
+			got.has(t, name, http.StatusOK, test.result)
+			equal(t, name+", note, "+path, strings.Contains(got.body, note), test.noted)
+		}
+	}
+}
+
 // A new domain that failed is not in use, so only the record of the change has its values.
 func TestChangePageOfADomainThatIsNotInUse(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	s.api.set("GET /changes/7", http.StatusOK, fmt.Sprintf(change, "failed"))
-	s.get("/domains/a.example/changes/7").has(t, "page", http.StatusOK, "failed", `action="/domains/new"`,
-		`value="a.example"`, `value="new.a.example"`, `name="spamLevel" value="10"`, "!readonly")
+	failed := s.get("/domains/a.example/changes/7")
+	failed.has(t, "page", http.StatusOK, "failed", `action="/domains/new"`, `value="a.example"`, `value="new.a.example"`, "!readonly")
+	failed.hasLevels(t, "page", "10")
 	s.get("/domains/a.example/changes/7/form").has(t, "form for the script", http.StatusOK, `action="/domains/new"`,
 		`value="a.example"`, `value="new.a.example"`, "!readonly", "!<html", "!<h1")
 	s.api.set("GET /domains/a.example", http.StatusOK, oneDomain)

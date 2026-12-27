@@ -17,7 +17,7 @@ async function ask(part) {
 }
 
 /**
- * After a failed change, other values are in use. Text that the person typed in the meantime stays, and so does the focus.
+ * After a failed change, other values are in use. What the person entered in the meantime stays, and so does the focus.
  * @returns {Promise<boolean>} False if there is no new form yet.
  */
 async function updateForm() {
@@ -29,8 +29,15 @@ async function updateForm() {
   }
   for (const input of old.querySelectorAll("input")) {
     const next = form.elements.namedItem(input.id);
-    if (input.value !== input.defaultValue && next instanceof HTMLInputElement) {
+    if (!(next instanceof HTMLInputElement)) {
+      continue;
+    }
+    if (input.value !== input.defaultValue) {
       next.value = input.value;
+    }
+    // One radio button that is on turns the others off.
+    if (input.checked && !input.defaultChecked) {
+      next.checked = true;
     }
   }
   const focused = old.contains(document.activeElement) ? document.activeElement?.id : undefined;

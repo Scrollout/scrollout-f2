@@ -26,9 +26,10 @@ type formView struct {
 	// ETag is the version of the domain that the person has seen.
 	ETag string
 
-	DomainFault  *fault
-	NextHopFault *fault
-	Summary      *summary
+	DomainFault    *fault
+	NextHopFault   *fault
+	SpamLevelFault *fault
+	Summary        *summary
 	// Current has the values in use, if another person changed them in the meantime.
 	Current *apiclient.DomainValues
 	// LastFailed is the address of the last change, if it failed.
@@ -45,7 +46,7 @@ type summary struct {
 
 type fieldFault struct {
 	Label textKey
-	// Target is the ID of the control, or empty if the form has none.
+	// Target is the ID of the control.
 	Target string
 	Fault  *fault
 }
@@ -227,7 +228,7 @@ func (f *formView) addFaults(err error) {
 		case "nextHop":
 			field.Label, field.Target, f.NextHopFault = textKey("field.nextHop"), "next-hop", found
 		default:
-			field.Label = textKey("field.spamLevel")
+			field.Label, field.Target, f.SpamLevelFault = textKey("field.spamLevel"), "spam-level-1", found
 		}
 		f.Summary.Fields = append(f.Summary.Fields, field)
 	}

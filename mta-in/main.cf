@@ -38,6 +38,14 @@ transport_maps = socketmap:inet:smtp-access:10032:nexthops
 # Without a next hop, mail waits. By default, Postfix would look for an MX.
 relay_transport = retry:4.3.0 The next hop is not known now
 
+# --- Mail that waits. Tries for 5 days (RFC 5321, section 4.5.4.1), then a bounce to the sender. ---
+queue_run_delay = 300s
+minimal_backoff_time = 300s
+maximal_backoff_time = 4000s
+maximal_queue_lifetime = 5d
+# A bounce that nobody takes. It has no sender address, so it ends without a further bounce.
+bounce_queue_lifetime = 5d
+
 # --- TLS 1.2 and 1.3 ---
 smtpd_tls_security_level = may
 smtpd_tls_chain_files = /certificates/tls.key, /certificates/tls.crt

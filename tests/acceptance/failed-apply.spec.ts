@@ -13,6 +13,7 @@ import {
   openNewDomain,
   save,
   saveAndWait,
+  spamLevel,
 } from "./lib/admin-ui.ts";
 import { expectDelivery } from "./lib/clean-mail.ts";
 import { breakSettingsDisk, repairSettingsDisk } from "./lib/fault.ts";
@@ -130,13 +131,16 @@ test("a change on a waiting one fails with it, and both stay failed (FR-050, FR-
   const savedSecond = Date.now();
   await save(other);
   await Promise.all([expectChangePage(page, first), expectChangePage(other, second)]);
-  // Text that the administrator types while a change waits stays there, with the focus.
+  // What the administrator enters while a change waits stays there, with the focus.
   const typed = "next-hop-2.f2.test:2525";
+  await spamLevel(other, 10).check();
   await field(other, "Next hop").fill(typed);
   await Promise.all([expectResult(page, "failed", savedFirst), expectResult(other, "failed", savedSecond)]);
   await expect(field(page, "Next hop")).toHaveValue(before.nextHop);
   await expect(field(other, "Next hop")).toHaveValue(typed);
   await expect(field(other, "Next hop")).toBeFocused();
+  await expect(spamLevel(other, 10)).toBeChecked();
+  await expect(spamLevel(page, before.spamLevel)).toBeChecked();
 
   const [[one], [two]] = await Promise.all([api.changes(first), api.changes(second)]);
   // The second change was stored while the first one was waiting.

@@ -40,6 +40,11 @@ export function field(page: Page, name: FieldName): Locator {
   return page.getByRole("textbox", { name, exact: true });
 }
 
+/** One radio button of the control for the spam level. */
+export function spamLevel(page: Page, level: 1 | 5 | 10): Locator {
+  return page.getByRole("radiogroup", { name: "Spam level" }).getByRole("radio", { name: new RegExp(`^${level}\\b`, "u") });
+}
+
 /** Fills the form for a new domain. The spam level keeps its value 5. */
 export async function openNewDomain(page: Page, domain: string, nextHop: string): Promise<void> {
   await page.goto(`${adminUi}/domains/new`);

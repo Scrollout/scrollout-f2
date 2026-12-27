@@ -30,6 +30,9 @@ export type Part =
   | "postgresql"
   | "smtp-access";
 
+/** Mail does not depend on these parts. */
+export const controlPlane = ["admin-ui", "config-read", "config-worker", "config-write", "keycloak", "postgresql"] as const satisfies readonly Part[];
+
 const statefulParts: ReadonlySet<Part> = new Set<Part>(["mta-in", "smtp-access", "postgresql"]);
 
 interface RunOptions {
@@ -96,6 +99,21 @@ export async function waitForPart(part: Part): Promise<void> {
   await kubectl(["rollout", "status", workload(part), "--timeout=120s"], { timeout: 130_000 });
 }
 
+/** Stops all parts of the control plane. */
+export async function stopControlPlane(): Promise<void> {
+  await Promise.all(controlPlane.map(async (part) => {
+    await stopPart(part);
+  }));
+}
+
+/** Starts the control plane. The other parts need the database. It does nothing for a part that runs. */
+export async function startControlPlane(): Promise<void> {
+  await startPart("postgresql");
+  await Promise.all(controlPlane.map(async (part) => {
+    await startPart(part);
+  }));
+}
+
 /** Process IDs of a part on the node. */
 async function processesOf(part: Part): Promise<string[]> {
   const ids = await kubectl([
@@ -128,14 +146,52 @@ export async function thawPart(part: Part): Promise<void> {
   await runIn("node", ["kill", "-CONT", ...(await processesOf(part))]);
 }
 
+/** Stops a test server outside F2. */
+export async function stopServer(server: Container): Promise<void> {
+  await run("docker", ["stop", `f2-${server}-1`]);
+}
+
+/** Starts a receiving server outside F2, and waits until it answers. It does nothing if the server runs. */
+export async function startServer(server: Container): Promise<void> {
+  await run("docker", ["start", `f2-${server}-1`]);
+  const script = `
+    while (!(await fetch(process.argv[1]).then((answer) => answer.ok, () => false)))
+      await new Promise((resolve) => setTimeout(resolve, 100));`;
+  const url = `http://${server}:8025/readyz`;
+  await runIn("client-1", ["node", "--input-type=module", "--eval", script, url], { timeout: 15_000 });
+}
+
 /** Start time of each container of F2, to show that nothing restarted. */
-export async function startTimes(): Promise<string> {
+export async function startTimes(part?: Part): Promise<string> {
   return await kubectl([
     "get",
     "pods",
+    ...(part === undefined ? [] : ["--selector", `app=${part}`]),
     "--output",
     'jsonpath={range .items[*]}{.metadata.name}{" "}{.status.containerStatuses[*].state.running.startedAt}{"\\n"}{end}',
   ]);
+}
+
+/** Waits until Kubernetes has replaced the containers of a part. The times come from `startTimes`. */
+export async function waitForNewStart(part: Part, before: string): Promise<void> {
+  const end = Date.now() + 60_000;
+  let now = before;
+  while (now === before || !/T\d\d:/u.test(now)) {
+    if (Date.now() > end) {
+      throw new Error(`${part} did not start again`);
+    }
+    // oxlint-disable-next-line no-await-in-loop -- each question comes after the answer before it.
+    now = await startTimes(part);
+  }
+  await waitForPart(part);
+}
+
+/** Ends each process of a part at once, as a crash does. Kubernetes then starts its containers again. */
+export async function crashPart(part: Part): Promise<void> {
+  const before = await startTimes(part);
+  // Some processes end with their parent, before their turn.
+  await runIn("node", ["sh", "-c", 'kill -KILL "$@" 2>/dev/null || true', "sh", ...(await processesOf(part))]);
+  await waitForNewStart(part, before);
 }
 
 /** Value of a Secret. A test never prints it. */

@@ -1,0 +1,206 @@
+// oxlint-disable import/max-dependencies -- a story test uses most of the test library.
+import { randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import { expect, test, type Page } from "@playwright/test";
+import { faultsOf } from "./lib/accessibility.ts";
+import {
+  adminUi,
+  expectChangePage,
+  field,
+  logInNewAdministrator,
+  openDomain,
+  openEntry,
+  resultOf,
+  save,
+} from "./lib/admin-ui.ts";
+import { expectDelivery } from "./lib/clean-mail.ts";
+import { damageSettingsCopy } from "./lib/fault.ts";
+import { isEvent, logLines } from "./lib/logs.ts";
+import { receivedMails, sendMail } from "./lib/mail.ts";
+import { testMessage, type MessageName } from "./lib/messages.ts";
+import { accepted, gtube, refusalOf, relayDenied, tryAgain } from "./lib/replies.ts";
+import { administratorApi, type SettingsApi } from "./lib/settings-api.ts";
+import {
+  crashPart,
+  restartPart,
+  startControlPlane,
+  startPart,
+  stopControlPlane,
+  stopPart,
+  type Part,
+} from "./lib/system.ts";
+
+const before = { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 } as const;
+const after = { nextHop: "next-hop-2.f2.test:1025", spamLevel: 5 } as const;
+const mailPath = ["smtp-access", "content-filter", "mta-in"] as const;
+
+function newDomain(): string {
+  return `c-${randomUUID().slice(0, 13)}.example`;
+}
+
+let api: SettingsApi;
+let domain = "";
+
+test.beforeEach(async () => {
+  test.setTimeout(300_000);
+  // After a crash of the database, Keycloak needs a moment for new connections.
+  await expect(async () => {
+    api = await administratorApi();
+  }).toPass({ timeout: 60_000 });
+  domain = newDomain();
+  await api.apply(domain, before);
+});
+
+test.afterEach(async () => {
+  test.setTimeout(480_000);
+  await startControlPlane();
+  await startPart("smtp-access");
+});
+
+async function send(recipient: string, name: MessageName = "clean"): Promise<{ id: string; reply: string }> {
+  const { id, text } = await testMessage(name, recipient);
+  const result = await sendMail({ from: "sender@outside.example", recipients: [recipient], message: text });
+  return { id, reply: accepted.test(result.data ?? "") ? (result.data ?? "") : refusalOf(result) };
+}
+
+/** The test messages of scenario 3.1. */
+async function expectNormalMail(): Promise<void> {
+  await expectDelivery(domain, "next-hop-1");
+  const spam = await send(`user@${domain}`, "gtube");
+  expect(spam.reply).toBe(gtube);
+  expect(await receivedMails("next-hop-1", spam.id)).toHaveLength(0);
+  expect((await send("user@other.example")).reply).toMatch(relayDenied);
+}
+
+/** Saves the new next hop, and does not wait for the result. */
+async function store(): Promise<void> {
+  const etag = (await api.call("GET", `/domains/${domain}`)).headers.get("etag") ?? "";
+  const stored = await api.call("PUT", `/domains/${domain}`, { headers: { "if-match": etag }, body: after });
+  expect(stored.status).toBe(202);
+}
+
+/** Waits for the result of the last change. An API that starts again can refuse a question. */
+async function expectApplied(): Promise<void> {
+  await expect(async () => {
+    expect((await api.changes(domain))[0]).toMatchObject({ newValues: after, result: "applied" });
+  }).toPass({ timeout: 60_000 });
+}
+
+test("mail flows without the control plane, also after a restart of the mail path (3.1, 3.8, FR-044, FR-052, SC-007, Q-33, Q-47)", async () => {
+  await expectNormalMail();
+  await stopControlPlane();
+  await expectNormalMail();
+  await Promise.all(mailPath.map(async (part) => {
+    await restartPart(part);
+  }));
+  await expectNormalMail();
+});
+
+test("a waiting change is applied after a stop of the control plane (3.7, FR-030, FR-031, Q-39)", async ({ page }) => {
+  await logInNewAdministrator(page);
+  // Without its answer, the change stays "waiting".
+  await stopPart("smtp-access");
+  await store();
+  await stopControlPlane();
+  await startControlPlane();
+  expect((await api.changes(domain))[0]?.result).toBe("waiting");
+  await startPart("smtp-access");
+  await expectApplied();
+  const entry = await openEntry(page, domain);
+  await expect(entry).toContainText("applied");
+  await expect(entry).toContainText(after.nextHop);
+  await expectDelivery(domain, "next-hop-2");
+});
+
+async function expectApplyAfterCrash(moment: number): Promise<void> {
+  const parts: readonly Part[] = ["config-worker", "config-read", "config-write", "postgresql"];
+  // Kubernetes waits longer after each crash of the same pod. A new pod starts again at once.
+  await restartPart("postgresql");
+  await Promise.all(parts.slice(0, -1).map(async (part) => {
+    await restartPart(part);
+  }));
+  await store();
+  await sleep(moment);
+  await Promise.all(parts.map(async (part) => {
+    await crashPart(part);
+  }));
+  await expectApplied();
+  await expectDelivery(domain, "next-hop-2");
+}
+
+/** An apply takes about one second. */
+for (const moment of [0, 300, 700]) {
+  test(`the apply continues after a crash ${moment} ms after the save (3.7, FR-031, Q-39)`, async () => {
+    await expectApplyAfterCrash(moment);
+  });
+}
+
+const notConfirmed = "The mail server has not confirmed this change yet. The previous settings can still be in use.";
+
+async function expectNoFaults(page: Page): Promise<void> {
+  expect(await faultsOf(page)).toEqual([]);
+}
+
+test("after 60 seconds without an answer of the mail server, the page says so (FR-030)", async ({ page }) => {
+  await logInNewAdministrator(page);
+  await openDomain(page, domain);
+  await field(page, "Next hop").fill(after.nextHop);
+  await stopPart("smtp-access");
+  const saved = Date.now();
+  await save(page);
+  await expectChangePage(page, domain);
+  const note = resultOf(page).getByText(notConfirmed);
+  await expect(note).toBeHidden();
+  // The script brings the note, without a reload.
+  await expect(note).toBeVisible({ timeout: 80_000 });
+  expect(Date.now() - saved).toBeGreaterThanOrEqual(60_000);
+  await expect(resultOf(page)).toContainText("waiting");
+  await expectNoFaults(page);
+  await page.reload();
+  await expect(note).toBeVisible();
+
+  await startPart("smtp-access");
+  await expect(resultOf(page)).toContainText("applied", { timeout: 30_000 });
+  await expect(note).toBeHidden();
+  await expectDelivery(domain, "next-hop-2");
+});
+
+test("a damaged copy counts as absent until the control plane supplies the settings again (FR-039, FR-052)", async () => {
+  await stopControlPlane();
+  await stopPart("smtp-access");
+  await damageSettingsCopy();
+  await startPart("smtp-access");
+  expect((await send(`user@${domain}`)).reply).toMatch(tryAgain);
+  expect((await send("user@other.example")).reply).toMatch(tryAgain);
+  const lines = await logLines("smtp-access");
+  expect(lines.some((line) => isEvent(line, "a revision on the disk counts as absent"))).toBe(true);
+  await startControlPlane();
+  await expect.poll(async () => (await send(`user@${domain}`)).reply, { timeout: 30_000 }).toMatch(accepted);
+  await expectNormalMail();
+});
+
+test("while the identity provider is down, an open session works until its token ends (edge case, FR-006)", async ({ page }) => {
+  // The token is valid for 5 minutes.
+  test.setTimeout(480_000);
+  await logInNewAdministrator(page);
+  await openDomain(page, domain);
+  await stopPart("keycloak");
+  await page.reload();
+  await expect(field(page, "Next hop")).toHaveValue(before.nextHop);
+  await sleep(300_000);
+
+  await field(page, "Next hop").fill(after.nextHop);
+  await save(page);
+  await expect(page.getByText("The login service does not answer. Try again later.")).toBeVisible();
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await expectNoFaults(page);
+  await expectDelivery(domain, "next-hop-1");
+
+  await startPart("keycloak");
+  // The session stays, and nothing was stored.
+  await openDomain(page, domain);
+  await expect(page).toHaveURL(`${adminUi}/domains/${domain}`);
+  await expect(field(page, "Next hop")).toHaveValue(before.nextHop);
+  const entry = await openEntry(page, domain);
+  await expect(entry).toContainText("applied");
+});

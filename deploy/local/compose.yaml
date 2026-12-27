@@ -64,7 +64,8 @@ services:
   next-hop-2:
     <<: *next-hop
     # Mailpit makes its own certificate for this name.
-    environment: { MP_SMTP_TLS_CERT: "sans:next-hop-2.f2.test", MP_SMTP_TLS_KEY: "sans:next-hop-2.f2.test" }
+    # A test lets it refuse recipients.
+    environment: { MP_SMTP_TLS_CERT: "sans:next-hop-2.f2.test", MP_SMTP_TLS_KEY: "sans:next-hop-2.f2.test", MP_ENABLE_CHAOS: "true" }
     networks: { f2-mail: { ipv4_address: 172.30.25.22 } }
 
   # Offers no encryption, so it gets no mail.

@@ -2,6 +2,9 @@ module github.com/Scrollout/scrollout-f2/admin-ui
 
 go 1.27.5
 
+// The other checks replace this folder at the same time.
+ignore ./node_modules
+
 require (
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/getkin/kin-openapi v0.154.0

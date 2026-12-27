@@ -7,4 +7,7 @@
 {{- if .Previous}}
 <p data-previous>{{t "result.previousInUse"}}</p>
 {{- end}}
+{{- if .Late}}
+<p>{{t "result.notConfirmed"}}</p>
+{{- end}}
 {{- end}}

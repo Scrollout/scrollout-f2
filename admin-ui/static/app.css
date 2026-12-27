@@ -133,6 +133,7 @@ main:focus {
 
 .label {
   display: block;
+  padding: 0;
   font-weight: 600;
 }
 
@@ -152,6 +153,28 @@ main:focus {
   margin: 0 0 var(--space-2);
   padding-inline-start: var(--space-2);
   border-inline-start: var(--focus-width) solid var(--color-accent);
+}
+
+/* A group without the look of the browser. */
+fieldset.field {
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choice {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-block-size: 2.75rem;
+}
+
+.choice input {
+  flex: none;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  margin: 0;
+  accent-color: var(--color-accent);
 }
 
 .input {

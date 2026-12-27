@@ -458,7 +458,12 @@ test("no client gives a token for a password or a device without a browser (FR-0
 
 test("settings-api-client: the token is valid for 5 minutes and cannot be renewed (FR-053)", async ({ page }) => {
   const answer = await exchange(await authorize(page, await createAccount({ administrator: true })));
-  const tokens: unknown = await answer.json();
-  expect(tokens).toMatchObject({ expires_in: 300 });
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- RFC 6749, section 5.1.
+  const tokens = (await answer.json()) as { access_token: string };
+  // The token has the exact times. "expires_in" is 299 if the clock moves on before the answer.
+  const claims = Buffer.from(tokens.access_token.split(".")[1] ?? "", "base64url").toString("utf8");
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- RFC 7519, section 4.1.
+  const { exp, iat } = JSON.parse(claims) as { exp: number; iat: number };
+  expect(exp - iat, "seconds").toBe(300);
   expect(tokens).not.toHaveProperty("refresh_token");
 });

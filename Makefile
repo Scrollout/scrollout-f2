@@ -44,8 +44,7 @@ acceptance:
 	@deploy/local/acceptance.sh $(PART)
 
 send:
-	@echo "make $@ has no function yet." >&2
-	@exit 1
+	@docker exec f2-client-1-1 node /tests/lib/send-message.ts "$${TO:-}" "$${MESSAGE:-}"
 
 # ---------- Checks ----------
 

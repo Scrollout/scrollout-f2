@@ -6,6 +6,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions"
 )
@@ -44,9 +45,12 @@ func (p *Policy) Answer(ctx context.Context, reader *bufio.Reader) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
+	// The wait for the next request on the same connection does not count.
+	start := time.Now()
 	action := p.decide(asked)
 	p.logger.InfoContext(ctx, "recipient answered", slog.String("instance", asked.instance), slog.String("sourceAddress", asked.client),
-		slog.String("domain", domainOf(asked.recipient)), slog.String("action", action))
+		slog.String("domain", domainOf(asked.recipient)), slog.String("action", action),
+		slog.Int64("durationMs", time.Since(start).Milliseconds()))
 	return []byte("action=" + action + "\n\n"), nil
 }
 

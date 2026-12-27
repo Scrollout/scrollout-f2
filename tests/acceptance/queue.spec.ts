@@ -1,0 +1,179 @@
+// oxlint-disable import/max-dependencies -- a story test uses most of the test library.
+import { randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import { expect, test } from "@playwright/test";
+import { expectReceived } from "./lib/clean-mail.ts";
+import { textLines } from "./lib/logs.ts";
+import { rawMail, receivedMails, refuseRecipients, sendMail, sendMails, type Mail } from "./lib/mail.ts";
+import { testMessage, type TestMessage } from "./lib/messages.ts";
+import { expectAfterRetry, expireMail, queuedMail, queueId, waitForDelay } from "./lib/queue.ts";
+import { accepted } from "./lib/replies.ts";
+import { administratorApi, type SettingsApi } from "./lib/settings-api.ts";
+import { crashPart, restartPart, startServer, stopServer, waitForPart } from "./lib/system.ts";
+
+const working = { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 } as const;
+/** The tests stop this next hop, or let it refuse mail. */
+const faulty = { nextHop: "next-hop-2.f2.test:1025", spamLevel: 5 } as const;
+const plain = { nextHop: "next-hop-plain.f2.test:1025", spamLevel: 5 } as const;
+
+function newDomain(): string {
+  return `q-${randomUUID().slice(0, 13)}.example`;
+}
+
+let api: SettingsApi;
+
+test.beforeEach(async () => {
+  test.setTimeout(240_000);
+  api = await administratorApi();
+});
+
+test.afterEach(async () => {
+  await startServer("next-hop-2");
+  await waitForPart("mta-in");
+  await expect(async () => {
+    await refuseRecipients("next-hop-2", false);
+  }).toPass({ timeout: 20_000 });
+});
+
+interface Waiting extends TestMessage {
+  readonly sender: string;
+  readonly queueId: string;
+}
+
+/** Sends a clean message that gets `250`. Its sender is new, so a bounce to it is easy to find. */
+async function sendAccepted(domain: string, from = `${randomUUID()}@outside.example`): Promise<Waiting> {
+  const recipient = `user@${domain}`;
+  const message = await testMessage("clean", recipient);
+  const result = await sendMail({ from, recipients: [recipient], message: message.text });
+  expect(result.data).toMatch(accepted);
+  return { ...message, sender: from, queueId: queueId(result.data) };
+}
+
+/** The bounce for a message, at the server of its sender (FR-047). */
+async function expectBounce(sent: Waiting, reason: RegExp): Promise<void> {
+  await expectReceived("outside-mail", sent.sender);
+  const [bounce] = await receivedMails("outside-mail", sent.sender);
+  const text = await rawMail("outside-mail", bounce?.ID ?? "");
+  expect(text).toMatch(/^From: .*MAILER-DAEMON@mx\.f2\.test/imu);
+  expect(text).toMatch(reason);
+  expect(text, "the message is named in it").toContain(sent.id);
+  expect(text.toLowerCase(), "no internal header").not.toContain("x-f2-revision");
+  expect(await queuedMail(sent.queueId)).toBeUndefined();
+}
+
+/** Forty sessions that end one after the other, so the fault meets each step of a session. */
+async function sendSlowly(domain: string): Promise<string[]> {
+  const mails = await Promise.all(
+    Array.from({ length: 40 }, async (_, index): Promise<Mail> => {
+      const recipient = `user-${index}@${domain}`;
+      const { text } = await testMessage("clean", recipient);
+      return { from: "sender@outside.example", recipients: [recipient], message: text, pause: index * 150 };
+    }),
+  );
+  const results = await sendMails(mails);
+  return mails.flatMap((mail, index) => (accepted.test(results[index]?.data ?? "") ? mail.recipients : []));
+}
+
+/** Messages get 250 while the next hop is down. Then the mail server stops, and each of them must arrive later. */
+async function expectNoLoss(stop: (part: "mta-in") => Promise<void>): Promise<void> {
+  const domain = newDomain();
+  await api.apply(domain, faulty);
+  // So no message is delivered before the fault.
+  await stopServer("next-hop-2");
+  const sending = sendSlowly(domain);
+  await sleep(3000);
+  await stop("mta-in");
+  const recipients = await sending;
+  expect(recipients.length, "messages with 250").toBeGreaterThan(0);
+  await waitForPart("mta-in");
+  await startServer("next-hop-2");
+  await expectAfterRetry("next-hop-2", domain, recipients.length);
+  const received = (await receivedMails("next-hop-2", domain)).flatMap((mail) => mail.To.map((to) => to.Address));
+  expect(received).toEqual(expect.arrayContaining(recipients));
+}
+
+test("each message with 250 arrives after a restart of the mail server (3.4, FR-045, SC-006, Q-18)", async () => {
+  await expectNoLoss(restartPart);
+});
+
+test("each message with 250 arrives after a crash of the mail server (3.4, FR-045, SC-006, Q-18)", async () => {
+  await expectNoLoss(crashPart);
+});
+
+test("mail waits for a next hop that is down (3.5, FR-045, SC-006)", async () => {
+  const domain = newDomain();
+  await api.apply(domain, faulty);
+  await stopServer("next-hop-2");
+  const sent = await sendAccepted(domain);
+  await waitForDelay(sent.queueId);
+  await startServer("next-hop-2");
+  await expectAfterRetry("next-hop-2", sent.id);
+  await expect.poll(async () => await queuedMail(sent.queueId)).toBeUndefined();
+  expect(await receivedMails("next-hop-2", sent.id)).toHaveLength(1);
+  expect(await receivedMails("outside-mail", sent.sender), "no bounce").toHaveLength(0);
+});
+
+test("waiting mail goes to the new next hop (3.6, FR-046, Q-46)", async () => {
+  const domain = newDomain();
+  await api.apply(domain, faulty);
+  await stopServer("next-hop-2");
+  const sent = [await sendAccepted(domain), await sendAccepted(domain)];
+  await Promise.all(sent.map(async (mail) => await waitForDelay(mail.queueId)));
+  await api.apply(domain, working);
+  await startServer("next-hop-2");
+  // Postfix keeps its last lookup for 30 s. Without a test, the next attempt comes after 300 s at the earliest.
+  await sleep(31_000);
+  await expectAfterRetry("next-hop-1", domain, sent.length);
+  for (const mail of sent) {
+    // oxlint-disable no-await-in-loop -- one after the other gives one clear message.
+    expect(await receivedMails("next-hop-1", mail.id)).toHaveLength(1);
+    expect(await receivedMails("next-hop-2", mail.id)).toHaveLength(0);
+    // oxlint-enable no-await-in-loop
+  }
+});
+
+test("a message that the next hop refuses for good goes back to its sender (FR-047)", async () => {
+  const domain = newDomain();
+  await api.apply(domain, faulty);
+  await refuseRecipients("next-hop-2", true);
+  const sent = await sendAccepted(domain);
+  await expectBounce(sent, /\b550\b/u);
+  expect(await receivedMails("next-hop-2", sent.id)).toHaveLength(0);
+});
+
+test("a message that waited too long goes back to its sender (FR-045, FR-047)", async () => {
+  const domain = newDomain();
+  await api.apply(domain, faulty);
+  await stopServer("next-hop-2");
+  const sent = await sendAccepted(domain);
+  await waitForDelay(sent.queueId);
+  await expireMail(sent.queueId);
+  await expectBounce(sent, /\S/u);
+});
+
+test("a message without a sender address gets no bounce, only a log line (FR-047)", async () => {
+  const domain = newDomain();
+  await api.apply(domain, faulty);
+  await refuseRecipients("next-hop-2", true);
+  const sent = await sendAccepted(domain, "");
+  const lines = async (): Promise<string[]> => (await textLines("mta-in")).filter((line) => line.includes(sent.queueId));
+  await expect.poll(async () => (await lines()).join("\n"), { timeout: 15_000 }).toMatch(/: removed$/mu);
+  const log = (await lines()).join("\n");
+  expect(log).toMatch(new RegExp(`to=<user@${domain}>.*status=bounced .*\\b550\\b`, "u"));
+  expect(log, "no new message for this failure").not.toMatch(/notification/iu);
+  expect(await receivedMails("outside-mail", sent.id)).toHaveLength(0);
+});
+
+test("a next hop without encryption gets no mail (FR-058)", async () => {
+  const domain = newDomain();
+  await api.apply(domain, plain);
+  const sent = await sendAccepted(domain);
+  const reason = /TLS is required, but was not offered/u;
+  expect(await waitForDelay(sent.queueId)).toMatch(reason);
+  const log = (await textLines("mta-in")).filter((line) => line.includes(sent.queueId));
+  expect(log.join("\n")).toMatch(reason);
+  // The message waits as for a next hop that is down, and the time in the queue ends in the same way.
+  await expireMail(sent.queueId);
+  await expectBounce(sent, reason);
+  expect(await receivedMails("next-hop-plain", sent.id)).toHaveLength(0);
+});

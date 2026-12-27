@@ -1,6 +1,9 @@
 package apiclient
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // These types follow contracts/settings-api.openapi.yaml.
 
@@ -49,6 +52,7 @@ type DomainListItem struct {
 // Change is the record of one change. The admin UI needs only these fields.
 type Change struct {
 	Revision  int64        `json:"revision"`
+	ChangedAt time.Time    `json:"changedAt"`
 	Domain    string       `json:"domain"`
 	NewValues DomainValues `json:"newValues"`
 	Result    Result       `json:"result"`

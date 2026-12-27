@@ -18,9 +18,7 @@ Scrollout F2 is an email gateway. There is no release yet.
 | `make remove` | Stops the system and deletes all data. It asks first. |
 | `make check` | Runs static analysis, contract checks and the fast tests |
 | `make acceptance` | Runs all acceptance tests. `PART=<name>` runs one part. |
-| `make send TO=<address> MESSAGE=<name>` | Sends one test message |
-
-A command that has no function yet ends with an error.
+| `make send TO=<address> MESSAGE=<name>` | Sends one test message: `clean`, `low`, `high` or `gtube` |
 
 ## Directories
 
