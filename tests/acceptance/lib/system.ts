@@ -159,6 +159,15 @@ async function processesOf(part: Part): Promise<string[]> {
   return output.split("\n").filter((id) => id !== "");
 }
 
+/** Runs a program of the node in the network of a part. For the mesh and the NetworkPolicies, the part itself calls. */
+export async function runInNetworkOf(part: Part, command: readonly string[]): Promise<string> {
+  const [process] = await processesOf(part);
+  if (process === undefined) {
+    throw new Error(`${part} has no process`);
+  }
+  return await runIn("node", ["nsenter", `--net=/proc/${process}/ns/net`, ...command]);
+}
+
 /** Freezes each process of a part: it keeps its connections, but answers nothing. */
 export async function freezePart(part: Part): Promise<void> {
   await runIn("node", ["kill", "-STOP", ...(await processesOf(part))]);

@@ -1,7 +1,7 @@
 import { connect, type ConnectionOptions } from "node:tls";
 import { expect, test } from "@playwright/test";
 import { sendMail, sendMails } from "./lib/mail.ts";
-import { kubectl, runIn, system, type TestClient } from "./lib/system.ts";
+import { kubectl, runIn, runInNetworkOf, system, type TestClient } from "./lib/system.ts";
 
 /** Changes the routes of a client, so only this file uses this client in the parallel parts. */
 const client: TestClient = "client-2";
@@ -58,6 +58,24 @@ test.describe("mail network", () => {
         await route("del", network);
       }));
     }
+  });
+});
+
+/** What `smtp-access` gets from a port of `config-read`: the status line, or the error of the connection. */
+async function answerOfConfigRead(port: number): Promise<string> {
+  const address = await kubectl(["get", "pods", "--selector", "app=config-read", "--output", "jsonpath={.items[0].status.podIP}"]);
+  // The program fails at each status that is not 2xx, but such a status is an answer too.
+  const script = 'wget -S -T 5 -O /dev/null "$1" 2>&1 || true';
+  return await runInNetworkOf("smtp-access", ["sh", "-c", script, "sh", `http://${address}:${port}/domains`]);
+}
+
+test.describe("pod network", () => {
+  test("a part with a right to one port of config-read does not reach the port for the admin proxy", async () => {
+    // The right of the mail server. Without this answer, the refusal below would prove nothing.
+    expect(await answerOfConfigRead(8081)).toContain("HTTP/1.1 ");
+    const refused = await answerOfConfigRead(8080);
+    expect(refused).not.toContain("HTTP/1.1 ");
+    expect(refused).toContain("Connection reset by peer");
   });
 });
 

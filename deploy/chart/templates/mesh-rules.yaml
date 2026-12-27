@@ -4,7 +4,8 @@
 {{- $targets := dict }}
 {{- range $list.connections }}{{ $_ := set $targets .to true }}{{ end }}
 {{- $behindProxy := dict }}
-{{- range $list.fromProxy }}{{ $_ := set $behindProxy .to .ports }}{{ end }}
+{{- /* Two proxies can reach the same part, so the ports of each entry come together. */}}
+{{- range $list.fromProxy }}{{ $_ := set $behindProxy .to (concat (index $behindProxy .to | default list) .ports | uniq) }}{{ end }}
 {{- range $target := keys $targets | sortAlpha }}
 ---
 apiVersion: security.istio.io/v1
@@ -39,6 +40,8 @@ spec:
     {{- end }}
     {{- end }}
     {{- with index $behindProxy $target }}
-    - to: [{ operation: { ports: {{ range $i, $p := . }}{{ if $i }}, {{ else }}[{{ end }}{{ $p | quote }}{{ end }}] } }]
+    # The proxy has no identity in the mesh. Each part has one, and a NetworkPolicy does not see to which port it calls.
+    - from: [{ source: { notPrincipals: ["*"] } }]
+      to: [{ operation: { ports: {{ range $i, $p := . }}{{ if $i }}, {{ else }}[{{ end }}{{ $p | quote }}{{ end }}] } }]
     {{- end }}
 {{- end }}
