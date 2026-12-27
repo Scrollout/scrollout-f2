@@ -5,6 +5,8 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "${root}"
 compose=(docker compose --file deploy/local/compose.yaml)
+# Without this address, only a browser on this machine reaches the pages.
+if [[ -n ${LAN_ADDRESS:-} ]]; then compose+=(--file deploy/local/compose.lan.yaml); fi
 cache="${root}/.cache/start"
 mkdir -p "${cache}" .cache/charts
 
@@ -76,6 +78,11 @@ install_release
 
 node_kubectl --namespace f2 get secret test-ca --output 'go-template={{index .data "tls.crt" | base64decode}}' >"${cache}/test-ca.crt"
 echo
-echo "Line for /etc/hosts, for a browser on this machine:"
-echo "  172.30.43.10 admin.f2.test api.f2.test login.f2.test"
-echo "Certificate of the test CA, for this browser: ${cache}/test-ca.crt"
+if [[ -n ${LAN_ADDRESS:-} ]]; then
+  echo "Line for the hosts file of each computer with a browser:"
+else
+  echo "For a browser on another computer: make start LAN_ADDRESS=<address of this machine>"
+  echo "Line for /etc/hosts, for a browser on this machine:"
+fi
+echo "  ${LAN_ADDRESS:-172.30.43.10} admin.f2.test api.f2.test login.f2.test"
+echo "Certificate of the test CA, for the browser: ${cache}/test-ca.crt"

@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { rememberSecrets, rememberTokens } from "./secrets.ts";
 import { readSecret, system } from "./system.ts";
 
 /** An account of the optional identity provider. */
@@ -9,6 +10,7 @@ export interface Account {
   oneTimeSecret?: string;
   /** The provider takes each code only once. */
   lastStep?: number;
+  lastCode?: string;
 }
 
 const base = `https://${system.loginHost}`;
@@ -30,7 +32,8 @@ export async function logInToProvider(account: Account): Promise<Response> {
     username: account.name,
     password: account.password,
   });
-  return await fetch(`${base}/realms/master/protocol/openid-connect/token`, { method: "POST", body });
+  await rememberSecrets(account.password);
+  return await rememberTokens(await fetch(`${base}/realms/master/protocol/openid-connect/token`, { method: "POST", body }));
 }
 
 async function adminToken(account: Account): Promise<string> {
@@ -150,5 +153,6 @@ export async function nextCode(account: Account): Promise<string> {
     setTimeout(resolve, early);
     await promise;
   }
-  return codeOf(account.oneTimeSecret, step);
+  account.lastCode = codeOf(account.oneTimeSecret, step);
+  return account.lastCode;
 }

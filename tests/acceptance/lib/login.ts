@@ -3,10 +3,12 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Page } from "@playwright/test";
 import { nextCode, type Account } from "./accounts.ts";
+import { rememberSecrets, rememberTokens } from "./secrets.ts";
 import { system } from "./system.ts";
 
 /** Fills the first page of the provider. */
 export async function fillPassword(page: Page, account: Account, password = account.password): Promise<void> {
+  await rememberSecrets(password);
   await page.getByLabel("Username").fill(account.name);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign In" }).click();
@@ -22,6 +24,7 @@ export async function fillLogin(page: Page, account: Account): Promise<void> {
 export async function fillCode(page: Page, account: Account): Promise<void> {
   if (account.oneTimeSecret === undefined) {
     account.oneTimeSecret = await page.locator("#totpSecret").inputValue();
+    await rememberSecrets(account.oneTimeSecret);
     await page.getByLabel("Device Name").fill("acceptance test");
   }
   await page.getByLabel("One-time code").fill(await nextCode(account));
@@ -99,12 +102,14 @@ export async function authorize(page: Page, account: Account, fill = fillLogin):
   if (await consent.isVisible()) {
     await consent.click();
   }
-  return { redirect, code: await code, verifier };
+  const grant = { redirect, code: await code, verifier };
+  await rememberSecrets(grant.code, verifier);
+  return grant;
 }
 
 /** Asks for the tokens of a login. */
 export async function exchange(grant: Grant): Promise<Response> {
-  return await fetch(`${endpoint}/token`, {
+  const answer = await fetch(`${endpoint}/token`, {
     method: "POST",
     body: new URLSearchParams({
       grant_type: "authorization_code",
@@ -114,6 +119,7 @@ export async function exchange(grant: Grant): Promise<Response> {
       code_verifier: grant.verifier,
     }),
   });
+  return await rememberTokens(answer);
 }
 
 /** Gets an access token for the settings API through the browser, as a script of an administrator does. */

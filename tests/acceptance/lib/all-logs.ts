@@ -1,0 +1,137 @@
+import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { isEvent, parse } from "./logs.ts";
+import { keptLogs, kubectl, run, runIn } from "./system.ts";
+
+/** One log file of a container. */
+interface LogFile {
+  /** Namespace, pod and number of the pod, e.g. `f2_mta-in-0_c28c1dca-539a-4b5c-a47d-4291a35eb60f`. */
+  readonly pod: string;
+  readonly container: string;
+  /** The lines as the program wrote them. */
+  readonly lines: readonly string[];
+}
+
+/** The logs of all containers on the node, also of the removed pods of F2. */
+export interface AllLogs {
+  /** Has one file for each log file. */
+  readonly folder: string;
+  readonly files: readonly LogFile[];
+}
+
+/** Takes the prefix of Kubernetes away: `<time> <stream> <P or F> `. A long line has several parts with P, then one with F. */
+function programLines(text: string): string[] {
+  const lines: string[] = [];
+  let start = "";
+  for (const line of text.split("\n")) {
+    const found = /^\S+ (?:stdout|stderr) (?<kind>[PF]) (?<content>.*)$/su.exec(line)?.groups;
+    if (found !== undefined) {
+      start += found["content"] ?? "";
+      if (found["kind"] === "F") {
+        lines.push(start);
+        start = "";
+      }
+    }
+  }
+  return start === "" ? lines : [...lines, start];
+}
+
+/** `pods/<pod>/<container>/<file>` for a pod that is there, `f2-kept/<pod>.<container>.<number>` for a kept file. */
+function nameOf(path: string): Pick<LogFile, "pod" | "container"> {
+  const [top, name = "", folder = ""] = path.split("/");
+  const [pod = "", container = ""] = top === "pods" ? [name, folder] : name.split(".");
+  return { pod, container };
+}
+
+/** Copies all logs from the node to the test runner. */
+export async function readAllLogs(): Promise<AllLogs> {
+  const source = await mkdtemp(join(tmpdir(), "f2-node-logs-"));
+  const folder = await mkdtemp(join(tmpdir(), "f2-logs-"));
+  await runIn("node", ["mkdir", "-p", keptLogs]);
+  // Kubernetes compresses the older files.
+  const script = `
+    set -euo pipefail
+    docker exec f2-node-1 tar -c -C /var/log pods ${keptLogs.replace("/var/log/", "")} | tar -x -C "$1"
+    find "$1" -name '*.gz' -exec gunzip {} +`;
+  await run("bash", ["-c", script, "bash", source]);
+  const entries = await readdir(source, { recursive: true, withFileTypes: true });
+  const paths = entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name).slice(source.length + 1));
+  const files = await Promise.all(paths.map(async (path) => {
+    const lines = programLines(await readFile(join(source, path), "utf8"));
+    await writeFile(join(folder, path.replaceAll("/", "+")), lines.join("\n"));
+    const { pod, container } = nameOf(path);
+    return { pod, container, lines };
+  }));
+  await run("rm", ["-rf", source]);
+  return { folder, files };
+}
+
+export async function removeCopy(logs: AllLogs): Promise<void> {
+  await run("rm", ["-rf", logs.folder]);
+}
+
+/** The lines of a container. `pod` is a part of the name of its pod. */
+export function linesOf(logs: AllLogs, container: string, pod = ""): string[] {
+  return logs.files.filter((file) => file.container === container && file.pod.includes(pod)).flatMap((file) => file.lines);
+}
+
+/** Each container on the node that has no log file. */
+export async function containersWithoutLog(logs: AllLogs): Promise<string[]> {
+  const output = await kubectl([
+    "get",
+    "pods",
+    "--all-namespaces",
+    "--output",
+    'jsonpath={range .items[*]}{range .spec.containers[*]}{.name}{" "}{end}{.metadata.namespace}_{.metadata.name}_{"\\n"}{end}',
+  ]);
+  return output.split("\n").filter((line) => line !== "").flatMap((line) => {
+    const names = line.split(" ");
+    const pod = names.pop() ?? "";
+    return names
+      .filter((name) => !logs.files.some((file) => file.container === name && file.pod.startsWith(pod)))
+      .map((name) => `${pod}${name}`);
+  });
+}
+
+/** A value as it can stand in a log: as it is, in a URL, in JSON, and in Base64, e.g. in a header. */
+function formsOf(value: string): string[] {
+  return [value, encodeURIComponent(value), JSON.stringify(value).slice(1, -1), Buffer.from(value).toString("base64")];
+}
+
+async function grep(logs: AllLogs, kind: "--fixed-strings" | "--extended-regexp", patterns: readonly string[]): Promise<string[]> {
+  // Exit code 1: no line fits. The patterns come from stdin, so no list of processes shows a secret.
+  const script = 'grep --recursive --line-number --text "$1" --file=- "$2" || [ $? -eq 1 ]';
+  const output = await run("bash", ["-c", script, "bash", kind, logs.folder], { input: `${patterns.join("\n")}\n` });
+  return output.split("\n").filter((line) => line !== "").map((line) => line.slice(logs.folder.length + 1));
+}
+
+/** Finds each line with one of these values. The answer has `<secret>` in the place of the value. */
+export async function findValues(logs: AllLogs, values: readonly string[]): Promise<string[]> {
+  const forms = [...new Set(values.flatMap((value) => formsOf(value)))].toSorted((a, b) => b.length - a.length);
+  const lines = await grep(logs, "--fixed-strings", forms);
+  return lines.map((line) => {
+    let text = line;
+    for (const form of forms) {
+      text = text.replaceAll(form, "<secret>");
+    }
+    return text;
+  });
+}
+
+/** Finds each line that fits one of these patterns of grep -E. The answer has only the start of each line. */
+export async function findPatterns(logs: AllLogs, patterns: readonly string[]): Promise<string[]> {
+  return (await grep(logs, "--extended-regexp", patterns)).map((line) => line.slice(0, 250));
+}
+
+/** The time of a JSON line in the format of RFC 3339, or an empty text. Each program has its own name for it. */
+export function timeOf(line: string): string {
+  const [entry] = parse(line);
+  const time = entry?.["time"] ?? entry?.["timestamp"] ?? entry?.["start_time"];
+  return typeof time === "string" ? time : "";
+}
+
+/** True if one line is a JSON object with this event and this value. */
+export function hasEvent(lines: readonly string[], event: string, value: string): boolean {
+  return lines.some((line) => line.includes(value) && parse(line).some((entry) => isEvent(entry, event)));
+}

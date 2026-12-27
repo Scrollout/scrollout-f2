@@ -13,7 +13,7 @@ Scrollout F2 is an email gateway. There is no release yet.
 
 | Command | Effect |
 |---|---|
-| `make start` | Builds and starts the complete system on this machine |
+| `make start` | Builds and starts the complete system on this machine. `LAN_ADDRESS=<address of this machine>` lets browsers on other computers reach it. |
 | `make stop` | Stops the system and keeps all data |
 | `make remove` | Stops the system and deletes all data. It asks first. |
 | `make check` | Runs static analysis, contract checks and the fast tests |

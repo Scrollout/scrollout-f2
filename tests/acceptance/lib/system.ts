@@ -77,8 +77,30 @@ function workload(part: Part): string {
   return `${statefulParts.has(part) ? "statefulset" : "deployment"}/${part}`;
 }
 
+/** Copies of the logs of F2 on the node. The part `logs` reads them. */
+export const keptLogs = "/var/log/f2-kept";
+
+/**
+ * Kubernetes deletes the logs of a pod with the pod. A second link keeps each file, also what the pod writes after this.
+ * The name of the link has the file number, so that a file has only one link after a change of its name.
+ */
+async function keepLogs(): Promise<void> {
+  const script = `
+    mkdir -p ${keptLogs}
+    for file in /var/log/pods/f2_*/*/*; do
+      number=$(stat -c %i "$file" 2>/dev/null) || continue
+      folder=\${file%/*}
+      pod=\${folder%/*}
+      link="${keptLogs}/\${pod##*/}.\${folder##*/}.$number"
+      # The file is already there, or Kubernetes changed its name in this moment. Else it is a fault.
+      ln "$file" "$link" 2>/dev/null || [ -e "$link" ] || [ ! -e "$file" ] || exit 1
+    done`;
+  await runIn("node", ["sh", "-c", script]);
+}
+
 /** Stops a part and waits until its pod is gone. */
 export async function stopPart(part: Part): Promise<void> {
+  await keepLogs();
   await kubectl(["scale", workload(part), "--replicas=0"]);
   await kubectl(["wait", "--for=delete", "pod", "--selector", `app=${part}`, "--timeout=60s"], { timeout: 70_000 });
 }
@@ -91,6 +113,7 @@ export async function startPart(part: Part): Promise<void> {
 
 /** Replaces the pod of a part and waits until the new one is ready. */
 export async function restartPart(part: Part): Promise<void> {
+  await keepLogs();
   await kubectl(["rollout", "restart", workload(part)]);
   await waitForPart(part);
 }
@@ -188,6 +211,7 @@ export async function waitForNewStart(part: Part, before: string): Promise<void>
 
 /** Ends each process of a part at once, as a crash does. Kubernetes then starts its containers again. */
 export async function crashPart(part: Part): Promise<void> {
+  await keepLogs();
   const before = await startTimes(part);
   // Some processes end with their parent, before their turn.
   await runIn("node", ["sh", "-c", 'kill -KILL "$@" 2>/dev/null || true', "sh", ...(await processesOf(part))]);

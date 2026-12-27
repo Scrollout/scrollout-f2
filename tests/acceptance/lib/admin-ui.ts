@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { createAccount, type Account } from "./accounts.ts";
 import { fillLogin } from "./login.ts";
+import { rememberSecrets } from "./secrets.ts";
 import { system } from "./system.ts";
 
 export const adminUi = `https://${system.adminHost}`;
@@ -21,6 +22,9 @@ export async function logIn(page: Page, account: Account): Promise<void> {
   await startLogin(page);
   await fillLogin(page, account);
   await expect(page).toHaveURL(`${adminUi}/domains`);
+  // The cookies of the admin UI and of the provider.
+  const cookies = await page.context().cookies();
+  await rememberSecrets(...cookies.map(({ value }) => value).filter((value) => value.length >= 16));
 }
 
 /** Logs a new administrator in. */

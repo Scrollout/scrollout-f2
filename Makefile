@@ -25,7 +25,7 @@ FIND := find . \( -name node_modules -o -name .cache \) -prune -o
 	check-all check-node check-shell check-docker check-helm check-tools $(GO_MODULES:%=check-go-%)
 
 help:
-	@echo "Targets: start, stop, remove, check, acceptance [PART=<name>], send TO=<address> MESSAGE=<name>, contracts"
+	@echo "Targets: start [LAN_ADDRESS=<address>], stop, remove, check, acceptance [PART=<name>], send TO=<address> MESSAGE=<name>, contracts"
 
 # ---------- The local system ----------
 

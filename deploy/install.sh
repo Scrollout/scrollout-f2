@@ -128,9 +128,10 @@ if [[ $(value .keycloak.enabled) == true ]]; then
   if temporary_account_exists; then
     echo
     echo "WARNING: The temporary account of Keycloak exists. Create a named account, then delete the temporary one."
+    echo "It logs in only at the address of Keycloak. The admin UI refuses it."
     echo "Show its name and password:"
-    echo "  ${F2_KUBECTL:-kubectl} --namespace ${namespace} get secret keycloak-temporary-account" \
-      "--output go-template='{{range .data}}{{base64decode .}} {{end}}'"
+    printf '  %s --namespace %s get secret keycloak-temporary-account --output %s\n' "${F2_KUBECTL:-kubectl}" "${namespace}" \
+      "go-template='Username: {{base64decode .data.username}}{{\"\\n\"}}Password: {{base64decode .data.password}}{{\"\\n\"}}'"
   fi
 fi
 echo

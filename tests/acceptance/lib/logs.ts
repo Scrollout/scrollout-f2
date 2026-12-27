@@ -5,7 +5,8 @@ import { kubectl, type Part } from "./system.ts";
 /** One line of a log, e.g. `{"time":"2026-12-26T14:00:00Z","result":"success"}`. */
 export type LogLine = Readonly<Record<string, unknown>>;
 
-function parse(line: string): LogLine[] {
+/** The JSON object of a line. A line of another format gives nothing. */
+export function parse(line: string): LogLine[] {
   try {
     const value: unknown = JSON.parse(line);
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- an object of JSON has text keys.
