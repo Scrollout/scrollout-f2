@@ -23,6 +23,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # A new cache starts empty after each change of the Go packages, or of the Makefile with the Go version.
+      # So old packages never pile up in it.
+      - name: Restore the Go packages and the compiled code of an earlier run
+        id: go-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/go
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', '*/go.mod', '*/go.sum') }}
+
+      # Go deletes compiled code that is older than 5 days. Without this step, an old cache empties itself.
+      - name: Tell Go to keep the restored compiled code
+        if: ${{ steps.go-cache.outputs.cache-hit == 'true' }}
+        run: date +%s >.cache/go/build/trim.txt
+
       - name: Run static analysis, contract checks and fast tests in containers
         # This shell also reports a failure of "make" in front of the pipe.
         shell: bash
