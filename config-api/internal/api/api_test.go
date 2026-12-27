@@ -3,6 +3,7 @@ package api_test
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -117,6 +118,8 @@ func TestWrongValuesNameEachField(t *testing.T) {
 		"next hop, port":              {"a.example", `{"nextHop":"h:0","spamLevel":5}`, "nextHop port-out-of-range"},
 		"next hop, gateway by name":   {"a.example", `{"nextHop":"mx.gateway.example","spamLevel":5}`, "nextHop is-the-gateway"},
 		"next hop, address of a pod":  {"a.example", `{"nextHop":"10.42.0.9","spamLevel":5}`, "nextHop is-the-gateway"},
+		"next hop, address in hex":    {"a.example", `{"nextHop":"0x7f000001","spamLevel":5}`, "nextHop not-a-next-hop"},
+		"next hop, last part in hex":  {"a.example", `{"nextHop":"10.42.0.0X5:26","spamLevel":5}`, "nextHop not-a-next-hop"},
 		"next hop, number":            {"a.example", `{"nextHop":7,"spamLevel":5}`, "nextHop not-a-next-hop"},
 		"next hop, null":              {"a.example", `{"nextHop":null,"spamLevel":5}`, "nextHop required"},
 		"next hop, empty":             {"a.example", `{"nextHop":"","spamLevel":5}`, "nextHop required"},
@@ -143,6 +146,33 @@ func TestWrongValuesNameEachField(t *testing.T) {
 		equal(t, name, strings.Join(texts, ", "), test.want)
 	}
 	equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 0)
+}
+
+// This value is from before the rule for a last label that is a number.
+func TestAStoredNumberCanBeCorrected(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	const old = "0x7f000001"
+	name, nameErr := domain.ParseDomainName("a.example")
+	hop, hopErr := domain.ParseNextHop(old, domain.Gateway{})
+	level, levelErr := domain.ParseSpamLevel(5)
+	noError(t, errors.Join(nameErr, hopErr, levelErr))
+	_, err := s.writer.Save(t.Context(), store.SaveRequest{
+		Actor:  store.Actor{Issuer: "https://login.example", Subject: "7", Name: "A Person"},
+		Domain: domain.Domain{Name: name, NextHop: hop, SpamLevel: level},
+	})
+	noError(t, err)
+
+	list, _ := s.as(t, get("/domains")).body["domains"].([]any)
+	if len(list) != 1 {
+		t.Fatalf("domains = %v", list)
+	}
+	item, _ := list[0].(map[string]any)
+	equal(t, "next hop in the list", item["nextHop"], any(old))
+	tag := s.as(t, get("/domains/a.example")).header.Get("ETag")
+	again := put("/domains/a.example", `{"nextHop":"`+old+`","spamLevel":10}`, "If-Match", tag)
+	expect(t, "the same value again", s.as(t, again), http.StatusUnprocessableEntity, "invalid-values")
+	expect(t, "correction", s.as(t, put("/domains/a.example", goodBody, "If-Match", tag)), http.StatusAccepted, "")
 }
 
 func TestOnlyAdministratorsPass(t *testing.T) {

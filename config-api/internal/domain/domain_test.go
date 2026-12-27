@@ -135,6 +135,32 @@ func TestNextHopIsNotTheGateway(t *testing.T) {
 	}
 }
 
+// Postfix reads the last part of a name as a number in each of these forms.
+func TestEndsInNumber(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]bool{
+		"0x7f000001":           true,
+		"0X7F000001.:26":       true,
+		"172.30.25.0xa":        true,
+		"10.42.0.0x5":          true,
+		"mail.0x":              true,
+		"mx1.a.example":        false,
+		"0x7f000001.a.example": false,
+		"mail.0xg":             false,
+		"mail.x0":              false,
+		"mail.a0x1":            false,
+		"192.0.2.1":            false,
+		"[2001:db8::1]:26":     false,
+		"2001:db8::0:1":        false,
+		"mail.a.example.:2525": false,
+	} {
+		hop, err := ParseNextHop(text, testGateway())
+		if err != nil || hop.EndsInNumber() != want {
+			t.Errorf("%s: %t, %v", text, hop.EndsInNumber(), err)
+		}
+	}
+}
+
 // The stored form of each accepted value is accepted again and does not change.
 func FuzzParseDomainName(f *testing.F) {
 	for _, seed := range []string{"a.example", "A.B.example.", "-a.example", "192.0.2.1"} {

@@ -35,8 +35,13 @@ const (
 	// The provider counts its own hour without activity from the last refresh, and does not see each use of a session.
 	// So its session can end earlier by this time.
 	providerDelay = time.Minute
-	// More than one call of the identity provider, and less than the time limit of the database.
-	openTime = 9 * time.Second
+	databaseTime  = 5 * time.Second
+	// More than one call of the identity provider.
+	providerTime = 8 * time.Second
+	// The provider, and then the time to store the tokens. It is less than the time limit of the database for a transaction.
+	renewTime = 9 * time.Second
+	// So long a request without a valid token waits for the renewal of another request.
+	waitTime = 9 * time.Second
 )
 
 // Reasons in the log.
@@ -134,16 +139,48 @@ func (s *Sessions) Start(ctx context.Context, account store.Account, tokens Toke
 }
 
 // Open gives the session with a valid access token, or ErrEnded, or ErrProviderIsAway. With an error, it gives only the account, if known.
+// Only one request at a time renews the tokens. Until then, the others use the old access token, or wait if it is not valid any more.
 func (s *Sessions) Open(ctx context.Context, id string, purpose Purpose) (Session, error) {
-	// A person can close the page while the provider gives new tokens. The old refresh token does not work after that,
-	// so the new one must still be stored.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), openTime)
+	limit, cancel := context.WithTimeout(ctx, waitTime)
+	defer cancel()
+	wait := platform.Backoff{First: 50 * time.Millisecond, Max: 500 * time.Millisecond}
+	for {
+		opened, err := s.read(ctx, id, purpose)
+		if err != nil || !needsRenewal(opened.Tokens, purpose) {
+			return opened, err
+		}
+		renewed, err := s.renew(ctx, id, opened.Account, purpose)
+		switch {
+		case !errors.Is(err, store.ErrBusy):
+			return renewed, err
+		case isValid(opened.Tokens):
+			return opened, nil
+		}
+		// This request keeps no connection of the database while it waits.
+		if err := platform.Wait(limit, wait.Next()); err != nil {
+			return Session{Account: opened.Account}, fmt.Errorf("%w: another request waits for it: %w", ErrProviderIsAway, err)
+		}
+	}
+}
+
+// isValid says that the access token does not end on its way to the settings API.
+func isValid(tokens Tokens) bool { return time.Until(tokens.Expires) > renewBefore }
+
+// needsRenewal is also true for a use with a valid token that is not new: otherwise, the session of the provider could end
+// while the person works.
+func needsRenewal(tokens Tokens, purpose Purpose) bool {
+	return !isValid(tokens) || (purpose == Use && time.Since(tokens.Received) >= providerDelay)
+}
+
+// read gives the stored session. An action of the person with a valid token extends it at once.
+// Without a valid token, only the renewal does this: a refused action does not extend the session.
+func (s *Sessions) read(ctx context.Context, id string, purpose Purpose) (Session, error) {
+	ctx, cancel := context.WithTimeout(ctx, databaseTime)
 	defer cancel()
 	var opened Session
 	ended := ""
 	err := s.store.UseSession(ctx, HashOf(id), func(found store.Session) (store.Change, error) {
 		opened.Account = found.Account
-		change := store.Change{Used: purpose == Use}
 		if found.Expired {
 			ended = reasonTimeLimit
 			return store.Change{Remove: true}, nil
@@ -153,13 +190,42 @@ func (s *Sessions) Open(ctx context.Context, id string, purpose Purpose) (Sessio
 			ended = reasonUnreadable
 			return store.Change{Remove: true}, nil //nolint:nilerr // The reason is in the log.
 		}
-		opened.Tokens, change.Tokens, err = s.renew(platform.WithAccount(ctx, found.Account.Subject), found, tokens, purpose)
+		opened.Tokens = tokens
+		return store.Change{Used: purpose == Use && isValid(tokens)}, nil
+	})
+	return s.answer(ctx, opened, ended, err)
+}
+
+// renew gets new tokens and stores them. It gives store.ErrBusy at once if this is not possible now.
+func (s *Sessions) renew(ctx context.Context, id string, account store.Account, purpose Purpose) (Session, error) {
+	// A person can close the page while the provider gives new tokens. The old refresh token does not work after that,
+	// so the new one must still be stored.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(platform.WithAccount(ctx, account.Subject)), renewTime)
+	defer cancel()
+	opened := Session{Account: account}
+	ended := ""
+	err := s.store.RenewSession(ctx, HashOf(id), func(found store.Session) (store.Change, error) {
+		tokens, err := s.unseal(found.ID, found.Tokens)
+		if err != nil {
+			return store.Change{}, err
+		}
+		change := store.Change{Used: purpose == Use}
+		// Another request can have done it since the first look.
+		if needsRenewal(tokens, purpose) {
+			tokens, change.Tokens, err = s.askProvider(ctx, found, tokens)
+		}
 		if errors.Is(err, ErrRefused) {
 			ended = ErrRefused.Error()
 			return store.Change{Remove: true}, nil
 		}
+		opened.Tokens = tokens
 		return change, err
 	})
+	return s.answer(ctx, opened, ended, err)
+}
+
+// answer gives the session only if it is open, and logs its end.
+func (s *Sessions) answer(ctx context.Context, opened Session, ended string, err error) (Session, error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return Session{}, ErrEnded
@@ -205,18 +271,15 @@ func (s *Sessions) Left(ctx context.Context, id string) (TimeLeft, error) {
 	return left, err
 }
 
-// renew gives the tokens to use, and their encrypted form if they are new.
-// A use also gets new tokens for the session of the provider: otherwise, that one could end while the person works.
-func (s *Sessions) renew(ctx context.Context, found store.Session, old Tokens, purpose Purpose) (Tokens, []byte, error) {
-	left := time.Until(old.Expires)
-	if left > renewBefore && (purpose == Watch || time.Since(old.Received) < providerDelay) {
-		return old, nil, nil
-	}
-	renewed, err := s.provider.Refresh(ctx, found.Account, old)
+// askProvider gives the tokens to use, and their encrypted form if they are new.
+func (s *Sessions) askProvider(ctx context.Context, found store.Session, old Tokens) (Tokens, []byte, error) {
+	limited, cancel := context.WithTimeout(ctx, providerTime)
+	defer cancel()
+	renewed, err := s.provider.Refresh(limited, found.Account, old)
 	switch {
 	case errors.Is(err, ErrRefused):
 		return Tokens{}, nil, err
-	case err != nil && left > 0:
+	case err != nil && time.Until(old.Expires) > 0:
 		s.logger.WarnContext(ctx, "the old token is still valid, but the provider gave no new one", slog.Any("error", err))
 		return old, nil, nil
 	case err != nil:

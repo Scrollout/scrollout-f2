@@ -6,20 +6,23 @@ SELECT set_config('f2.key', encode(@hash::bytea, 'hex'), true);
 INSERT INTO session (id_hash, account_issuer, account_subject, account_name, tokens)
 VALUES (@id_hash, @account_issuer, @account_subject, @account_name, @tokens);
 
--- name: LockSession :one
--- A second request with the same session waits here, so a refresh token is used only once.
+-- name: TryRenewalLock :one
+-- One request at a time renews the tokens of a session, so a refresh token is used only once. This lock is not on the row,
+-- so no other request waits for the identity provider. It ends with the transaction.
+SELECT pg_try_advisory_xact_lock(@key::bigint);
+
+-- name: ReadSession :one
 SELECT account_issuer, account_subject, account_name, tokens,
     session_has_expired(created_at, last_used_at)::boolean AS expired,
     floor(extract(EPOCH FROM session_end_in_total(created_at) - now()))::bigint AS seconds_in_total,
     floor(extract(EPOCH FROM session_end_without_activity(last_used_at) - now()))::bigint AS seconds_without_activity
 FROM session
-WHERE id_hash = @id_hash
-FOR UPDATE;
+WHERE id_hash = @id_hash;
 
--- name: UseSession :exec
+-- name: UseSession :execrows
 UPDATE session SET last_used_at = clock_timestamp() WHERE id_hash = @id_hash;
 
--- name: ReplaceTokens :exec
+-- name: ReplaceTokens :execrows
 UPDATE session SET tokens = @tokens WHERE id_hash = @id_hash;
 
 -- name: DeleteSession :one

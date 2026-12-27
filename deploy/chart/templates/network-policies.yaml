@@ -95,6 +95,27 @@ spec:
         - {{- include "f2.proxyPods" "admin" | nindent 10 }}
       ports: [{ protocol: TCP, port: 10443 }]
 {{- end }}
+{{- if not .Values.keycloak.enabled }}
+{{- $provider := .Values.identityProvider }}
+{{- if not $provider.networks }}{{ fail "Set identityProvider.networks, the networks of your identity provider" }}{{ end }}
+{{- range $list.toIdentityProvider }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ . }}-out-to-identity-provider
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {{- include "f2.pods" . | nindent 4 }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range $provider.networks }}
+        - ipBlock: { cidr: {{ . | quote }} }
+        {{- end }}
+      ports: [{ protocol: TCP, port: {{ $provider.port }} }]
+{{- end }}
+{{- end }}
 {{- range $list.toMailServers }}
 ---
 apiVersion: networking.k8s.io/v1

@@ -78,7 +78,8 @@ func (p *Policy) decideRecipient(asked request) string {
 	}
 	_, hosted := revision.Domain(domain)
 	switch {
-	case !hosted:
+	case !hosted || hasRoute(asked.recipient):
+		// This recipient does not set the domain of the message.
 		return notHosted
 	case !found:
 		p.messages.add(asked.instance, message{revision.Number, domain})
@@ -88,6 +89,13 @@ func (p *Policy) decideRecipient(asked request) string {
 	default:
 		return accept
 	}
+}
+
+// hasRoute finds the forms that reject_unauth_destination in Postfix refuses, e.g. user%x.example@a.example.
+// Postfix gives the address without its quotes.
+func hasRoute(address string) bool {
+	local := address[:max(0, strings.LastIndexByte(address, '@'))]
+	return strings.ContainsAny(local, "%!@")
 }
 
 // domainOf gives the part after the last @ in lower case, or nothing.

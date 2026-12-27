@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import { expect, test } from "@playwright/test";
-import { rawMail, receivedMails, sendMail, type NextHop } from "./lib/mail.ts";
+import { rawMail, receivedMails, sendMail, sendMails, type NextHop } from "./lib/mail.ts";
 import { administratorApi } from "./lib/settings-api.ts";
 
 /** Each run has its own domains, so a second run does not see the first one. */
@@ -104,6 +105,98 @@ test("no address form opens the relay (1.3, SC-005)", async () => {
     expect.soft(result.recipients, recipient).toEqual([expect.stringMatching(/^550 5\.7\.1 .*Relay access denied/u)]);
     expect.soft(result.data, recipient).toBeUndefined();
   }
+});
+
+const badSyntax = /^501 5\.1\.3 /u;
+const denied = /^550 5\.7\.1 .*Relay access denied$/u;
+const recipientAccepted = /^250 2\.1\.5 /u;
+
+/** Sends each `RCPT` command in its own session, and gives the reply for each one. */
+async function repliesTo(addresses: readonly string[]): Promise<Record<string, string | undefined>> {
+  const from = "sender@outside.example";
+  const results = await sendMails(addresses.map((address) => ({ from, recipients: [], recipientCommands: [`RCPT TO:${address}`] })));
+  return Object.fromEntries(addresses.map((address, index) => [address, results[index]?.recipients[0]]));
+}
+
+function each(addresses: readonly string[], reply: RegExp): Record<string, unknown> {
+  return Object.fromEntries(addresses.map((address) => [address, expect.stringMatching(reply)]));
+}
+
+test("postmaster without a domain is refused at once (1.3, FR-034, SC-005)", async () => {
+  const forms = [
+    "<postmaster>",
+    "<Postmaster>",
+    '<"postmaster">',
+    String.raw`<"post\master">`,
+    "postmaster",
+    "< postmaster >",
+    "<@x.example:postmaster>",
+    `<@${domainA}:postmaster>`,
+  ];
+  expect(await repliesTo(forms)).toEqual(each(forms, denied));
+  // A hosted recipient next to it changes nothing.
+  const hosted = `RCPT TO:<user@${domainA}>`;
+  const commands = [hosted, ...forms.map((form) => `RCPT TO:${form}`), hosted];
+  const mixed = await sendMail({ from: "sender@outside.example", recipients: [], recipientCommands: commands });
+  expect(mixed.recipients).toEqual([
+    expect.stringMatching(recipientAccepted),
+    ...forms.map((): unknown => expect.stringMatching(denied)),
+    expect.stringMatching(recipientAccepted),
+  ]);
+  const usual = [`<postmaster@${domainA}>`, `<Postmaster@${domainA}>`];
+  expect(await repliesTo(usual)).toEqual(each(usual, recipientAccepted));
+});
+
+test("a local part that breaks RFC 5321 gets a final reply (FR-033, edge case)", async () => {
+  // Each character is one byte. The second one with an accent is UTF-8.
+  const wrong = [
+    "first..last",
+    "last.",
+    ".first",
+    String.raw`john\ doe`,
+    "\u00E9",
+    "\u00C3\u00A9",
+    '"\u00E9"',
+    '"a"."b"',
+    '"a\tb"',
+    "a(comment)",
+    "(comment)postmaster",
+    "",
+  ].map((localPart) => `<${localPart}@${domainA}>`);
+  wrong.push("<(comment)postmaster>", "<postmaster(comment)>", `<user@${domainA}(comment)>`);
+  expect(await repliesTo(wrong)).toEqual(each(wrong, badSyntax));
+});
+
+test("a local part in quotes or with special characters reaches the next hop (FR-033, edge case)", async () => {
+  const localParts = ['"first..last"', '"last."', '"john doe"', String.raw`"a\"b"`, "o'neil+tag.x_y", "#$&'*+/=?^_`{|}~-"];
+  const subject = `local parts ${randomUUID()}`;
+  const commands = [...localParts.map((localPart) => `<${localPart}@${domainA}>`), `user@${domainA}`, ` <user@${domainA}>`];
+  const result = await sendMail({
+    from: "sender@outside.example",
+    recipients: [],
+    recipientCommands: commands.map((address) => `RCPT TO:${address}`),
+    message: cleanMessage(`user@${domainA}`, subject),
+  });
+  expect(result.recipients).toEqual(commands.map((): unknown => expect.stringMatching(recipientAccepted)));
+  expect(result.data).toMatch(/^250 2\.0\.0 /u);
+  await waitForMail("next-hop-1", subject);
+});
+
+test("the gateway sends no report about a success (Bounces)", async () => {
+  const sender = `${randomUUID()}@outside.example`;
+  const address = `user@${domainA}`;
+  const subject = `report ${randomUUID()}`;
+  const mail = { from: sender, recipients: [], message: cleanMessage(address, subject) };
+  const asked = await sendMail({ ...mail, recipientCommands: [`RCPT TO:<${address}> NOTIFY=SUCCESS`] });
+  expect.soft(asked.ehlo).not.toMatch(/^250[- ]DSN$/mu);
+  expect.soft(asked.recipients).toEqual([expect.stringMatching(/^501 5\.7\.1 /u)]);
+  expect.soft(asked.data).toBeUndefined();
+  // The same message without this wish arrives, and then a report would be there too.
+  const usual = await sendMail({ ...mail, recipientCommands: [`RCPT TO:<${address}>`] });
+  expect(usual.data).toMatch(/^250 2\.0\.0 /u);
+  await expect.poll(async () => (await receivedMails("next-hop-1", subject)).length, { timeout: 15_000 }).toBeGreaterThan(0);
+  await sleep(2000);
+  expect(await receivedMails("outside-mail", sender)).toHaveLength(0);
 });
 
 test("encryption is an offer (FR-048, Q-29)", async () => {

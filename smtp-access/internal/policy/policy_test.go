@@ -69,7 +69,7 @@ func TestOtherRequests(t *testing.T) {
 	const start = "request=smtpd_access_policy\nprotocol_state=RCPT\n"
 	expect(t, "subdomain", ask(t, p, recipient("1", "u@x.a.example")), notHosted)
 	expect(t, "address without a domain", ask(t, p, recipient("1", "postmaster")), notHosted)
-	expect(t, "two @", ask(t, p, recipient("1", `"u@other.example"@a.example`)), "PREPEND X-F2-Revision: 7")
+	expect(t, "two @", ask(t, p, recipient("1", `"u@other.example"@a.example`)), notHosted)
 	expect(t, "no instance", ask(t, p, start+"recipient=u@a.example\n\n"), tryAgain)
 	expect(t, "no recipient", ask(t, p, start+"instance=2\n\n"), tryAgain)
 	expect(t, "other kind", ask(t, p, "request=x\nprotocol_state=RCPT\ninstance=2\nrecipient=u@a.example\n\n"), tryAgain)
@@ -80,6 +80,19 @@ func TestOtherRequests(t *testing.T) {
 	expect(t, "broken line", ask(t, p, "a\n\n"), `line "a" has no name`)
 	expect(t, "too large", ask(t, p, start+"x="+strings.Repeat("a", 64<<10)+"\n\n"), "the request is too large")
 	expect(t, "too many lines", ask(t, p, strings.Repeat("a=b\n", 20000)+"\n"), "the request is too large")
+}
+
+// Postfix refuses these forms itself, so they must not set the domain of the message.
+func TestARefusedRecipientDoesNotSetTheDomain(t *testing.T) {
+	t.Parallel()
+	for _, address := range []string{"u%x.example@a.example", "x.example!u@a.example", "u@x.example@a.example", "u@c.example"} {
+		p, settings := newPolicy(t)
+		expect(t, address+", no settings yet", ask(t, p, recipient("1", address)), tryAgain)
+		settings.Use(t, 7, "a.example", "b.example")
+		expect(t, address, ask(t, p, recipient("1", address)), notHosted)
+		expect(t, "the next recipient after "+address, ask(t, p, recipient("1", "u@b.example")), "PREPEND X-F2-Revision: 7")
+		expect(t, address+", after it", ask(t, p, recipient("1", address)), notHosted)
+	}
 }
 
 // The load test compares this time with its threshold.

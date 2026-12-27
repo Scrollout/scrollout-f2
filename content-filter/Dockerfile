@@ -12,6 +12,7 @@ RUN mkdir -p /lists/freemail /lists/rspamd && cp /maps/LICENSE /lists/ \
 FROM rspamd/rspamd:4.3.4@sha256:c153d32e63c872db3541c666edc5768b95c3b9a0585264126fd45e9bf8915cf8
 COPY --from=lists /lists /usr/share/f2-lists
 COPY local.d /etc/rspamd/local.d
+COPY override.d /etc/rspamd/override.d
 COPY --chmod=755 start.sh /usr/local/bin/start-content-filter
 # A folder instead of a web address: Rspamd downloads nothing.
 ENV RSPAMD_MAPS_MIRROR=/usr/share/f2-lists

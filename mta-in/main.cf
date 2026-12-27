@@ -16,6 +16,10 @@ relay_domains = socketmap:inet:smtp-access:10032:domains
 parent_domain_matches_subdomains =
 smtputf8_enable = no
 disable_vrfy_command = yes
+# A final reply for `postmaster` without a domain, and for a local part that breaks RFC 5321.
+smtpd_command_filter = regexp:/etc/postfix/commands
+# No report about a success: it would go to the envelope sender, which can be forged.
+smtpd_discard_ehlo_keywords = dsn
 
 # --- smtp-access: first the policy, so an absent smtp-access gives 451 and never 550. ---
 smtpd_relay_restrictions = check_policy_service inet:smtp-access:10031, reject_unauth_destination

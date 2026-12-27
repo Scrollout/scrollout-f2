@@ -59,7 +59,7 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 spec:
   secretName: admin-hosts
-  dnsNames: {{ list .Values.hosts.admin .Values.hosts.api .Values.hosts.login | toJson }}
+  dnsNames: {{ include "f2.adminHostNames" . }}
   issuerRef: { name: test-ca, kind: Issuer, group: cert-manager.io }
   duration: 2160h
   privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
@@ -72,7 +72,7 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 spec:
   allowed:
-    dnsNames: { values: {{ list .Values.hosts.admin .Values.hosts.api .Values.hosts.login | toJson }}, required: true }
+    dnsNames: { values: {{ include "f2.adminHostNames" . }}, required: true }
     usages: [digital signature, server auth]
   constraints: { maxDuration: 2160h }
   selector:

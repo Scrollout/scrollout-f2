@@ -14,6 +14,7 @@ addresses:
 
 # Host names on the admin network.
 # `mail` is the name of the gateway for other mail servers.
+# `login` is only for the optional Keycloak. A site with its own identity provider leaves it empty.
 hosts:
   mail: ""
   admin: ""
@@ -39,6 +40,10 @@ mailServers: []
 identityProvider:
   # Only for an own provider.
   issuer: ""
+  # Only for an own provider: the networks where it answers, e.g. [192.0.2.0/24], and its port.
+  # The parts that check a login can call only these addresses.
+  networks: []
+  port: 443
   audience: config-api
   roleClaim: roles
   administratorRole: Administrator

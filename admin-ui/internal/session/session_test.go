@@ -32,11 +32,23 @@ type provider struct {
 	calls atomic.Int32
 	used  sync.Map
 	slow  time.Duration
+	// If set, each call first says that it has started, and then waits for an end.
+	started, end chan struct{}
 }
 
 func (p *provider) Refresh(ctx context.Context, _ store.Account, old session.Tokens) (session.Tokens, error) {
 	_ = p.calls.Add(1)
 	time.Sleep(p.slow)
+	if p.started != nil {
+		select {
+		case p.started <- struct{}{}:
+		case <-ctx.Done():
+		}
+		select {
+		case <-p.end:
+		case <-ctx.Done():
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return session.Tokens{}, err
 	}
@@ -274,6 +286,91 @@ func TestExpiredTokensAreRenewedOnce(t *testing.T) {
 	}
 	group.Wait()
 	equal(t, "calls of the provider", s.provider.calls.Load(), int32(1))
+}
+
+// Two programs use the same database, as after a second start of the service. The provider takes a refresh token only once.
+func TestTwoProgramsRenewTokensOnce(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.slow = 200 * time.Millisecond
+	second, err := session.New(platform.NewLogger(s.log, "admin-ui", slog.LevelInfo), s.database.Open(t), s.provider, bytes.Repeat([]byte{7}, 32))
+	noError(t, err)
+	id := s.start(t, tokens("a", -time.Second))
+	var group sync.WaitGroup
+	for i := range 20 {
+		group.Go(func() {
+			got, err := []*session.Sessions{s.sessions, second}[i%2].Open(t.Context(), id, session.Use)
+			if err != nil {
+				t.Error(err)
+			}
+			equal(t, "access token", got.Tokens.Access, "access new")
+		})
+	}
+	group.Wait()
+	equal(t, "calls of the provider", s.provider.calls.Load(), int32(1))
+}
+
+type result struct {
+	session.Session
+	err error
+}
+
+// renewing opens a session, and returns while the provider still works on the new tokens. The function ends this work.
+func (s *system) renewing(t *testing.T, id string) func() result {
+	t.Helper()
+	s.provider.started, s.provider.end = make(chan struct{}), make(chan struct{})
+	done := make(chan result, 1)
+	go func() {
+		opened, err := s.sessions.Open(t.Context(), id, session.Use)
+		done <- result{opened, err}
+	}()
+	<-s.provider.started
+	return func() result { close(s.provider.end); return <-done }
+}
+
+func TestAPersonExtendsTheSessionDuringARenewal(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	old := tokens("a", 4*time.Minute)
+	old.Received = time.Now().Add(-61 * time.Second)
+	id := s.start(t, old)
+	end := s.renewing(t, id)
+	s.database.Age(t, 50*time.Minute, 50*time.Minute)
+	start := time.Now()
+	got, err := s.sessions.Open(t.Context(), id, session.Use)
+	noError(t, err)
+	equal(t, "access token during the renewal", got.Tokens.Access, "access a")
+	left, err := s.sessions.Left(t.Context(), id)
+	noError(t, err)
+	if left.Time < 58*time.Minute {
+		t.Errorf("the session ends in %s, want about 59 minutes", left.Time)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("the action waited %s for the renewal", took)
+	}
+	first := end()
+	noError(t, first.err)
+	equal(t, "access token of the renewal", first.Tokens.Access, "access new")
+	s.provider.started = nil
+	got, err = s.sessions.Open(t.Context(), id, session.Use)
+	noError(t, err)
+	equal(t, "access token after the renewal", got.Tokens.Access, "access new")
+}
+
+func TestALogoutDuringARenewalEndsTheSession(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	id := s.start(t, tokens("a", -time.Second))
+	end := s.renewing(t, id)
+	start := time.Now()
+	_, err := s.sessions.End(t.Context(), id)
+	noError(t, err)
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("the logout waited %s for the renewal", took)
+	}
+	isError(t, "the renewal", end().err, session.ErrEnded)
+	_, err = s.sessions.Open(t.Context(), id, session.Use)
+	isError(t, "after the logout", err, session.ErrEnded)
 }
 
 // A person can close the page while the provider gives new tokens. The old refresh token does not work any more,

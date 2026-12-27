@@ -10,11 +10,12 @@ import {
   spamLevel,
 } from "./lib/admin-ui.ts";
 import { expectDelivery, expectReceived } from "./lib/clean-mail.ts";
+import { textLines } from "./lib/logs.ts";
 import { receivedMails, removeLargeMail, sendMail, type Mail } from "./lib/mail.ts";
 import { messageNames, testMessage, type MessageName, type TestMessage } from "./lib/messages.ts";
 import { administratorApi, type DomainSettings, type SettingsApi } from "./lib/settings-api.ts";
 import type { SmtpResult } from "./lib/smtp-client.ts";
-import { startTimes } from "./lib/system.ts";
+import { kubectl, startTimes, system } from "./lib/system.ts";
 
 type Level = DomainSettings["spamLevel"];
 
@@ -148,9 +149,41 @@ const signs = {
   html: '<a href="http://other.example/login">https://www.bank.example/login</a>',
 } as const;
 
-/** A message of this size in bytes without `Date` and `Message-ID`, with one more line at its end. */
-function largeMessage(type: keyof typeof signs, recipient: string, size: number, lastLine: string): string {
-  const start = [
+test("only the pod network is local in the filter", async () => {
+  // Rspamd merges its defaults into some settings, so this reads the result of the merge.
+  const output = await kubectl(["exec", "deployment/content-filter", "--", "rspamadm", "configdump", "--json", "options"]);
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- format of rspamadm.
+  const options = JSON.parse(output.slice(output.indexOf("{"))) as { readonly local_addrs: unknown };
+  expect(options.local_addrs).toEqual([system.podNetwork]);
+});
+
+test("no check of the filter uses DNS (FR-040)", async () => {
+  const domain = newDomain();
+  await api.apply(domain, { nextHop, spamLevel: 5 });
+  for (const name of messageNames) {
+    // oxlint-disable-next-line no-await-in-loop -- one message after the other.
+    await sendTo(domain, name);
+  }
+  const link = `From: <sender@outside.example>\r\nTo: <user@${domain}>\r\nContent-Type: text/html\r\n\r\n${signs.html}\r\n`;
+  await sendTo(domain, "clean", { message: link });
+  // Rspamd writes one line with its result for each message.
+  let results: string[] = [];
+  await expect
+    .poll(async () => {
+      const lines = await textLines("content-filter");
+      results = lines.filter((line) => line.includes("rspamd_task_write_log") && line.includes(`<user@${domain}>`));
+      return results.length;
+    }, { message: "one result for each message", timeout: 10_000 })
+    .toBe(messageNames.length + 1);
+  for (const result of results) {
+    expect.soft(result).toContain("dns req: 0,");
+    expect.soft(result).not.toMatch(/HFILTER_|RDNS_NONE|RDNS_DNSFAIL/u);
+  }
+});
+
+/** Everything before the text of a message. It has no `Date` and no `Message-ID`. */
+function startOf(type: keyof typeof signs, recipient: string): string {
+  return [
     "From: Sender <sender@outside.example>",
     `To: <${recipient}>`,
     "Subject: large",
@@ -159,6 +192,11 @@ function largeMessage(type: keyof typeof signs, recipient: string, size: number,
     "",
     "",
   ].join("\r\n");
+}
+
+/** A message of this size in bytes, with one more line at its end. */
+function largeMessage(type: keyof typeof signs, recipient: string, size: number, lastLine: string): string {
+  const start = startOf(type, recipient);
   const line = "The meeting starts at ten, and each person brings one page of notes.\r\n";
   return `${start}${line.repeat(Math.floor((size - start.length - 100) / line.length))}${lastLine}\r\n`;
 }
@@ -185,3 +223,17 @@ for (const type of ["plain", "html"] as const) {
     await removeLargeMail("next-hop-1", domain);
   });
 }
+
+// research.md, R10: from 8,192 elements on, the filter no longer compares the text and the target of a link.
+// A new version of Rspamd must not lower this limit.
+test("the filter compares the text and the target of a link after 7,000 HTML elements (FR-042)", async () => {
+  const domain = domains[1];
+  // The empty subject brings the score just under the limit (4.8). The link has usual names, so only this comparison adds points.
+  const from = "sender@outside.example";
+  const start = startOf("html", `user@${domain}`).replace("Subject: large", "Subject:");
+  const text = `${start}${"<p>Bring your notes.</p>\r\n".repeat(7000)}`;
+  const link = '<a href="http://other.example.org/login">https://www.bank.example.com/login</a>';
+  const { result: without } = await sendTo(domain, "clean", { from, message: `${text}The end.\r\n` });
+  const { result: withLink } = await sendTo(domain, "clean", { from, message: `${text}${link}\r\n` });
+  expect([without.data, withLink.data], "only the link decides").toEqual([expect.stringMatching(accepted), spam]);
+});

@@ -26,6 +26,9 @@ fromProxy:
 # To a public host name, through the admin proxy.
 toAdminProxy: [admin-ui, config-read, config-write]
 
+# To the own identity provider of a site. The optional Keycloak is behind the admin proxy.
+toIdentityProvider: [admin-ui, config-read, config-write]
+
 # Host names that the cluster DNS resolves.
 usesDns: [mta-in, content-filter, smtp-access, config-read, config-write, config-worker, config-migrate, admin-ui, admin-ui-migrate, keycloak]
 

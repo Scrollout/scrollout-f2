@@ -65,6 +65,7 @@
   "form.showDomain": "Open this domain",
   "form.lastFailed": "The last change of this domain failed. The previous settings are still in use.",
   "form.showFailed": "Show the failed change",
+  "form.additionFailed": "The addition of this domain failed, so your change was not saved. Save again to add the domain with these values.",
 
   "error.values": "Correct these values. Nothing was saved.",
   "error.notSaved": "The change was not saved. Try again.",

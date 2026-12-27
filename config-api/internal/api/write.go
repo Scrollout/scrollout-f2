@@ -137,7 +137,11 @@ func readNextHop(field json.RawMessage, gateway domain.Gateway) (domain.NextHop,
 	if json.Unmarshal(field, &text) != nil {
 		return domain.NextHop{}, domain.FaultNotANextHop
 	}
-	return domain.ParseNextHop(text, gateway)
+	hop, err := domain.ParseNextHop(text, gateway)
+	if err == nil && hop.EndsInNumber() {
+		return domain.NextHop{}, domain.FaultNotANextHop
+	}
+	return hop, err
 }
 
 func readSpamLevel(field json.RawMessage) (domain.SpamLevel, error) {

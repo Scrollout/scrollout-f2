@@ -42,6 +42,7 @@ scalar DomainName extends string;
 /**
  * Host name, IPv4 or IPv6 address with an optional port. IPv6 with a port needs brackets.
  * The answer leaves out port 25.
+ * The last label of a new host name is not a number, also not in hexadecimal form, e.g. `0x7f000001`. An answer can have such a name from before this rule.
  */
 @minLength(1)
 @maxLength(261)

@@ -90,17 +90,16 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 	return err
 }
 
-const lockSession = `-- name: LockSession :one
+const readSession = `-- name: ReadSession :one
 SELECT account_issuer, account_subject, account_name, tokens,
     session_has_expired(created_at, last_used_at)::boolean AS expired,
     floor(extract(EPOCH FROM session_end_in_total(created_at) - now()))::bigint AS seconds_in_total,
     floor(extract(EPOCH FROM session_end_without_activity(last_used_at) - now()))::bigint AS seconds_without_activity
 FROM session
 WHERE id_hash = $1
-FOR UPDATE
 `
 
-type LockSessionRow struct {
+type ReadSessionRow struct {
 	AccountIssuer          string
 	AccountSubject         string
 	AccountName            string
@@ -110,10 +109,9 @@ type LockSessionRow struct {
 	SecondsWithoutActivity int64
 }
 
-// A second request with the same session waits here, so a refresh token is used only once.
-func (q *Queries) LockSession(ctx context.Context, idHash []byte) (LockSessionRow, error) {
-	row := q.db.QueryRow(ctx, lockSession, idHash)
-	var i LockSessionRow
+func (q *Queries) ReadSession(ctx context.Context, idHash []byte) (ReadSessionRow, error) {
+	row := q.db.QueryRow(ctx, readSession, idHash)
+	var i ReadSessionRow
 	err := row.Scan(
 		&i.AccountIssuer,
 		&i.AccountSubject,
@@ -126,7 +124,7 @@ func (q *Queries) LockSession(ctx context.Context, idHash []byte) (LockSessionRo
 	return i, err
 }
 
-const replaceTokens = `-- name: ReplaceTokens :exec
+const replaceTokens = `-- name: ReplaceTokens :execrows
 UPDATE session SET tokens = $1 WHERE id_hash = $2
 `
 
@@ -135,9 +133,12 @@ type ReplaceTokensParams struct {
 	IDHash []byte
 }
 
-func (q *Queries) ReplaceTokens(ctx context.Context, arg ReplaceTokensParams) error {
-	_, err := q.db.Exec(ctx, replaceTokens, arg.Tokens, arg.IDHash)
-	return err
+func (q *Queries) ReplaceTokens(ctx context.Context, arg ReplaceTokensParams) (int64, error) {
+	result, err := q.db.Exec(ctx, replaceTokens, arg.Tokens, arg.IDHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const stateHash = `-- name: StateHash :exec
@@ -150,11 +151,27 @@ func (q *Queries) StateHash(ctx context.Context, hash []byte) error {
 	return err
 }
 
-const useSession = `-- name: UseSession :exec
+const tryRenewalLock = `-- name: TryRenewalLock :one
+SELECT pg_try_advisory_xact_lock($1::bigint)
+`
+
+// One request at a time renews the tokens of a session, so a refresh token is used only once. This lock is not on the row,
+// so no other request waits for the identity provider. It ends with the transaction.
+func (q *Queries) TryRenewalLock(ctx context.Context, key int64) (bool, error) {
+	row := q.db.QueryRow(ctx, tryRenewalLock, key)
+	var pg_try_advisory_xact_lock bool
+	err := row.Scan(&pg_try_advisory_xact_lock)
+	return pg_try_advisory_xact_lock, err
+}
+
+const useSession = `-- name: UseSession :execrows
 UPDATE session SET last_used_at = clock_timestamp() WHERE id_hash = $1
 `
 
-func (q *Queries) UseSession(ctx context.Context, idHash []byte) error {
-	_, err := q.db.Exec(ctx, useSession, idHash)
-	return err
+func (q *Queries) UseSession(ctx context.Context, idHash []byte) (int64, error) {
+	result, err := q.db.Exec(ctx, useSession, idHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

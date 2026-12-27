@@ -23,6 +23,14 @@ func (n NextHop) Host() string { return n.host }
 // Port is never 0.
 func (n NextHop) Port() uint16 { return n.port }
 
+// EndsInNumber finds a host name such as 0x7f000001 or 192.0.2.0xa. Postfix reads it as an address, so Gateway does not know it.
+// It is not a part of ParseNextHop, because stored settings can have such a name.
+// This is the rule "ends in a number" of the WHATWG URL Standard. ParseNextHop already refuses a last label of digits.
+func (n NextHop) EndsInNumber() bool {
+	digits, hexadecimal := strings.CutPrefix(n.host[strings.LastIndexByte(n.host, '.')+1:], "0x")
+	return hexadecimal && strings.Trim(digits, "0123456789abcdef") == ""
+}
+
 func (n NextHop) String() string {
 	if n.port == DefaultPort {
 		return n.host

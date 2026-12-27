@@ -20,14 +20,16 @@ type source struct {
 	list    List
 	content map[Number]string
 	away    error
-	fetched []Number
+	// Only the content is away, not the list.
+	revisionAway error
+	fetched      []Number
 }
 
 func (s *source) List(context.Context) (List, error) { return s.list, s.away }
 
 func (s *source) Revision(_ context.Context, number Number) ([]byte, error) {
 	s.fetched = append(s.fetched, number)
-	return []byte(s.content[number]), s.away
+	return []byte(s.content[number]), errors.Join(s.away, s.revisionAway)
 }
 
 func revision(number, base Number) string {
@@ -242,23 +244,163 @@ func TestTheNewestAppliedRevisionIsNeverRefused(t *testing.T) {
 	})
 }
 
+// damage changes one character, so the checksum is wrong.
+func (s *server) damage(t *testing.T, name string) {
+	t.Helper()
+	file := filepath.Join(s.path, name)
+	content, err := os.ReadFile(file) //nolint:gosec // A file of this test.
+	noError(t, err)
+	content[len(content)-4] ^= 1
+	noError(t, os.WriteFile(file, content, 0o600)) //nolint:gosec // A file of this test.
+}
+
 func TestADamagedFileCountsAsAbsent(t *testing.T) {
 	t.Parallel()
 	s := start(t, t.TempDir(), newSource(3))
 	s.round(t)
-	file := filepath.Join(s.path, revisionFile(3))
-	content, err := os.ReadFile(file) //nolint:gosec // A file of this test.
-	noError(t, err)
-	noError(t, os.WriteFile(file, []byte(strings.Replace(string(content), "d3.example", "x3.example", 1)), 0o600)) //nolint:gosec // A file of this test.
-	noError(t, os.WriteFile(filepath.Join(s.path, stateFile), []byte("{"), 0o600))
+	s.damage(t, revisionFile(3))
 	noError(t, os.WriteFile(filepath.Join(s.path, revisionFolder, "9.json.part"), []byte("{"), 0o600))
 	s = s.restart(t)
-	s.expect(t, "with a damaged file", 2, nil, nil)
+	s.expect(t, "with a damaged file", 0, nil, nil)
 	s.round(t)
 	s.expect(t, "after a round", 3, nil, nil)
 	if files := s.filesOnDisk(t); files != "1 2 3" {
 		t.Errorf("files %q", files)
 	}
+}
+
+// Without the control plane, a start uses only settings that are not older than the ones before it.
+func TestAStartUsesNoOlderSettings(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		damaged []string
+		want    Number
+	}{
+		"no damage":                           {nil, 3},
+		"an older revision":                   {[]string{revisionFile(1)}, 3},
+		"the revision in use":                 {[]string{revisionFile(3)}, 0},
+		"current.json":                        {[]string{stateFile}, 0},
+		"current.json and the one in use":     {[]string{stateFile, revisionFile(3)}, 0},
+		"each revision, but current.json not": {[]string{revisionFile(1), revisionFile(2), revisionFile(3)}, 0},
+	} {
+		s := start(t, t.TempDir(), newSource(3))
+		s.round(t)
+		for _, file := range test.damaged {
+			s.damage(t, file)
+		}
+		away := errors.New("away")
+		absent := slices.Contains(test.damaged, revisionFile(3))
+		// First the control plane is away. Then it gives the list, but no revision.
+		for step, fail := range []func(){
+			func() { s.source.away = away },
+			func() { s.source.away, s.source.revisionAway = nil, away },
+		} {
+			fail()
+			s = s.restart(t)
+			s.expect(t, fmt.Sprintf("%s, start %d", name, step), test.want, nil, nil)
+			if err := s.Round(t.Context()); absent && !errors.Is(err, away) {
+				t.Errorf("%s: Round = %v", name, err)
+			}
+			if absent {
+				// The round is not complete, so the next start still does not use older settings.
+				s = s.restart(t)
+				s.expect(t, fmt.Sprintf("%s, after an incomplete round %d", name, step), 0, nil, nil)
+			}
+		}
+		s.source.away, s.source.revisionAway = nil, nil
+		s.round(t)
+		s.expect(t, name+", with the control plane", 3, nil, nil)
+		s = s.restart(t)
+		s.expect(t, name+", next start", 3, nil, nil)
+	}
+}
+
+// A lost current.json is the same as a damaged one.
+func TestAStartWithoutCurrentJSONWaitsForACompleteRound(t *testing.T) {
+	t.Parallel()
+	s := start(t, t.TempDir(), newSource(3))
+	s.round(t)
+	noError(t, os.Remove(filepath.Join(s.path, stateFile)))
+	s = s.restart(t)
+	s.expect(t, "after the start", 0, nil, nil)
+	s.round(t)
+	s.expect(t, "after a round", 3, nil, nil)
+}
+
+// The process stopped before it wrote the number of a newer revision.
+func TestAStartUsesANewerCompleteRevision(t *testing.T) {
+	t.Parallel()
+	from := newSource(2)
+	s := start(t, t.TempDir(), from)
+	s.round(t)
+	*from = *newSource(3)
+	writes := 0
+	s.folder.before = func(step string) error {
+		if step == "write" {
+			writes++
+		}
+		if writes > 1 {
+			return errStopped
+		}
+		return nil
+	}
+	_ = s.Round(t.Context())
+	from.away = errors.New("away")
+	s.damage(t, revisionFile(2))
+	s.restart(t).expect(t, "3 is complete, and current.json has 2", 3, nil, nil)
+}
+
+// Without this order, a stop between both steps leaves no settings.
+func TestARefusedRevisionStaysUntilCurrentJSONHasTheOlderNumber(t *testing.T) {
+	t.Parallel()
+	s := start(t, t.TempDir(), newSource(3))
+	s.round(t)
+	s.source.list.Refused = []Number{3}
+	s.folder.before = func(step string) error {
+		if step == "write" {
+			return errors.New("the disk takes no change")
+		}
+		return nil
+	}
+	s.round(t)
+	s.expect(t, "current.json is not written", 2, nil, nil)
+	if files := s.filesOnDisk(t); files != "1 2 3" {
+		t.Errorf("files %q", files)
+	}
+	s.folder.before = func(step string) error {
+		if step == "remove" {
+			return errStopped
+		}
+		return nil
+	}
+	if err := s.Round(t.Context()); !errors.Is(err, errStopped) {
+		t.Errorf("Round = %v", err)
+	}
+	s.source.away = errors.New("away")
+	s = s.restart(t)
+	s.expect(t, "after a stop between both steps", 2, nil, nil)
+	s.source.away = nil
+	s.round(t)
+	s.expect(t, "after the removal", 2, nil, []Number{3})
+}
+
+// A full disk must not keep a refused revision for ever, so nothing waits for a number that does not exist.
+func TestWithoutSettingsARefusedRevisionIsRemovedAtOnce(t *testing.T) {
+	t.Parallel()
+	s := start(t, t.TempDir(), newSource(3))
+	s.round(t)
+	s.damage(t, stateFile)
+	s.source.list.Refused = []Number{3}
+	noError(t, os.Remove(filepath.Join(s.path, revisionFile(1))))
+	s.source.revisionAway = errors.New("away")
+	s = s.restart(t)
+	if err := s.Round(t.Context()); !errors.Is(err, s.source.revisionAway) {
+		t.Errorf("Round = %v", err)
+	}
+	s.expect(t, "the round is not complete", 0, nil, []Number{3})
+	s.source.revisionAway = nil
+	s.round(t)
+	s.expect(t, "after a complete round", 2, nil, []Number{3})
 }
 
 func TestOldRevisionsStayWhileAMessageCanUseThem(t *testing.T) {

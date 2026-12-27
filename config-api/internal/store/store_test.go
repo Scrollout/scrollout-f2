@@ -143,6 +143,19 @@ func TestSaveStoresTheCompleteRecord(t *testing.T) {
 	}
 }
 
+// One old value must not make the complete revision unreadable.
+func TestAStoredNumberStaysReadable(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	old := s.save(t, "a.example", "0x7f000001", 0)
+	other := s.save(t, "b.example", "h1.example", 0)
+	equal(t, "old value", s.hop(t, old), "0x7f000001")
+	equal(t, "other domain", s.hop(t, other), "h1.example")
+	corrected := s.save(t, "a.example", "h2.example", old.Revision)
+	equal(t, "corrected value", s.hop(t, corrected), "h2.example")
+	equal(t, "old value of the change", corrected.Old.NextHop.String(), "0x7f000001")
+}
+
 func TestSaveChecksThePrecondition(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)

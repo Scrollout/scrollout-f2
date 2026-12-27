@@ -127,6 +127,7 @@ type system struct {
 	provider  *provider
 	database  *storetest.Database
 	worker    *store.Store
+	writer    *store.Store
 	log       *bytes.Buffer
 	settings  contract
 	published contract
@@ -158,7 +159,8 @@ func newSystem(t *testing.T) *system {
 	tokens := api.NewTokens(api.TokenRules{Issuer: s.provider.server.URL, Audience: "config-api", RoleClaim: "roles", Role: "Administrator"})
 	gateway := domain.Gateway{Names: []string{"mx.gateway.example"}, Networks: []netip.Prefix{netip.MustParsePrefix("10.42.0.0/16")}}
 	reader := api.New(logger, s.database.Open(t, storetest.Reader), tokens, gateway)
-	writer := api.New(logger, s.database.Open(t, storetest.Writer), tokens, gateway)
+	s.writer = s.database.Open(t, storetest.Writer)
+	writer := api.New(logger, s.writer, tokens, gateway)
 	s.settings = contract{loadRouter(t, "settings-api.openapi.yaml"), platform.Observe(logger, reader.Read()), platform.Observe(logger, writer.Write())}
 	s.published = contract{router: loadRouter(t, "published-revisions.openapi.yaml"), read: platform.Observe(logger, reader.Published())}
 	return s

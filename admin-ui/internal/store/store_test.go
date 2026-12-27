@@ -151,26 +151,80 @@ func TestChangesOfASession(t *testing.T) {
 	equal(t, "removed session", err, store.ErrNotFound)
 }
 
-func TestTwoRequestsDoNotUseASessionAtTheSameTime(t *testing.T) {
+// renewing starts a renewal, and returns while it waits for its provider. The function ends it with a change.
+func renewing(t *testing.T, s *store.Store, id string) func(store.Change) error {
+	t.Helper()
+	started, change, done := make(chan struct{}), make(chan store.Change), make(chan error, 1)
+	go func() {
+		done <- s.RenewSession(t.Context(), hash(id), func(store.Session) (store.Change, error) {
+			close(started)
+			return <-change, nil
+		})
+	}()
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("the renewal of %s did not start: %v", id, err)
+	}
+	return func(wanted store.Change) error { change <- wanted; return <-done }
+}
+
+func noRenewal(store.Session) (store.Change, error) {
+	return store.Change{}, errors.New("a second renewal")
+}
+
+func TestOneRenewalAtATime(t *testing.T) {
+	t.Parallel()
+	database := storetest.New(t)
+	s, other := database.Open(t), database.Open(t)
+	_ = addSession(t, s, "a", "1")
+	end := renewing(t, s, "a")
+	// Also another program with the same database does not start one.
+	for _, each := range []*store.Store{s, other} {
+		equal(t, "second renewal", each.RenewSession(t.Context(), hash("a"), noRenewal), store.ErrBusy)
+	}
+	// The row is not locked.
+	noError(t, other.UseSession(t.Context(), hash("a"), func(store.Session) (store.Change, error) { return store.Change{Used: true}, nil }))
+	noError(t, end(store.Change{Tokens: []byte("new")}))
+	noError(t, other.RenewSession(t.Context(), hash("a"), func(found store.Session) (store.Change, error) {
+		equal(t, "tokens for the next renewal", string(found.Tokens), "new")
+		return store.Change{}, nil
+	}))
+}
+
+// Each renewal keeps a connection, so all other requests need the rest.
+func TestAtMostFiveRenewals(t *testing.T) {
 	t.Parallel()
 	s := storetest.New(t).Open(t)
-	_ = addSession(t, s, "a", "1")
-	inside, second := make(chan struct{}), make(chan string, 1)
-	go func() {
-		<-inside
-		got, err := read(t, s, "a")
-		if err != nil {
-			second <- err.Error()
-			return
-		}
-		second <- string(got.Tokens)
-	}()
-	noError(t, s.UseSession(t.Context(), hash("a"), func(store.Session) (store.Change, error) {
-		close(inside)
-		time.Sleep(200 * time.Millisecond)
-		return store.Change{Tokens: []byte("new")}, nil
-	}))
-	equal(t, "tokens for the second request", <-second, "new")
+	var ends []func(store.Change) error
+	for _, id := range []string{"a", "b", "c", "d", "e"} {
+		_ = addSession(t, s, id, "1")
+		ends = append(ends, renewing(t, s, id))
+	}
+	_ = addSession(t, s, "f", "1")
+	equal(t, "sixth renewal", s.RenewSession(t.Context(), hash("f"), noRenewal), store.ErrBusy)
+	_, err := read(t, s, "f")
+	noError(t, err)
+	for _, end := range ends {
+		noError(t, end(store.Change{}))
+	}
+	noError(t, renewing(t, s, "f")(store.Change{}))
+}
+
+func TestARemovedSessionGetsNoNewTokens(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]store.Change{
+		"tokens": {Tokens: []byte("new")}, "removal": {Remove: true}, "use": {Used: true},
+	} {
+		s := storetest.New(t).Open(t)
+		_ = addSession(t, s, "a", "1")
+		end := renewing(t, s, "a")
+		_, err := s.RemoveSession(t.Context(), hash("a"))
+		noError(t, err)
+		equal(t, name, end(change), store.ErrNotFound)
+		_, err = read(t, s, "a")
+		equal(t, name+", after that", err, store.ErrNotFound)
+	}
 }
 
 func TestRemoveSession(t *testing.T) {

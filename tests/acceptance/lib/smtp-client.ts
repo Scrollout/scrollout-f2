@@ -20,6 +20,8 @@ export interface SmtpRequest {
   readonly port?: number;
   readonly from: string;
   readonly recipients: readonly string[];
+  /** Complete `RCPT` commands after these recipients, one byte for each character. For forms that `recipients` cannot send. */
+  readonly recipientCommands?: readonly string[];
   /** Complete message, lines with CRLF. Without it, the session ends after the recipients. */
   readonly message?: string;
   readonly startTls?: TlsOffer;
@@ -78,6 +80,12 @@ class Session {
 
   async command(line: string): Promise<string> {
     this.#socket.write(`${line}\r\n`);
+    return await this.reply();
+  }
+
+  /** Sends one byte for each character, so a test can send bytes that are no UTF-8. */
+  async bytes(line: string): Promise<string> {
+    this.#socket.write(`${line}\r\n`, "latin1");
     return await this.reply();
   }
 
@@ -156,6 +164,10 @@ async function sendRecipients(session: Session, request: SmtpRequest, result: Re
   for (const recipient of request.recipients) {
     // oxlint-disable-next-line no-await-in-loop -- SMTP sends one command after the other.
     result.recipients.push(await session.command(`RCPT TO:<${recipient}>`));
+  }
+  for (const command of request.recipientCommands ?? []) {
+    // oxlint-disable-next-line no-await-in-loop -- SMTP sends one command after the other.
+    result.recipients.push(await session.bytes(command));
   }
 }
 

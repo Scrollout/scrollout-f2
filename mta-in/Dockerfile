@@ -7,8 +7,8 @@ RUN rm /etc/apt/sources.list.d/* \
     && echo "postfix postfix/main_mailer_type select No configuration" >/tmp/answers && debconf-set-selections /tmp/answers && rm /tmp/answers \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends postfix=3.11.8-2 \
     && rm -rf /var/lib/apt/lists/* /var/log/*
-COPY main.cf master.cf reply-codes /etc/postfix/
-RUN chmod 644 /etc/postfix/main.cf /etc/postfix/master.cf /etc/postfix/reply-codes \
+COPY main.cf master.cf reply-codes commands /etc/postfix/
+RUN chmod 644 /etc/postfix/main.cf /etc/postfix/master.cf /etc/postfix/reply-codes /etc/postfix/commands \
     && postfix check \
     && mv /etc/postfix /usr/share/f2-postfix && mkdir /etc/postfix
 COPY --chmod=755 start.sh /usr/local/bin/start-mta-in

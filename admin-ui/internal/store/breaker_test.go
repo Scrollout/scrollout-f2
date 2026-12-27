@@ -57,7 +57,7 @@ func TestTheCircuitBreakerOpens(t *testing.T) {
 	}
 }
 
-// The session stays locked while the caller asks the identity provider. A fault of this provider is no fault of the database.
+// A fault of the identity provider is no fault of the database, and a renewal that has to wait is none either.
 func TestOtherFaultsDoNotOpenTheCircuitBreaker(t *testing.T) {
 	t.Parallel()
 	s := storetest.New(t).Open(t)
@@ -65,11 +65,16 @@ func TestOtherFaultsDoNotOpenTheCircuitBreaker(t *testing.T) {
 	gone, leave := context.WithCancel(t.Context())
 	leave()
 	away := &net.OpError{Op: "dial", Err: context.DeadlineExceeded}
+	_ = addSession(t, s, "busy", "8")
+	end := renewing(t, s, "busy")
 	for range 10 {
 		if _, err := read(t, s, "absent"); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("got the error %v", err)
 		}
-		err := s.UseSession(t.Context(), hash("a"), func(store.Session) (store.Change, error) { return store.Change{}, away })
+		if err := s.RenewSession(t.Context(), hash("busy"), noRenewal); !errors.Is(err, store.ErrBusy) {
+			t.Errorf("got the error %v", err)
+		}
+		err := s.RenewSession(t.Context(), hash("a"), func(store.Session) (store.Change, error) { return store.Change{}, away })
 		if !errors.Is(err, away) {
 			t.Errorf("got the error %v", err)
 		}
@@ -77,6 +82,7 @@ func TestOtherFaultsDoNotOpenTheCircuitBreaker(t *testing.T) {
 			t.Errorf("got the error %v", err)
 		}
 	}
+	noError(t, end(store.Change{}))
 	_, err := read(t, s, "a")
 	noError(t, err)
 }

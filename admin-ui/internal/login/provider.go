@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"sync"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -38,8 +37,9 @@ type Settings struct {
 type Provider struct {
 	settings Settings
 	client   *http.Client
-	mutex    sync.Mutex
-	known    *endpoints
+	// loading has one place: the request that loads the addresses.
+	loading chan struct{}
+	known   *endpoints
 }
 
 // endpoints are the addresses that the provider publishes about itself.
@@ -51,7 +51,7 @@ type endpoints struct {
 
 // NewProvider does not call the provider yet, so the service can start before it.
 func NewProvider(settings Settings) *Provider {
-	return &Provider{settings: settings, client: &http.Client{Transport: newBreaker(), Timeout: providerTime}}
+	return &Provider{settings: settings, client: &http.Client{Transport: newBreaker(), Timeout: providerTime}, loading: make(chan struct{}, 1)}
 }
 
 // breaker stops the calls for a moment after five failures in a row.
@@ -87,8 +87,12 @@ func (b *breaker) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // endpoints loads the addresses at the first use. The library then loads and renews the keys itself.
 func (p *Provider) endpoints(ctx context.Context) (*endpoints, error) {
-	p.mutex.Lock()
-	defer p.mutex.Unlock()
+	select {
+	case p.loading <- struct{}{}:
+		defer func() { <-p.loading }()
+	case <-ctx.Done():
+		return nil, fmt.Errorf("%w: %w", errAway, ctx.Err())
+	}
 	if p.known != nil {
 		return p.known, nil
 	}

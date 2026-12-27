@@ -187,16 +187,21 @@ livenessProbe: { httpGet: { path: /healthz, port: 8082 }, periodSeconds: 10, tim
 {{/* The address of the identity provider. Without an own one, a site uses the optional Keycloak. */}}
 {{- define "f2.issuer" -}}
 {{- if .Values.keycloak.enabled -}}
-https://{{ .Values.hosts.login }}/realms/f2
+https://{{ required "Set hosts.login" .Values.hosts.login }}/realms/f2
 {{- else -}}
 {{ required "Set identityProvider.issuer, or keycloak.enabled" .Values.identityProvider.issuer }}
 {{- end }}
 {{- end }}
 
+{{/* The own host names on the admin network, as JSON. A site with its own identity provider has no login host. */}}
+{{- define "f2.adminHostNames" -}}
+{{ concat (list .Values.hosts.admin .Values.hosts.api) (compact (list .Values.hosts.login)) | toJson }}
+{{- end }}
+
 {{/* A pod reaches the admin hosts under their public names, through the admin proxy. */}}
 {{- define "f2.adminHosts" -}}
 - ip: {{ .Values.addresses.admin | quote }}
-  hostnames: {{ list .Values.hosts.api .Values.hosts.login | toJson }}
+  hostnames: {{ prepend (compact (list .Values.hosts.login)) .Values.hosts.api | toJson }}
 {{- end }}
 
 {{/* The certificate of the test CA, without its key. Programs in Go add each file of SSL_CERT_DIR to the public CAs. */}}

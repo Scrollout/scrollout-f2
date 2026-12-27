@@ -216,8 +216,14 @@ func (p *Pages) showConflict(v visit, form formView) {
 
 func (p *Pages) notSaved(v visit, form formView, err error) {
 	switch problemType(err) {
-	case apiclient.TypeUnauthenticated, apiclient.TypeRoleMissing, apiclient.TypeNotFound:
+	case apiclient.TypeUnauthenticated, apiclient.TypeRoleMissing:
 		p.fail(v, err)
+	case apiclient.TypeNotFound:
+		// Nobody can remove a domain. So the person changed a domain that waited, and its addition has failed.
+		again := newDomainForm(form.Domain, form.values())
+		again.SpamLevel = form.SpamLevel
+		again.Summary = &summary{Text: textKey("form.additionFailed")}
+		p.showForm(v, http.StatusConflict, again)
 	default:
 		p.logger.WarnContext(v.r.Context(), "a change was not saved", slog.Any("error", err))
 		form.Summary = &summary{Text: textKey("error.notSaved")}

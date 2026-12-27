@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -135,10 +136,23 @@ func sendersAreKnown(t *testing.T, log *bytes.Buffer) {
 
 func (s *system) logIn(t *testing.T, lifetime time.Duration) {
 	t.Helper()
+	s.id = s.person(t, lifetime, 0)
+}
+
+// person logs in one more person. The provider gave the tokens some time ago.
+func (s *system) person(t *testing.T, lifetime, ago time.Duration) string {
+	t.Helper()
 	id, err := s.sessions.Start(t.Context(), store.Account{Issuer: s.provider.Issuer, Subject: "7", Name: "A Person"},
-		session.Tokens{Access: "access", Refresh: "refresh", Expires: time.Now().Add(lifetime), Received: time.Now()})
+		session.Tokens{Access: "access", Refresh: "refresh", Expires: time.Now().Add(lifetime), Received: time.Now().Add(-ago)})
 	noError(t, err)
-	s.id = id
+	return id
+}
+
+// as gives the same system for the browser of another person.
+func (s *system) as(id string) *system {
+	other := *s
+	other.id = id
+	return &other
 }
 
 type page struct {
@@ -352,6 +366,110 @@ func TestAPartDoesNotAnswer(t *testing.T) {
 	}
 }
 
+// opened is the answer to one page, and its time.
+type opened struct {
+	page
+	time.Duration
+}
+
+// openAll opens the list of domains once for each session, all at the same time. The function gives the answers after the last one.
+func (s *system) openAll(t *testing.T, ids ...string) func() []opened {
+	t.Helper()
+	answers := make([]opened, len(ids))
+	var group sync.WaitGroup
+	for i, id := range ids {
+		group.Go(func() {
+			start := time.Now()
+			got := s.as(id).get("/domains")
+			answers[i] = opened{got, time.Since(start)}
+		})
+	}
+	// Also after a fault, no request stays behind.
+	t.Cleanup(group.Wait)
+	return func() []opened { group.Wait(); return answers }
+}
+
+// atOnce is much less than the time limit for the provider.
+const atOnce = 2 * time.Second
+
+// silentProvider has answered before, so each renewal goes directly to its token endpoint. Then it answers nothing.
+func silentProvider(t *testing.T) *system {
+	t.Helper()
+	s := newSystem(t)
+	s.api.set("GET /domains", http.StatusOK, `{"domains":[]}`)
+	s.as(s.person(t, -time.Second, 0)).get("/domains").has(t, "first renewal", http.StatusOK)
+	s.provider.Silent.Store(true)
+	return s
+}
+
+// renewals waits until the provider has this number of requests.
+func (s *system) renewals(t *testing.T, count int32) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); s.provider.Waiting.Load() != count; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%d renewals wait for the provider, want %d", s.provider.Waiting.Load(), count)
+		}
+	}
+}
+
+// Both tokens are valid for 4 more minutes, but old enough for a renewal.
+func TestASlowProviderDoesNotStopAValidToken(t *testing.T) {
+	t.Parallel()
+	s := silentProvider(t)
+	a, b := s.person(t, 4*time.Minute, time.Minute), s.person(t, 4*time.Minute, time.Minute)
+	slow := 0
+	for i, got := range s.openAll(t, a, a, a, a, a, a, a, b)() {
+		got.has(t, fmt.Sprintf("page %d", i), http.StatusOK)
+		if got.Duration > atOnce {
+			slow++
+		}
+	}
+	// Only the request that renews waits: one for each person.
+	if slow > 2 {
+		t.Errorf("%d pages waited for the provider, want 2 at most", slow)
+	}
+}
+
+func TestWaitingRequestsDoNotStopAnotherPerson(t *testing.T) {
+	t.Parallel()
+	s := silentProvider(t)
+	a, b := s.person(t, -time.Second, 5*time.Minute), s.person(t, 5*time.Minute, 0)
+	wait := s.openAll(t, slices.Repeat([]string{a}, 10)...)
+	s.renewals(t, 1)
+	for range 20 {
+		got := s.openAll(t, b)()[0]
+		got.has(t, "other person", http.StatusOK)
+		if got.Duration > atOnce {
+			t.Errorf("the other person waited %s", got.Duration)
+		}
+	}
+	for _, got := range wait() {
+		got.has(t, "expired token", http.StatusServiceUnavailable, "The login service does not answer.")
+	}
+	s.openAll(t, b)()[0].has(t, "other person after that", http.StatusOK)
+}
+
+func TestManyRenewalsDoNotStopAnotherPerson(t *testing.T) {
+	t.Parallel()
+	s := silentProvider(t)
+	var people []string
+	for range 10 {
+		people = append(people, s.person(t, -time.Second, 5*time.Minute))
+	}
+	// This token is also old enough for a renewal, but no more renewal can start.
+	b := s.person(t, 4*time.Minute, time.Minute)
+	wait := s.openAll(t, people...)
+	s.renewals(t, 5)
+	got := s.openAll(t, b)()[0]
+	got.has(t, "other person", http.StatusOK)
+	if got.Duration > atOnce {
+		t.Errorf("the other person waited %s", got.Duration)
+	}
+	for _, late := range wait() {
+		late.has(t, "expired token", http.StatusServiceUnavailable, "The login service does not answer.")
+	}
+}
+
 func TestList(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
@@ -510,6 +628,32 @@ func TestAnotherPersonChangedTheDomain(t *testing.T) {
 		"The change was not saved. Try again.", `value="entered.a.example"`, `name="etag" value="&#34;5&#34;"`, "!next-hop-current")
 	s.api.set("GET /domains/a.example", http.StatusUnauthorized, problem("unauthenticated", 401))
 	equal(t, "ended session", s.post("/domains/a.example", values).location, "/login?reason=session-ended")
+}
+
+// A person saves a domain that waits, but its addition has failed in the meantime. So the domain does not exist.
+func TestTheAdditionFailedBeforeASave(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	values := form("", "entered.a.example", "10", `"5"`)
+	check := func(what string) {
+		t.Helper()
+		got := s.post("/domains/a.example", values)
+		got.has(t, what, http.StatusConflict, `id="summary" tabindex="-1" autofocus`,
+			"The addition of this domain failed, so your change was not saved.", "<h1>Add domain</h1>", `action="/domains/new"`,
+			`value="a.example"`, `value="entered.a.example"`, `name="etag" value=""`, "!readonly", "!Page not found")
+		got.hasLevels(t, what, "10")
+	}
+	check("the change finds no domain")
+	// The domain disappears after the conflict.
+	s.api.set("PUT /domains/a.example", http.StatusPreconditionFailed, problem("domain-changed", 412))
+	check("no current values")
+
+	// The next save adds the domain.
+	s.api.set("PUT /domains/a.example", http.StatusAccepted, fmt.Sprintf(change, "waiting"))
+	equal(t, "second save", s.post("/domains/new", form("a.example", "entered.a.example", "10", "")).location, "/domains/a.example/changes/7")
+	made := s.api.changes()
+	last := made[len(made)-1]
+	equal(t, "condition of the second save", last.noneMatch+last.match, "*")
 }
 
 func TestTheDomainExists(t *testing.T) {

@@ -31,6 +31,8 @@ type Revisions struct {
 	// The last content of current.json, and if its last write failed.
 	saved     []byte
 	saveFails bool
+	// After a start without usable settings, only a complete round tells which ones to use.
+	incomplete bool
 
 	// Only Run writes these fields, so it reads them without the lock.
 	mutex  sync.RWMutex
@@ -52,17 +54,19 @@ func Open(logger *slog.Logger, folder *Folder, source Source) (*Revisions, error
 		marked: map[Number]bool{}, old: map[Number]time.Time{},
 	}
 	ctx := context.Background()
-	state, err := folder.readState()
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		logger.ErrorContext(ctx, "current.json counts as absent", slog.Any("error", err))
+	state, stateErr := folder.readState()
+	if stateErr != nil {
 		state = savedState{}
+		if !errors.Is(stateErr, fs.ErrNotExist) {
+			logger.ErrorContext(ctx, "current.json counts as absent", slog.Any("error", stateErr))
+		}
 	}
 	maps.Copy(r.refused, state.Refused)
 	for _, number := range state.Marked {
 		r.marked[number] = true
 	}
 	// The last process can have stopped between a rename and its sync. A power failure must not take away a revision that is in use.
-	if err = folder.syncFolder(revisionFolder); err != nil {
+	if err := folder.syncFolder(revisionFolder); err != nil {
 		// Mail continues with the copy.
 		logger.ErrorContext(ctx, "the settings folder is not synced", slog.Any("error", err))
 	}
@@ -79,8 +83,19 @@ func Open(logger *slog.Logger, folder *Folder, source Source) (*Revisions, error
 		}
 		r.loaded[number] = revision
 	}
-	r.useNewest(ctx)
+	r.useCopy(ctx, state.Current, stateErr == nil)
 	return r, nil
+}
+
+// useCopy never uses settings that are older than the ones before the start.
+func (r *Revisions) useCopy(ctx context.Context, before Number, known bool) {
+	if known && r.newestUsable() >= before {
+		r.useNewest(ctx)
+		return
+	}
+	r.incomplete = true
+	r.logger.WarnContext(ctx, "the copy has no usable settings, so each recipient gets a 4xx reply until config-read supplies them",
+		slog.Bool("numberKnown", known), slog.String("before", before.String()))
 }
 
 func (r *Revisions) readRevision(number Number) (*Revision, error) {
@@ -142,10 +157,11 @@ func (r *Revisions) Round(ctx context.Context) error {
 	if err == nil {
 		// Not earlier: a revision comes into use only after a try of each one in the list.
 		r.useNewest(ctx)
+		r.incomplete = false
 	}
-	err = errors.Join(err, r.clean())
-	r.saveState(ctx)
-	return err
+	// First the number, then the removal: a stop between both must not leave a number without its file.
+	saved := r.saveState(ctx)
+	return errors.Join(err, r.clean(saved))
 }
 
 func (r *Revisions) takeList(list List) {
@@ -307,11 +323,14 @@ func (r *Revisions) refuse(ctx context.Context, number Number, reason Reason, ca
 	r.logger.ErrorContext(ctx, "revisionRefused", slog.String("revision", number.String()), slog.String("reason", string(reason)), slog.Any("error", cause))
 }
 
-// clean removes refused revisions at once, and old ones when no message can use them.
-func (r *Revisions) clean() error {
+// clean removes refused revisions as soon as current.json does not need them, and old ones when no message can use them.
+func (r *Revisions) clean(saved bool) error {
 	var faults error
 	for _, number := range slices.Sorted(maps.Keys(r.files)) {
 		if number == r.active || !r.marked[number] && !r.isTooOld(number) {
+			continue
+		}
+		if r.marked[number] && !saved && !r.incomplete {
 			continue
 		}
 		if err := r.folder.removeRevision(number); err != nil {
@@ -340,21 +359,26 @@ func (r *Revisions) isTooOld(number Number) bool {
 	return time.Since(since) > MessageTime
 }
 
-// saveState keeps the refusals for the next start. Without them, this server would only try these revisions again.
-func (r *Revisions) saveState(ctx context.Context) {
+// saveState keeps the number in use and the refusals for the next start. It reports if current.json has them.
+// Without settings in use, it keeps the last number: the next start must not use older ones.
+func (r *Revisions) saveState(ctx context.Context) bool {
+	if r.incomplete {
+		return false
+	}
 	content, err := json.Marshal(savedState{Current: r.active, Refused: r.refused, Marked: slices.Sorted(maps.Keys(r.marked))})
 	if err == nil {
 		if bytes.Equal(content, r.saved) {
-			return
+			return true
 		}
 		err = r.folder.write(stateFile, content)
 	}
 	if err == nil {
 		r.saved, r.saveFails = content, false
-		return
+		return true
 	}
 	if !r.saveFails {
 		r.logger.ErrorContext(ctx, "current.json is not written. Each round tries it again.", slog.Any("error", err))
 	}
 	r.saveFails = true
+	return false
 }

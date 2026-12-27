@@ -145,6 +145,19 @@ test("one message goes only to one hosted domain (FR-041)", async () => {
   await expectReceived("next-hop-2", message.id);
 });
 
+test("a refused recipient does not set the domain of a message (FR-041)", async () => {
+  const message = await testMessage("clean", recipient);
+  const refused = [`user%x.example@${otherDomain}`, `x.example!user@${otherDomain}`, `"user@x.example"@${otherDomain}`];
+  for (const address of refused) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other gives one clear message.
+    const result = await send(message, { recipients: [address, recipient] });
+    expect(result.recipients, address).toEqual([expect.stringMatching(relayDenied), expect.stringMatching(/^250 2\.1\.5 /u)]);
+    expect(result.data, address).toMatch(accepted);
+  }
+  await expect.poll(async () => await receivedMails("next-hop-1", message.id)).toHaveLength(refused.length);
+  expect(await receivedMails("next-hop-2", message.id)).toHaveLength(0);
+});
+
 test("without settings, each recipient gets a 4xx reply (FR-039)", async () => {
   await stopPart("config-read");
   await stopPart("smtp-access");

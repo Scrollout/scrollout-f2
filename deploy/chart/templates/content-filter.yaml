@@ -44,6 +44,8 @@ spec:
           env:
             # Rspamd has its own resolver, and needs the complete name.
             - { name: RSPAMD_SMTP_ACCESS, value: smtp-access.{{ .Release.Namespace }}.svc.cluster.local }
+            # The only network that the filter treats as local.
+            - { name: RSPAMD_POD_NETWORK, value: {{ .Values.networks.pods | quote }} }
           # Rspamd logs each of these connections, so they are rare after the start.
           startupProbe: { tcpSocket: { port: 11332 }, periodSeconds: 1, failureThreshold: 60 }
           readinessProbe: { tcpSocket: { port: 11332 }, periodSeconds: 10 }

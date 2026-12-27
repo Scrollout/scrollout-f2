@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -30,6 +31,10 @@ type Provider struct {
 	Issuer string
 	// Away makes each answer an error of the server.
 	Away atomic.Bool
+	// Silent lets each request wait until the caller gives up, as a frozen server does.
+	Silent atomic.Bool
+	// Waiting counts the requests that wait now.
+	Waiting atomic.Int32
 	// Removed says that the account is gone: no refresh works.
 	Removed atomic.Bool
 	// NoLogout leaves out the address for a logout, as some providers do.
@@ -76,6 +81,14 @@ func New(t *testing.T) *Provider {
 		p.headers.Store(r.URL.Path, r.Header.Clone())
 		if p.Away.Load() {
 			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		if p.Silent.Load() {
+			// The server sees the end of the connection only after it has read the request.
+			_, _ = io.Copy(io.Discard, r.Body)
+			_ = p.Waiting.Add(1)
+			<-r.Context().Done()
+			_ = p.Waiting.Add(-1)
 			return
 		}
 		mux.ServeHTTP(w, r)
