@@ -265,8 +265,8 @@ func TestAPartDoesNotAnswer(t *testing.T) {
 
 	s.logIn(t, -time.Second)
 	s.provider.Away.Store(true)
-	s.get("/domains/new").has(t, "identity provider", http.StatusServiceUnavailable, "The login service does not answer. Try again later.")
-	s.post("/domains/new", url.Values{"domain": {"a.example"}}).has(t, "save", http.StatusServiceUnavailable, "The login service does not answer.")
+	s.get("/domains/new").has(t, "identity provider", http.StatusServiceUnavailable, "The login service does not answer. Try again later.", "A Person", "Log out")
+	s.post("/domains/new", url.Values{"domain": {"a.example"}}).has(t, "save", http.StatusServiceUnavailable, "The login service does not answer.", "A Person", "Log out")
 	equal(t, "changes", len(s.api.changes()), 0)
 	// The session stays.
 	s.provider.Away.Store(false)
@@ -520,6 +520,31 @@ func TestOnlyTheScriptDoesNotExtendTheSession(t *testing.T) {
 	s.get(path+"/form").has(t, "script", http.StatusOK)
 	s.database.Age(t, 11*time.Minute, 11*time.Minute)
 	equal(t, "one hour after the page", s.get(path).location, "/login?reason=session-ended")
+}
+
+// Each page with a session shows the account and the button, also a page outside the domains.
+func TestTheAccountOnOtherPages(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	// The page only says something, so it needs no new token and does not extend the session.
+	s.logIn(t, -time.Second)
+	s.provider.Away.Store(true)
+	foreign := func() page { return s.send(httptest.NewRequest(http.MethodPost, origin+"/domains/new", http.NoBody)) }
+	s.get("/x").has(t, "unknown address", http.StatusNotFound, "A Person", "Log out")
+	foreign().has(t, "wrong origin", http.StatusForbidden, "A Person", "Log out")
+	s.database.Age(t, 50*time.Minute, 50*time.Minute)
+	s.get("/x").has(t, "after 50 minutes", http.StatusNotFound, "A Person")
+	s.database.Age(t, 11*time.Minute, 11*time.Minute)
+	for _, id := range []string{s.id, "an-old-id", ""} {
+		s.id = id
+		s.get("/x").has(t, "no session, unknown address", http.StatusNotFound, "!A Person", "!Log out")
+		foreign().has(t, "no session, wrong origin", http.StatusForbidden, "!A Person", "!Log out")
+	}
+	equal(t, "calls of the settings API", len(s.api.calls), 0)
+
+	noError(t, s.database.Drop(t.Context()))
+	s.id = "an-id"
+	s.get("/x").has(t, "no database", http.StatusNotFound, `<html lang="en">`, "!Log out")
 }
 
 func TestFilesAndOtherAddresses(t *testing.T) {

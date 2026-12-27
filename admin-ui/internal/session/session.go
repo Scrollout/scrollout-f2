@@ -121,7 +121,7 @@ func (s *Sessions) Start(ctx context.Context, account store.Account, tokens Toke
 	return id, nil
 }
 
-// Open gives the session with a valid access token, or ErrEnded, or ErrProviderIsAway.
+// Open gives the session with a valid access token, or ErrEnded, or ErrProviderIsAway. With the last one, it gives only the account.
 func (s *Sessions) Open(ctx context.Context, id string, purpose Purpose) (Session, error) {
 	// A person can close the page while the provider gives new tokens. The old refresh token does not work after that,
 	// so the new one must still be stored.
@@ -152,12 +152,28 @@ func (s *Sessions) Open(ctx context.Context, id string, purpose Purpose) (Sessio
 	case errors.Is(err, store.ErrNotFound):
 		return Session{}, ErrEnded
 	case err != nil:
-		return Session{}, fmt.Errorf("open the session: %w", err)
+		return Session{Account: opened.Account}, fmt.Errorf("open the session: %w", err)
 	case ended != "":
 		s.logEnd(ctx, opened.Account, ended)
 		return Session{}, ErrEnded
 	}
 	return opened, nil
+}
+
+// AccountOf names the person of an open session, or gives ErrEnded. It needs no provider and does not extend the session.
+func (s *Sessions) AccountOf(ctx context.Context, id string) (store.Account, error) {
+	var account store.Account
+	err := s.store.UseSession(ctx, HashOf(id), func(found store.Session) (store.Change, error) {
+		if found.Expired {
+			return store.Change{}, ErrEnded
+		}
+		account = found.Account
+		return store.Change{}, nil
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		return store.Account{}, ErrEnded
+	}
+	return account, err
 }
 
 // renew gives the tokens to use, and their encrypted form if they are new.

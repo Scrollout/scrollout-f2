@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { expect, test } from "@playwright/test";
 import { expectReceived } from "./lib/clean-mail.ts";
-import { fillQueueDisk, freeQueueDisk, removeSettingsCopy } from "./lib/fault.ts";
+import { addSlowCheck, fillQueueDisk, freeQueueDisk, removeSettingsCopy, removeSlowCheck } from "./lib/fault.ts";
 import { receivedMails, sendMail, type Mail } from "./lib/mail.ts";
 import { testMessage, type TestMessage } from "./lib/messages.ts";
 import { accepted, noSettings, refusalOf, relayDenied, tryAgain } from "./lib/replies.ts";
@@ -52,6 +52,7 @@ test.beforeEach(() => {
 
 test.afterEach(async () => {
   await freeQueueDisk();
+  await removeSlowCheck();
   for (const part of ["config-read", ...helpers] as const) {
     // oxlint-disable-next-line no-await-in-loop -- smtp-access needs config-read.
     await startPart(part);
@@ -112,6 +113,20 @@ for (const helper of helpers) {
     });
   }
 }
+
+test("a check of content-filter does not end (3.2, 3.3, FR-040, FR-043, SC-008, Q-35)", async () => {
+  const message = await testMessage("clean", recipient);
+  await addSlowCheck();
+  const start = Date.now();
+  const refused = await send(message);
+  const seconds = (Date.now() - start) / 1000;
+  expect(refusalOf(refused)).toMatch(tryAgain);
+  // The filter itself ends the check, after 10 seconds. The time limit of the mail server is 20 seconds.
+  expect(seconds).toBeGreaterThan(9);
+  expect(seconds).toBeLessThan(18);
+  await removeSlowCheck();
+  await expectNormalResult(message);
+});
 
 test("one message goes only to one hosted domain (FR-041)", async () => {
   const other = `user@${otherDomain}`;

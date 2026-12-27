@@ -1,4 +1,4 @@
-import { runIn, startPart, stopPart } from "./system.ts";
+import { kubectl, runIn, startPart, stopPart } from "./system.ts";
 
 /** The settings copy of `smtp-access` on the node. */
 const folders = ["/var/lib/f2/settings-copy", "/var/lib/f2/settings-copy/revisions"];
@@ -43,5 +43,44 @@ export async function freeQueueDisk(): Promise<void> {
     await stopPart("mta-in");
     await runIn("node", ["umount", queue]);
     await startPart("mta-in");
+  }
+}
+
+const slowCheck = "slow-check";
+const rulesFile = "rspamd.local.lua";
+
+/** The mail port of the filter waits for a request that never comes. So this check does not end by itself. */
+const slowRule = `
+  local tcp = require "rspamd_tcp"
+  local function wait(task)
+    tcp.request({ task = task, host = "127.0.0.1", port = 11332, timeout = 60, callback = function() wait(task) end })
+  end
+  rspamd_config:register_symbol({ name = "SLOW_CHECK", type = "normal", callback = wait })`;
+
+/** Changes the pod of the filter. Kubernetes merges both lists by their keys, so all other entries stay. */
+async function patchFilter(volume: object, mount: object): Promise<void> {
+  const pod = {
+    volumes: [{ name: slowCheck, ...volume }],
+    containers: [{ name: "content-filter", volumeMounts: [{ mountPath: `/etc/rspamd/${rulesFile}`, ...mount }] }],
+  };
+  await kubectl(["patch", "deployment/content-filter", "--patch", JSON.stringify({ spec: { template: { spec: pod } } })]);
+}
+
+/** Gives the filter one more check, which never ends. */
+export async function addSlowCheck(): Promise<void> {
+  await stopPart("content-filter");
+  await kubectl(["create", "configmap", slowCheck, `--from-literal=${rulesFile}=${slowRule}`]);
+  await patchFilter({ configMap: { name: slowCheck } }, { name: slowCheck, subPath: rulesFile });
+  await startPart("content-filter");
+}
+
+/** Removes this check. It does nothing if there is none. */
+export async function removeSlowCheck(): Promise<void> {
+  const found = await kubectl(["get", "configmap", slowCheck, "--ignore-not-found", "--output", "name"]);
+  if (found.trim() !== "") {
+    await stopPart("content-filter");
+    await patchFilter({ $patch: "delete" }, { $patch: "delete" });
+    await kubectl(["delete", "configmap", slowCheck]);
+    await startPart("content-filter");
   }
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/sony/gobreaker/v2"
 
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
@@ -54,7 +55,7 @@ type Tokens struct {
 
 // NewTokens does not call the provider yet, so the service can start before it.
 func NewTokens(rules TokenRules) *Tokens {
-	watch := &providerWatch{next: http.DefaultTransport}
+	watch := &providerWatch{next: newBreaker()}
 	return &Tokens{rules: rules, watch: watch, client: &http.Client{Transport: watch, Timeout: 5 * time.Second}}
 }
 
@@ -67,6 +68,37 @@ type providerWatch struct {
 func (p *providerWatch) RoundTrip(r *http.Request) (*http.Response, error) {
 	response, err := p.next.RoundTrip(r)
 	p.away.Store(err != nil || response.StatusCode >= http.StatusInternalServerError)
+	return response, err
+}
+
+// breaker stops the calls for a moment after five failures in a row. So a request does not wait for a provider that is away.
+type breaker struct {
+	circuit *gobreaker.CircuitBreaker[*http.Response]
+}
+
+var errServerFault = errors.New("fault of the server")
+
+func newBreaker() *breaker {
+	return &breaker{gobreaker.NewCircuitBreaker[*http.Response](gobreaker.Settings{
+		Name:        "identity provider",
+		Timeout:     5 * time.Second,
+		ReadyToTrip: func(counts gobreaker.Counts) bool { return counts.ConsecutiveFailures >= 5 },
+		IsExcluded:  func(err error) bool { return errors.Is(err, context.Canceled) },
+	})}
+}
+
+func (b *breaker) RoundTrip(r *http.Request) (*http.Response, error) {
+	response, err := b.circuit.Execute(func() (*http.Response, error) {
+		response, err := http.DefaultTransport.RoundTrip(r)
+		if err == nil && response.StatusCode >= http.StatusInternalServerError {
+			err = errServerFault
+		}
+		return response, err
+	})
+	if errors.Is(err, errServerFault) {
+		// The library reads the status itself.
+		return response, nil
+	}
 	return response, err
 }
 

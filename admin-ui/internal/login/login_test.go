@@ -153,6 +153,16 @@ func (s *system) event(t *testing.T, name string, want map[string]string) {
 	}
 }
 
+// failure checks the only event of a login that failed (FR-009).
+func (s *system) failure(t *testing.T, reason string) {
+	t.Helper()
+	s.event(t, "login", map[string]string{"result": "failure", "sourceAddress": "192.0.2.7"})
+	equal(t, "events", strings.Count(s.log.String(), `"msg":"login"`), 1)
+	if !strings.Contains(s.log.String(), `"reason":"`+reason) {
+		t.Errorf("the log does not have the reason %q: %s", reason, s.log)
+	}
+}
+
 func TestLogin(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
@@ -266,6 +276,7 @@ func TestALoginWithoutTheProvider(t *testing.T) {
 	s.provider.Away.Store(true)
 	answer := send(s.login.Start, http.MethodPost, "/login")
 	equal(t, "address", redirect(t, answer), "/login?reason="+string(login.ReasonProviderAway))
+	s.failure(t, "the identity provider does not answer")
 	s.provider.Away.Store(false)
 	s.logIn(t)
 }
@@ -277,8 +288,10 @@ func TestALoginWithoutTheDatabase(t *testing.T) {
 	query := s.provider.Approve(t, target)
 	noError(t, s.database.Drop(t.Context()))
 	equal(t, "start", redirect(t, send(s.login.Start, http.MethodPost, "/login")), "/login?reason="+string(login.ReasonUnavailable))
+	s.failure(t, "the database does not answer")
+	s.log.Reset()
 	equal(t, "answer", redirect(t, s.callback(query, browser)), "/login?reason="+string(login.ReasonUnavailable))
-	s.event(t, "login", map[string]string{"result": "failure"})
+	s.failure(t, "the database does not answer")
 }
 
 func TestLogout(t *testing.T) {

@@ -222,3 +222,18 @@ func TestPublishedRevisions(t *testing.T) {
 	equal(t, "domains", revision.count(t, "domains"), 1)
 	expect(t, "no number", s.published.send(t, get("/publishedRevisions/x")), http.StatusNotFound, "not-found")
 }
+
+// Without the circuit breaker, each request waits for the time limit of a provider that does not answer.
+func TestTheCircuitBreakerOpens(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.away.Store(true)
+	for range 10 {
+		expect(t, "no answer", s.as(t, get("/domains")), http.StatusServiceUnavailable, "unavailable")
+	}
+	equal(t, "calls of the provider", s.provider.calls.Load(), int32(5))
+	s.provider.away.Store(false)
+	expect(t, "open circuit breaker", s.as(t, get("/domains")), http.StatusServiceUnavailable, "unavailable")
+	equal(t, "calls while the circuit breaker is open", s.provider.calls.Load(), int32(5))
+	equal(t, "refusals in the log", strings.Count(s.log.String(), `"msg":"requestRefused"`), 0)
+}

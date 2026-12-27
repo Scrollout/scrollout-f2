@@ -75,7 +75,7 @@ func (l *Login) Start(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		l.logger.WarnContext(r.Context(), "a login cannot start", slog.Any("error", err))
+		l.logEvent(r, slog.LevelWarn, platform.EventLogin, store.Account{}, "failure", err.Error())
 		redirect(w, r, Address(reasonOf(err)))
 		return
 	}

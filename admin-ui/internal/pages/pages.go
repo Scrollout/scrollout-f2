@@ -62,10 +62,10 @@ func New(parts Parts) (http.Handler, error) {
 		mux.HandleFunc("GET /static/"+name, staticFile)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		p.showMessage(w, r, http.StatusNotFound, "", textKey("notFound.title"), textKey("notFound.text"))
+		p.showMessage(w, r, http.StatusNotFound, p.accountOf(r), textKey("notFound.title"), textKey("notFound.text"))
 	})
 	refuse := func(w http.ResponseWriter, r *http.Request) {
-		p.showMessage(w, r, http.StatusForbidden, "", textKey("wrongOrigin.title"), textKey("wrongOrigin.text"))
+		p.showMessage(w, r, http.StatusForbidden, p.accountOf(r), textKey("wrongOrigin.title"), textKey("wrongOrigin.text"))
 	}
 	return protect(parts.Logger, parts.Issuer, refuse, mux), nil
 }
@@ -109,25 +109,38 @@ func (p *Pages) open(purpose session.Purpose, next func(visit)) http.HandlerFunc
 			return
 		}
 		opened, err := p.sessions.Open(r.Context(), id, purpose)
+		v.account, v.token = opened.Account, opened.Tokens.Access
 		switch {
 		case errors.Is(err, session.ErrEnded):
 			p.toLogin(v, "session ended", login.Address(login.ReasonEnded))
 			return
 		case errors.Is(err, session.ErrProviderIsAway):
 			p.logger.WarnContext(r.Context(), "no new token", slog.Any("error", err))
-			p.showMessage(w, r, http.StatusServiceUnavailable, "", textKey("providerAway.title"), textKey("providerAway.text"))
+			p.showMessage(w, r, http.StatusServiceUnavailable, v.account.Name, textKey("providerAway.title"), textKey("providerAway.text"))
 			return
 		case err != nil:
 			p.unavailable(v, err)
 			return
 		}
-		v.account, v.token = opened.Account, opened.Tokens.Access
 		if _, err := p.api.GetCurrentUser(r.Context(), v.token); err != nil {
 			p.fail(v, err)
 			return
 		}
 		next(v)
 	}
+}
+
+// accountOf names the person for a page that needs no session. It is empty without one.
+func (p *Pages) accountOf(r *http.Request) string {
+	id := session.IDOf(r)
+	if id == "" {
+		return ""
+	}
+	account, err := p.sessions.AccountOf(r.Context(), id)
+	if err != nil && !errors.Is(err, session.ErrEnded) {
+		p.logger.WarnContext(r.Context(), "the page does not name the account", slog.Any("error", err))
+	}
+	return account.Name
 }
 
 // toLogin refuses the request. The script of a page gets no other page, because it would show it as the result.

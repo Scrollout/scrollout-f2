@@ -36,6 +36,7 @@ type provider struct {
 	server *httptest.Server
 	key    *rsa.PrivateKey
 	away   atomic.Bool
+	calls  atomic.Int32
 }
 
 func newProvider(t *testing.T) *provider {
@@ -45,6 +46,7 @@ func newProvider(t *testing.T) *provider {
 	p := &provider{key: key}
 	mux := http.NewServeMux()
 	write := func(w http.ResponseWriter, body any) {
+		p.calls.Add(1)
 		if p.away.Load() {
 			w.WriteHeader(http.StatusBadGateway)
 			return
