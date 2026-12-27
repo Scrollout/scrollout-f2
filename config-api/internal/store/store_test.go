@@ -147,7 +147,7 @@ func TestSaveChecksThePrecondition(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	first := s.save(t, "a.example", "h1", 0)
-	s.save(t, "b.example", "h1", 0)
+	_ = s.save(t, "b.example", "h1", 0)
 	tests := map[string]struct {
 		request store.SaveRequest
 		want    error
@@ -210,7 +210,7 @@ func TestFailureNeedsTheConfirmation(t *testing.T) {
 	s.publish(t)
 
 	refusal := map[domain.RevisionNumber]string{refused.Revision: "cannotStoreRevision"}
-	s.answer(t, store.Answer{Used: first.Revision, Refused: refusal})
+	_ = s.answer(t, store.Answer{Used: first.Revision, Refused: refusal})
 	equal(t, "result before the confirmation", s.result(t, refused), "waiting")
 	equal(t, "values before the confirmation", s.hop(t, refused), "h2")
 	equal(t, "list", s.list(t), store.PublishedList{
@@ -221,10 +221,10 @@ func TestFailureNeedsTheConfirmation(t *testing.T) {
 	})
 
 	// Also a server that uses the refused revision for a short time does not make it applied.
-	s.answer(t, store.Answer{Used: built.Revision, Removed: numbers(refused)})
+	_ = s.answer(t, store.Answer{Used: built.Revision, Removed: numbers(refused)})
 	equal(t, "result after the confirmation", s.result(t, refused), "failedcannotStoreRevision")
 	equal(t, "result of a revision that is not yet removed", s.result(t, built), "waiting")
-	s.answer(t, store.Answer{Used: first.Revision, Removed: numbers(refused, built)})
+	_ = s.answer(t, store.Answer{Used: first.Revision, Removed: numbers(refused, built)})
 	equal(t, "result of the later revision", s.result(t, built), "failedbaseRefused")
 	equal(t, "values in use", s.hop(t, refused), "h1")
 	equal(t, "domain of a failed addition", s.hop(t, built), "absent")
@@ -232,7 +232,7 @@ func TestFailureNeedsTheConfirmation(t *testing.T) {
 	// The tag is the last change that did not fail, so the person can save again.
 	again := s.save(t, "a.example", "h3", first.Revision)
 	s.publish(t)
-	s.answer(t, store.Answer{Used: again.Revision})
+	_ = s.answer(t, store.Answer{Used: again.Revision})
 	equal(t, "result of the next change", s.result(t, again), "applied")
 }
 
@@ -244,10 +244,10 @@ func TestLaterPublicationOfARefusedBase(t *testing.T) {
 	second := s.save(t, "a.example", "h2", first.Revision)
 	third := s.save(t, "a.example", "h3", second.Revision)
 	const reason = "invalidContent"
-	s.answer(t, store.Answer{Refused: map[domain.RevisionNumber]string{first.Revision: reason, second.Revision: reason}})
+	_ = s.answer(t, store.Answer{Refused: map[domain.RevisionNumber]string{first.Revision: reason, second.Revision: reason}})
 	equal(t, "refused before the publication", s.list(t).Refused, numbers(first))
 	s.publish(t)
-	s.answer(t, store.Answer{})
+	_ = s.answer(t, store.Answer{})
 
 	answer := store.Answer{Used: third.Revision, Removed: numbers(first, second, third)}
 	equal(t, "results", s.answer(t, answer), store.Results{Applied: numbers(), Failed: numbers(first, second, third)})

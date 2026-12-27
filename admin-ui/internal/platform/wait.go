@@ -25,12 +25,10 @@ func (b *Backoff) Reset() { b.limit = 0 }
 
 // Wait returns early with the fault of the context if it ends.
 func Wait(ctx context.Context, duration time.Duration) error {
-	timer := time.NewTimer(duration)
-	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-timer.C:
+	case <-time.After(duration):
 		return nil
 	}
 }

@@ -127,6 +127,15 @@ main:focus {
   color: var(--color-error);
 }
 
+.dialog {
+  max-width: 32rem;
+  padding: var(--space-4);
+  background: var(--color-background);
+  border: var(--focus-width) solid var(--color-accent);
+  border-radius: var(--radius);
+  color: var(--color-text);
+}
+
 .field {
   margin: 0 0 var(--space-4);
 }

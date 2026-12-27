@@ -91,6 +91,17 @@ func TestAnswersToWrongRequests(t *testing.T) {
 	for name, test := range tests {
 		expect(t, name, s.as(t, test.call), test.status, test.problem)
 	}
+	// RFC 9110, section 15.5.6: the answer names all methods of the path, also those of the other process.
+	for request, methods := range map[string]string{
+		"DELETE /domains/a.example": "GET, HEAD, PUT", "OPTIONS /domains/a.example": "GET, HEAD, PUT",
+		"POST /domains": "GET, HEAD", "PUT /users/me": "GET, HEAD", "PATCH /changes": "GET, HEAD", "DELETE /changes/1": "GET, HEAD",
+	} {
+		method, path, _ := strings.Cut(request, " ")
+		got := s.as(t, call{method: method, path: path})
+		expect(t, request, got, http.StatusMethodNotAllowed, "method-not-allowed")
+		equal(t, request+", Allow", got.header.Get("Allow"), methods)
+	}
+	expect(t, "unknown path and method", s.as(t, call{method: http.MethodPost, path: "/x"}), http.StatusNotFound, "not-found")
 	equal(t, "number of changes", s.as(t, get("/changes?domain=a.example")).count(t, "changes"), 1)
 	equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 1)
 }

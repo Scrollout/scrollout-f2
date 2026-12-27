@@ -16,6 +16,9 @@ go mod tidy -diff
 step "golangci-lint"
 golangci-lint run --allow-parallel-runners ./...
 
+step "each ignored value has _ ="
+go vet -vettool=/cache/bin/ignoredvalues ./...
+
 if compgen -G "db/queries/*.sql" >/dev/null; then
   step "sqlc: the Go code matches the .sql files"
   /cache/bin/sqlc diff

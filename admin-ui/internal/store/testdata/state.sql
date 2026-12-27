@@ -8,4 +8,4 @@ INSERT INTO session (id_hash, account_issuer, account_subject, account_name, tok
 INSERT INTO login_attempt (state_hash, nonce, code_verifier, created_at) VALUES
 (decode(repeat('01', 32), 'hex'), 'nonce', 'verifier', now()),
 (decode(repeat('02', 32), 'hex'), 'nonce', 'verifier', now()),
-(decode(repeat('03', 32), 'hex'), 'nonce', 'verifier', now() - interval '11 minutes');
+(decode(repeat('03', 32), 'hex'), 'nonce', 'verifier', now() - interval '25 hours');

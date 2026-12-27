@@ -2,9 +2,9 @@
   "name": "f2-admin-ui-checks",
   "private": true,
   "type": "module",
-  "description": "Checks for the style sheets and the script of the admin UI. Nothing of it is in the image.",
+  "description": "Checks for the style sheets and the scripts of the admin UI, and for the style sheet of the login pages. Nothing of it is in the image.",
   "scripts": {
-    "styles": "stylelint --max-warnings 0 \"static/**/*.css\"",
+    "styles": "stylelint --config .stylelintrc.json --max-warnings 0 \"static/**/*.css\" \"../keycloak/themes/**/*.css\"",
     "types": "tsc --noEmit"
   },
   "devDependencies": {

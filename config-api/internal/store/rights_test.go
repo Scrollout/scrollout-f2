@@ -40,7 +40,7 @@ func TestRightsOfTheRoles(t *testing.T) {
 		title, statements, _ := strings.Cut(part, "\n")
 		fields := strings.Split(title, " | ")
 		role, want, name := fields[0], fields[1], fields[2]
-		t.Run(role+" "+name, func(t *testing.T) {
+		_ = t.Run(role+" "+name, func(t *testing.T) {
 			t.Parallel()
 			// The rollback keeps the state for the other attempts.
 			err := database.Run(t.Context(), role, "BEGIN;\n"+statements+"\nROLLBACK;")
@@ -66,7 +66,7 @@ func TestOnlyTheOwnerOpensADatabase(t *testing.T) {
 	roles := []string{"config-read", "config-write", "config-worker", "config-migrate", "admin-ui", "admin-ui-migrate", "keycloak"}
 	for name, owners := range tests {
 		for _, role := range roles {
-			t.Run(role+" opens "+name, func(t *testing.T) {
+			_ = t.Run(role+" opens "+name, func(t *testing.T) {
 				t.Parallel()
 				want := owners[role]
 				if want == "" {

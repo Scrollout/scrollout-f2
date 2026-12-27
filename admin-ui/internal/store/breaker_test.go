@@ -61,7 +61,7 @@ func TestTheCircuitBreakerOpens(t *testing.T) {
 func TestOtherFaultsDoNotOpenTheCircuitBreaker(t *testing.T) {
 	t.Parallel()
 	s := storetest.New(t).Open(t)
-	addSession(t, s, "a", "7")
+	_ = addSession(t, s, "a", "7")
 	gone, leave := context.WithCancel(t.Context())
 	leave()
 	away := &net.OpError{Op: "dial", Err: context.DeadlineExceeded}

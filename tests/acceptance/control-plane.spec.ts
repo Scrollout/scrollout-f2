@@ -1,10 +1,7 @@
 // oxlint-disable import/max-dependencies -- a story test uses most of the test library.
 import { randomUUID } from "node:crypto";
-import type { IncomingMessage } from "node:http";
-import { request } from "node:https";
-import { text as readText } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { faultsOf } from "./lib/accessibility.ts";
 import {
   adminUi,
@@ -18,7 +15,9 @@ import {
 } from "./lib/admin-ui.ts";
 import { expectDelivery } from "./lib/clean-mail.ts";
 import { damageSettingsCopy } from "./lib/fault.ts";
-import { isEvent, logLines, proxyLines } from "./lib/logs.ts";
+import { isEvent, logLines } from "./lib/logs.ts";
+import { errorsDuring, expectEarlyProblem, expectProxyLog, expectProxyPage, headersOf } from "./lib/proxy-errors.ts";
+import { sendRaw } from "./lib/raw-http.ts";
 import { receivedMails, sendMail } from "./lib/mail.ts";
 import { testMessage, type MessageName } from "./lib/messages.ts";
 import { accepted, gtube, refusalOf, relayDenied, tryAgain } from "./lib/replies.ts";
@@ -141,10 +140,6 @@ for (const moment of [0, 300, 700]) {
 
 const notConfirmed = "The mail server has not confirmed this change yet. The previous settings can still be in use.";
 
-async function expectNoFaults(page: Page): Promise<void> {
-  expect(await faultsOf(page)).toEqual([]);
-}
-
 test("after 60 seconds without an answer of the mail server, the page says so (FR-030)", async ({ page }) => {
   await logInNewAdministrator(page);
   await openDomain(page, domain);
@@ -159,7 +154,7 @@ test("after 60 seconds without an answer of the mail server, the page says so (F
   await expect(note).toBeVisible({ timeout: 80_000 });
   expect(Date.now() - saved).toBeGreaterThanOrEqual(60_000);
   await expect(resultOf(page)).toContainText("waiting");
-  await expectNoFaults(page);
+  expect(await faultsOf(page)).toEqual([]);
   await page.reload();
   await expect(note).toBeVisible();
 
@@ -172,18 +167,14 @@ test("after 60 seconds without an answer of the mail server, the page says so (F
 /** The admin proxy answers itself while a part is away. Its log has the ID of the answer. */
 async function expectProxyProblem(part: Part, method: "GET" | "PUT"): Promise<void> {
   const headers = { "x-request-id": 'x","detail":"forged', "if-none-match": "*" };
-  const options = method === "PUT" ? { headers, body: after } : { headers };
+  const options = { headers, ...(method === "PUT" ? { body: after } : {}) };
   await stopPart(part);
   const answer = await api.call(method, `/domains/${domain}`, options);
   expect(answer.headers.get("strict-transport-security")).toContain("max-age=31536000");
   expect(answer.headers.get("cache-control")).toBe("no-store");
   const problem = await expectProblem(answer, 503, "unavailable");
   expect(Object.keys(problem).toSorted()).toEqual(["instance", "status", "title", "type"]);
-  const [, id = "none"] = /^urn:uuid:([0-9a-f-]{36})$/u.exec(String(problem["instance"])) ?? [];
-  // The proxy writes its log about each 10 seconds.
-  await expect
-    .poll(async () => (await proxyLines()).filter((line) => line["requestId"] === id), { timeout: 30_000 })
-    .toMatchObject([{ method, status: 503 }]);
+  await expectProxyLog(problem, { method, status: 503 });
   await startPart(part);
   // The errors of the API itself stay as they are.
   const own = await api.call(method, "/domains/not-a-name", options);
@@ -197,15 +188,73 @@ for (const [part, method] of [["config-read", "GET"], ["config-write", "PUT"]] a
 }
 
 test("a request for another protocol gets the error format of the settings API (FR-025)", async () => {
-  // `fetch` cannot send this header.
-  const headers = { connection: "Upgrade", upgrade: "other" };
-  const { promise, resolve, reject } = Promise.withResolvers<IncomingMessage>();
-  request(`https://${system.apiHost}/domains`, { headers }, resolve).on("error", reject).end();
-  const answer = await promise;
-  const type = answer.headers["content-type"] ?? "";
-  await expectProblem(new Response(await readText(answer), { status: answer.statusCode ?? 0, headers: { "content-type": type } }), 400, "malformed");
-  expect(answer.headers["strict-transport-security"]).toContain("max-age=31536000");
+  const lines = ["GET /domains HTTP/1.1", `Host: ${system.apiHost}`, "Connection: Upgrade, close", "Upgrade: other"];
+  const answer = await sendRaw(system.apiHost, `${lines.join("\r\n")}\r\n\r\n`);
+  await expectProblem(answer, 400, "malformed");
+  expect(answer.headers.get("strict-transport-security")).toContain("max-age=31536000");
 });
+
+test("a request that is no correct HTTP gets the error format of the settings API (FR-025)", async () => {
+  await expectEarlyProblem(await sendRaw(system.apiHost, "GARBAGE\r\n\r\n"), 400, "malformed");
+  // HTTP/1.1 needs the header Host. The client cannot choose the ID.
+  await expectEarlyProblem(await sendRaw(system.apiHost, "GET /domains HTTP/1.1\r\nX-Request-Id: 1\r\n\r\n"), 400, "malformed");
+});
+
+async function expectHeaderLimit(size: number): Promise<void> {
+  const host = system.apiHost;
+  const lines = Object.entries(headersOf(size)).map(([name, value]) => `${name}: ${value}\r\n`).join("");
+  const request = `GET /domains HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n${lines}\r\n`;
+  await expectEarlyProblem(await sendRaw(host, request), 431, "too-large");
+  // `fetch` uses HTTP/2. There, the proxy resets the stream, so there is no answer at all, also with a valid token.
+  await expect(api.call("GET", "/domains", { headers: headersOf(size) })).rejects.toThrow("fetch failed");
+}
+
+// Each program behind the proxy has a higher limit. So its own error never comes, which is no `Problem`.
+for (const size of [17, 30, 90]) {
+  test(`headers of ${size} KB get the error format of the settings API (FR-025)`, async () => {
+    await expectHeaderLimit(size);
+  });
+}
+
+test("usual headers reach the settings API, also with an expectation (FR-025)", async () => {
+  expect((await api.call("GET", "/domains", { headers: headersOf(12) })).status).toBe(200);
+  // RFC 9110, section 10.1.1: a server does not have to know another expectation than "100-continue".
+  for (const value of ["other", "100-continue"]) {
+    const lines = ["GET /domains HTTP/1.1", `Host: ${system.apiHost}`, `Expect: ${value}`, "Connection: close"];
+    // oxlint-disable-next-line no-await-in-loop -- one check after the other gives one clear message.
+    const answer = await sendRaw(system.apiHost, `${lines.join("\r\n")}\r\n\r\n`);
+    // The request has no token, and the settings API itself says so.
+    // oxlint-disable-next-line no-await-in-loop -- as above.
+    const problem = await expectProblem(answer, 401, "unauthenticated");
+    expect(problem["instance"]).toMatch(/^urn:trace:/u);
+  }
+});
+
+for (const { part, host, path, ownError } of [
+  { part: "admin-ui", host: system.adminHost, path: "/login", ownError: "Page not found" },
+  { part: "keycloak", host: system.loginHost, path: "/realms/f2/account", ownError: "Page not found" },
+] as const) {
+  test(`while ${part} is away, the admin proxy shows a page without details of the connection (FR-016)`, async ({ page }) => {
+    const address = `https://${host}${path}`;
+    // The pod is still known for a moment after a crash. The error of the proxy is then another one than without a pod.
+    const errors = await errorsDuring(address, crashPart(part));
+    expect(errors.length, "errors during the crash").toBeGreaterThan(0);
+    for (const answer of errors) {
+      // oxlint-disable-next-line no-await-in-loop -- one check after the other gives one clear message.
+      await expectProxyPage(answer);
+    }
+    await stopPart(part);
+    await expectProxyPage(await fetch(address));
+    await page.goto(address);
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("not available");
+    expect(await faultsOf(page)).toEqual([]);
+    await startPart(part);
+    // The errors of the part itself stay as they are.
+    const own = await fetch(`https://${host}/x`, { headers: { accept: "text/html" } });
+    expect(own.status).toBe(404);
+    expect(await own.text()).toContain(ownError);
+  });
+}
 
 test("a damaged copy counts as absent until the control plane supplies the settings again (FR-039, FR-052)", async () => {
   await stopControlPlane();
@@ -235,7 +284,7 @@ test("while the identity provider is down, an open session works until its token
   await save(page);
   await expect(page.getByText("The login service does not answer. Try again later.")).toBeVisible();
   await expect(page.getByRole("textbox")).toHaveCount(0);
-  await expectNoFaults(page);
+  expect(await faultsOf(page)).toEqual([]);
   await expectDelivery(domain, "next-hop-1");
 
   await startPart("keycloak");

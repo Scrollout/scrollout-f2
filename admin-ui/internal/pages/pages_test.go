@@ -136,7 +136,7 @@ func sendersAreKnown(t *testing.T, log *bytes.Buffer) {
 func (s *system) logIn(t *testing.T, lifetime time.Duration) {
 	t.Helper()
 	id, err := s.sessions.Start(t.Context(), store.Account{Issuer: s.provider.Issuer, Subject: "7", Name: "A Person"},
-		session.Tokens{Access: "access", Refresh: "refresh", Expires: time.Now().Add(lifetime)})
+		session.Tokens{Access: "access", Refresh: "refresh", Expires: time.Now().Add(lifetime), Received: time.Now()})
 	noError(t, err)
 	s.id = id
 }
@@ -282,8 +282,8 @@ func TestARefusalNamesTheAccount(t *testing.T) {
 
 	s.id = known
 	s.database.Age(t, 0, 2*time.Hour)
-	s.get("/domains")
-	s.get("/domains")
+	_ = s.get("/domains")
+	_ = s.get("/domains")
 	// The first request removes the session, so the second one belongs to nobody.
 	equal(t, "accounts, session ended", fmt.Sprint(s.refusedAccounts(t, "session ended")), "[7 <nil>]")
 }
@@ -620,6 +620,91 @@ func TestOnlyTheScriptDoesNotExtendTheSession(t *testing.T) {
 	equal(t, "one hour after the page", s.get(path).location, "/login?reason=session-ended")
 }
 
+// timeLeft is the answer for the script that warns before the end of the session.
+func (p page) timeLeft(t *testing.T, what string, seconds int, canExtend bool) {
+	t.Helper()
+	var got struct {
+		SecondsLeft int  `json:"secondsLeft"`
+		CanExtend   bool `json:"canExtend"`
+	}
+	p.has(t, what, http.StatusOK)
+	equal(t, what+", type", p.header.Get("Content-Type"), "application/json")
+	noError(t, json.Unmarshal([]byte(p.body), &got))
+	if got.SecondsLeft > seconds || got.SecondsLeft < seconds-10 || got.CanExtend != canExtend {
+		t.Errorf("%s: %+v, want %d and %t", what, got, seconds, canExtend)
+	}
+}
+
+// Each page with a session can warn before its end. All its words come from the server (WCAG 2.2.1).
+func TestEachPageWithASessionWarnsBeforeItsEnd(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.api.set("GET /domains", http.StatusOK, `{"domains":[]}`)
+	s.api.set("GET /domains/a.example", http.StatusOK, oneDomain)
+	s.api.set("GET /changes", http.StatusOK, `{"changes":[]}`)
+	s.api.set("GET /changes/7", http.StatusOK, fmt.Sprintf(change, "applied"))
+	warning := []string{
+		`src="/static/session.js"`, `<dialog class="dialog" id="session-warning" role="alertdialog"`, "Stay logged in",
+		`<dialog class="dialog" id="session-last-warning" role="alertdialog"`, `<dialog class="dialog" id="session-ended" role="alertdialog"`,
+	}
+	for _, path := range append(paths, "/login") {
+		s.get(path).has(t, path, http.StatusOK, warning...)
+	}
+	s.get("/x").has(t, "unknown address", http.StatusNotFound, warning...)
+	s.api.set("GET /users/me", http.StatusForbidden, problem("role-missing", 403))
+	s.get("/domains").has(t, "role missing", http.StatusForbidden, warning...)
+	s.id = ""
+	s.get("/login").has(t, "without a session", http.StatusOK, "!session.js", "!<dialog")
+}
+
+// The question of the script does not extend the session, but one action of the person does, up to 24 hours.
+func TestAPersonExtendsTheSession(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.get("/session").timeLeft(t, "new session", 59*60, true)
+	const step = 55 * time.Minute
+	extended := 0
+	for total := step; total < 24*time.Hour-time.Hour; total += step {
+		s.database.Age(t, step, step)
+		s.get("/session").timeLeft(t, "before the end", 4*60, true)
+		s.post("/session", nil).timeLeft(t, "after the action", 59*60, true)
+		extended++
+	}
+	if extended < 10 {
+		t.Errorf("the person extended the session %d times, want 10 or more", extended)
+	}
+	// 22 h 55 min are over.
+	s.database.Age(t, step, step)
+	s.post("/session", nil).timeLeft(t, "near the limit of 24 hours", 9*60, false)
+	s.database.Age(t, 11*time.Minute, 11*time.Minute)
+	for name, got := range map[string]page{"question": s.get("/session"), "action": s.post("/session", nil)} {
+		got.has(t, name+" after the end", http.StatusForbidden, "!<html")
+	}
+	equal(t, "calls of the settings API", len(s.api.calls), 0)
+}
+
+func TestTheSessionIsNotExtended(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	foreign := httptest.NewRequest(http.MethodPost, origin+"/session", http.NoBody)
+	foreign.Header.Set("Origin", "https://outside.example")
+	s.database.Age(t, 50*time.Minute, 50*time.Minute)
+	s.send(foreign).has(t, "another origin", http.StatusForbidden)
+	s.get("/session").timeLeft(t, "after that", 9*60, true)
+
+	// Without the provider, the session stays as it is, and the person can try again.
+	s.logIn(t, -time.Second)
+	s.database.Age(t, 50*time.Minute, 50*time.Minute)
+	s.provider.Away.Store(true)
+	s.post("/session", nil).has(t, "no provider", http.StatusServiceUnavailable, "!<html")
+	s.get("/session").timeLeft(t, "without the provider", 9*60, true)
+
+	s.id = ""
+	s.get("/session").has(t, "no login", http.StatusForbidden, "!<html")
+	s.post("/session", nil).has(t, "no login", http.StatusForbidden, "!<html")
+	equal(t, "refusals", s.refusals(t, "no login"), 2)
+}
+
 // Each page with a session shows the account and the button, also a page outside the domains.
 func TestTheAccountOnOtherPages(t *testing.T) {
 	t.Parallel()
@@ -649,7 +734,7 @@ func TestFilesAndOtherAddresses(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	s.id = ""
-	for path, kind := range map[string]string{"tokens.css": "text/css", "app.css": "text/css", "result.js": "text/javascript"} {
+	for path, kind := range map[string]string{"tokens.css": "text/css", "app.css": "text/css", "result.js": "text/javascript", "session.js": "text/javascript"} {
 		got := s.get("/static/" + path)
 		got.has(t, path, http.StatusOK)
 		if !strings.HasPrefix(got.header.Get("Content-Type"), kind) {

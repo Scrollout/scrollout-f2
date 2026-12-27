@@ -1,3 +1,9 @@
+# The admin proxy needs it for its errors before a route. No account of F2 can create such an object.
+config:
+  envoyGateway:
+    extensionApis:
+      enableEnvoyPatchPolicy: true
+
 deployment:
   envoyGateway:
     resources:

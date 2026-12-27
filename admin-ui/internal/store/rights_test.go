@@ -41,7 +41,7 @@ func TestRightsOfTheService(t *testing.T) {
 	for _, part := range parts {
 		title, statements, _ := strings.Cut(part, "\n")
 		want, name, _ := strings.Cut(title, " | ")
-		t.Run(name, func(t *testing.T) {
+		_ = t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			// The rollback keeps the state for the other attempts.
 			err := database.Run(t.Context(), storetest.Service, "BEGIN;\n"+statements+"\nROLLBACK;")

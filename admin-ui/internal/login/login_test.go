@@ -179,9 +179,11 @@ func (s *system) failure(t *testing.T, reason string) {
 func TestLogin(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
-	target, _ := s.start(t)
+	target, browser := s.start(t)
 	parsed, err := url.Parse(target)
 	noError(t, err)
+	// The login has no time limit below 20 hours (WCAG 2.2.1).
+	equal(t, "seconds for a login", browser.MaxAge, 24*60*60)
 	equal(t, "address of the provider", target[:len(s.provider.Issuer)+6], s.provider.Issuer+"/auth?")
 	equal(t, "redirect", parsed.Query().Get("redirect_uri"), address+"/login/callback")
 	equal(t, "scope", parsed.Query().Get("scope"), "openid profile")
@@ -192,6 +194,9 @@ func TestLogin(t *testing.T) {
 	equal(t, "account", opened.Account, store.Account{Issuer: s.provider.Issuer, Subject: "7", Name: "A Person"})
 	if left := time.Until(opened.Tokens.Expires); left < 4*time.Minute || left > 5*time.Minute {
 		t.Errorf("the access token ends in %s", left)
+	}
+	if age := time.Since(opened.Tokens.Received); age < 0 || age > time.Minute {
+		t.Errorf("the tokens are %s old", age)
 	}
 	s.event(t, "login", map[string]string{"result": "success", "account": "7", "sourceAddress": "192.0.2.7"})
 }
@@ -246,7 +251,7 @@ func TestWrongAnswersOfALogin(t *testing.T) {
 		"no answer":      {before: func(p *logintest.Provider) { p.Away.Store(true) }, reason: login.ReasonProviderAway},
 	}
 	for name, test := range tests {
-		t.Run(name, func(t *testing.T) {
+		_ = t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s := newSystem(t)
 			target, browser := s.start(t)
@@ -291,7 +296,7 @@ func TestALoginWithoutTheProvider(t *testing.T) {
 	equal(t, "address", redirect(t, answer), "/login?reason="+string(login.ReasonProviderAway))
 	s.failure(t, "the identity provider does not answer")
 	s.provider.Away.Store(false)
-	s.logIn(t)
+	_ = s.logIn(t)
 }
 
 func TestALoginWithoutTheDatabase(t *testing.T) {
@@ -435,7 +440,7 @@ func TestCallsOfTheProviderCarryTheTrace(t *testing.T) {
 	}
 
 	// The keys are loaded later, also for other requests. So this call has its own trace.
-	s.logIn(t)
+	_ = s.logIn(t)
 	got := s.provider.Header("/keys", "Traceparent")
 	if len(got) != len(in.Get("Traceparent")) || strings.Contains(got, id) {
 		t.Errorf("the keys got the traceparent %q", got)

@@ -124,7 +124,7 @@ func (s *contractServer) send(w http.ResponseWriter, request *openapi3filter.Req
 	response := &openapi3filter.ResponseValidationInput{
 		RequestValidationInput: request, Status: s.answer.status, Header: w.Header(), Options: request.Options,
 	}
-	response.SetBodyBytes([]byte(s.answer.body))
+	_ = response.SetBodyBytes([]byte(s.answer.body))
 	if err := openapi3filter.ValidateResponse(request.Request.Context(), response); err != nil && !s.answer.notInContract {
 		s.t.Errorf("the answer of this test breaks the contract: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestGetCurrentUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server.onlyCall("getCurrentUser")
+	_ = server.onlyCall("getCurrentUser")
 	if user.Name != "Test" {
 		t.Errorf("got the name %q, want Test", user.Name)
 	}
@@ -192,7 +192,7 @@ func TestListDomains(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server.onlyCall("listDomains")
+	_ = server.onlyCall("listDomains")
 	if len(domains) != 1 {
 		t.Fatalf("got %d domains, want 1", len(domains))
 	}
@@ -211,7 +211,7 @@ func TestGetDomain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server.onlyCall("getDomain")
+	_ = server.onlyCall("getDomain")
 	if got.Domain != domain || got.NextHop != "mail.a.example:2525" || got.SpamLevel != 10 {
 		t.Errorf("got the domain %+v", got)
 	}
@@ -289,7 +289,7 @@ func TestPutDomain(t *testing.T) {
 		},
 	}
 	for name, test := range cases {
-		t.Run(name, func(t *testing.T) {
+		_ = t.Run(name, func(t *testing.T) {
 			server, address := newServer(t, stored)
 			got, err := test.put(New(address))
 			if err != nil {
@@ -380,10 +380,10 @@ func TestErrors(t *testing.T) {
 	}
 	for operation, list := range answers {
 		for _, a := range list {
-			t.Run(fmt.Sprintf("%s %d", operation, a.status), func(t *testing.T) {
+			_ = t.Run(fmt.Sprintf("%s %d", operation, a.status), func(t *testing.T) {
 				server, address := newServer(t, a)
 				err := calls[operation](New(address))
-				server.onlyCall(operation)
+				_ = server.onlyCall(operation)
 				var got *Problem
 				if !errors.As(err, &got) {
 					t.Fatalf("got the error %v, want a *Problem", err)
@@ -402,7 +402,7 @@ func TestInvalidValues(t *testing.T) {
 		`,"errors":[{"field":"domain","code":"not-a-domain-name","detail":"First text."},`+
 			`{"field":"nextHop","code":"port-out-of-range","detail":"Second text."}]`))
 	_, err := New(address).AddDomain(t.Context(), token, "a..example", DomainValues{NextHop: "mail.a.example:70000", SpamLevel: 5})
-	server.onlyCall("putDomain")
+	_ = server.onlyCall("putDomain")
 	var got *Problem
 	if !errors.As(err, &got) {
 		t.Fatalf("got the error %v, want a *Problem", err)

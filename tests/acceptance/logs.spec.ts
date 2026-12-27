@@ -13,7 +13,7 @@ import {
   timeOf,
   type AllLogs,
 } from "./lib/all-logs.ts";
-import { newTrace } from "./lib/logs.ts";
+import { newTrace, textLines } from "./lib/logs.ts";
 import { sendMail } from "./lib/mail.ts";
 import { testMessage } from "./lib/messages.ts";
 import { installedSecrets, usedSecrets } from "./lib/secrets.ts";
@@ -77,6 +77,23 @@ test("each part has its log lines (SC-010)", async ({ page }) => {
     expect(missing, "parts without their known line").toEqual([]);
     expect(await containersWithoutLog(logs), "containers without a log file").toEqual([]);
   });
+});
+
+/** RFC 3339 with `T` and `Z`. Kubernetes writes such a time before each line. */
+const correctTime = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/gu;
+
+test("no log line has its time in another format than RFC 3339 (FR-009)", async ({ page }) => {
+  await useEachPart(page);
+  for (const part of ["mta-in", "content-filter", "postgresql"] as const) {
+    // oxlint-disable-next-line no-await-in-loop -- one check after the other gives one clear message.
+    const lines = (await textLines(part)).filter((line) => line !== "");
+    expect.soft(lines.length, `lines of ${part}`).toBeGreaterThan(0);
+    // The text of a message can have a time too, e.g. of a mail. It comes later in the line.
+    // Only the statistics of Postfix always end with a time of Postfix itself.
+    const own = lines.map((line) => (line.includes("postfix/anvil[") ? line : line.slice(0, 40)));
+    const wrong = own.filter((line) => /\d{1,2}:\d{2}:\d{2}/u.test(line.replaceAll(correctTime, "")));
+    expect.soft(wrong.slice(0, 3), `lines of ${part} with a time of another format`).toEqual([]);
+  }
 });
 
 /** Kubernetes ends a log entry at LF. A terminal also goes back to the start of the line at CR. */

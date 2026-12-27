@@ -13,6 +13,8 @@
   "accessTokenLifespan": 300,
   "ssoSessionIdleTimeout": 3600,
   "ssoSessionMaxLifespan": 86400,
+  "accessCodeLifespanLogin": 86400,
+  "accessCodeLifespanUserAction": 86400,
   "revokeRefreshToken": true,
   "refreshTokenMaxReuse": 0,
   "bruteForceProtected": true,

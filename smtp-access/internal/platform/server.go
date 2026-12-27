@@ -67,8 +67,9 @@ func (s *Service) serve(address string, handler http.Handler) {
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    16 << 10,
-		ErrorLog:          slog.NewLogLogger(s.logger.Handler(), slog.LevelWarn),
+		// The admin proxy refuses headers of more than 16 KB in the format of the errors. Go would send plain text.
+		MaxHeaderBytes: 32 << 10,
+		ErrorLog:       slog.NewLogLogger(s.logger.Handler(), slog.LevelWarn),
 	})
 }
 
@@ -133,8 +134,7 @@ func (s *Service) listen(ctx context.Context) ([]net.Listener, error) {
 
 // collect waits for the servers and tasks that still run.
 func collect(results <-chan error, open int, limit time.Duration) error {
-	timer := time.NewTimer(limit)
-	defer timer.Stop()
+	end := time.After(limit)
 	var faults error
 	for range open {
 		select {
@@ -142,7 +142,7 @@ func collect(results <-chan error, open int, limit time.Duration) error {
 			if !errors.Is(err, context.Canceled) {
 				faults = errors.Join(faults, err)
 			}
-		case <-timer.C:
+		case <-end:
 			return errors.Join(faults, errors.New("a part of the service did not stop in time"))
 		}
 	}

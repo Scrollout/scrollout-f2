@@ -22,7 +22,8 @@ import (
 var person = store.Account{Issuer: "https://login.example", Subject: "7", Name: "A Person"}
 
 func tokens(name string, lifetime time.Duration) session.Tokens {
-	return session.Tokens{Access: "access " + name, Refresh: "refresh " + name, ID: "id " + name, Expires: time.Now().Add(lifetime).UTC().Truncate(time.Second)}
+	now := time.Now().UTC().Truncate(time.Second)
+	return session.Tokens{Access: "access " + name, Refresh: "refresh " + name, ID: "id " + name, Expires: now.Add(lifetime), Received: now}
 }
 
 // provider plays the identity provider. It takes each refresh token only once, as Keycloak does with revokeRefreshToken.
@@ -34,7 +35,7 @@ type provider struct {
 }
 
 func (p *provider) Refresh(ctx context.Context, _ store.Account, old session.Tokens) (session.Tokens, error) {
-	p.calls.Add(1)
+	_ = p.calls.Add(1)
 	time.Sleep(p.slow)
 	if err := ctx.Err(); err != nil {
 		return session.Tokens{}, err
@@ -194,12 +195,65 @@ func TestTimeLimits(t *testing.T) {
 	equal(t, "account of an absent session", account, store.Account{})
 }
 
+// The page warns the person before the end, so it needs the time that is left (WCAG 2.2.1).
+func TestTimeLeft(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	id := s.start(t, tokens("a", 48*time.Hour))
+	left := func(what string, want time.Duration, canExtend bool) {
+		t.Helper()
+		got, err := s.sessions.Left(t.Context(), id)
+		noError(t, err)
+		if got.Time > want || got.Time < want-10*time.Second || got.CanExtend != canExtend {
+			t.Errorf("%s: %+v, want %s and %t", what, got, want, canExtend)
+		}
+	}
+	// The provider can end its session up to one minute earlier, because it does not see each request.
+	left("new session", 59*time.Minute, true)
+	s.database.Age(t, 50*time.Minute, 50*time.Minute)
+	left("after 50 minutes", 9*time.Minute, true)
+	left("the question does not extend the session", 9*time.Minute, true)
+	s.database.Age(t, 22*time.Hour+40*time.Minute, 0)
+	left("in the last hour of the 24", 9*time.Minute, true)
+	s.database.Age(t, 25*time.Minute, 0)
+	left("the 24 hours end first", 4*time.Minute, false)
+	s.database.Age(t, 4*time.Minute+30*time.Second, 0)
+	left("the last seconds", 0, false)
+	s.database.Age(t, time.Minute, 0)
+	_, err := s.sessions.Left(t.Context(), id)
+	isError(t, "after the end", err, session.ErrEnded)
+	_, err = s.sessions.Left(t.Context(), "an-old-id")
+	isError(t, "unknown session", err, session.ErrEnded)
+}
+
+// The provider counts its own hour without activity from the last refresh. So each use that is more than one minute
+// later gets new tokens. Otherwise, the provider could end a session that the person has just extended.
+func TestAUseExtendsTheSessionOfTheProvider(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	open := func(given session.Tokens, purpose session.Purpose) string {
+		t.Helper()
+		got, err := s.sessions.Open(t.Context(), s.start(t, given), purpose)
+		noError(t, err)
+		return got.Tokens.Access
+	}
+	old := tokens("a", 4*time.Minute)
+	old.Received = time.Now().Add(-61 * time.Second)
+	equal(t, "use after one minute", open(old, session.Use), "access new")
+	old.Refresh = "another refresh token"
+	equal(t, "question of the script", open(old, session.Watch), "access a")
+	fresh := tokens("b", 5*time.Minute)
+	fresh.Received = time.Now().Add(-30 * time.Second)
+	equal(t, "use after 30 seconds", open(fresh, session.Use), "access b")
+	equal(t, "calls of the provider", s.provider.calls.Load(), int32(1))
+}
+
 func TestALoginLogsTheEndOfOldSessions(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
-	s.start(t, tokens("a", time.Minute))
+	_ = s.start(t, tokens("a", time.Minute))
 	s.database.Age(t, 2*time.Hour, 2*time.Hour)
-	s.start(t, tokens("b", time.Minute))
+	_ = s.start(t, tokens("b", time.Minute))
 	s.event(t, "sessionEnded", "time limit")
 }
 

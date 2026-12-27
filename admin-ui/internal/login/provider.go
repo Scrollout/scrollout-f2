@@ -214,7 +214,9 @@ func tokenFault(err error) error {
 
 func readTokens(answer *oauth2.Token) session.Tokens {
 	id, _ := answer.Extra("id_token").(string)
-	return session.Tokens{Access: answer.AccessToken, Refresh: answer.RefreshToken, ID: id, Expires: answer.Expiry}
+	return session.Tokens{
+		Access: answer.AccessToken, Refresh: answer.RefreshToken, ID: id, Expires: answer.Expiry, Received: time.Now().UTC(),
+	}
 }
 
 func readAccount(id *oidc.IDToken) (store.Account, error) {

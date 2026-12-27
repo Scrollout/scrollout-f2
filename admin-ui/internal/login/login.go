@@ -41,7 +41,7 @@ const (
 	// It binds a login attempt to one browser.
 	cookieName = "__Host-login"
 	// The database has the same limit for an attempt.
-	attemptSeconds = 600
+	attemptSeconds = 24 * 60 * 60
 )
 
 var (

@@ -59,7 +59,8 @@ check-all: check-node check-shell check-docker check-helm check-install $(GO_MOD
 	@mkdir -p $@
 
 check-tools:
-	@$(GO_RUN) -w /src/tools $(GO_IMAGE) sh -c 'go mod tidy -diff && mkdir -p /cache/bin && go build -o /cache/bin/ tool'
+	@echo "== tools: go.mod, golangci-lint, tests and build"
+	@$(GO_RUN) -w /src/tools $(GO_IMAGE) sh -c 'go mod tidy -diff && golangci-lint run ./... && go test ./... && mkdir -p /cache/bin && go build -o /cache/bin/ tool'
 
 $(GO_MODULES:%=check-go-%): check-go-%: check-tools
 	@tools/check-go.sh $*

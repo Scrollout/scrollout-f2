@@ -81,6 +81,61 @@ spec:
     {{- end }}
 {{- end }}
 
+{{/*
+The errors that the proxy makes itself for one route, e.g. while a part is away. By default, their text names the fault of the connection.
+A program gets the format of the settings API (RFC 9457), and a person gets a page.
+include "f2.proxyErrors" (dict "context" . "name" "settings-api" "format" "problem")
+*/}}
+{{- define "f2.proxyErrors" -}}
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: {{ .name }}
+  labels: {{- include "f2.labels" .context | nindent 4 }}
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, name: {{ .name }} }]
+  responseOverride:
+    # Local: the errors of the part itself stay as they are.
+    {{- $errors := list
+      (dict "start" 400 "status" 400 "type" "malformed" "title" "The request is not correct" "heading" "The request is not correct" "help" "Go back and try again.")
+      (dict "start" 500 "status" 503 "type" "unavailable" "title" "Try again later" "heading" "This page is not available" "help" "Try again in a moment.") }}
+    {{- range $errors }}
+    - source: Local
+      match: { statusCodes: [{ type: Range, range: { start: {{ .start }}, end: {{ add .start 99 }} } }] }
+      response:
+        statusCode: {{ .status }}
+        contentType: {{ if eq $.format "page" }}text/html; charset=utf-8{{ else }}application/problem+json{{ end }}
+        # This answer does not get the headers of the route.
+        header:
+          set:
+            {{- include "f2.errorHeaders" $.format | nindent 12 }}
+        body:
+          type: Inline
+          inline: {{ if eq $.format "page" }}{{ include "f2.errorPage" . | quote }}{{ else }}{{ include "f2.problem" . | quote }}{{ end }}
+    {{- end }}
+{{- end }}
+
+{{/* Headers of an error that the proxy makes itself: include "f2.errorHeaders" "problem" */}}
+{{- define "f2.errorHeaders" -}}
+- { name: Strict-Transport-Security, value: max-age=31536000; includeSubDomains }
+- { name: Cache-Control, value: no-store }
+- { name: X-Content-Type-Options, value: nosniff }
+{{- if eq . "page" }}
+- { name: Referrer-Policy, value: no-referrer }
+- { name: Content-Security-Policy, value: "default-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'" }
+{{- end }}
+{{- end }}
+
+{{/* `instance` finds the entry in the log of the proxy. */}}
+{{- define "f2.problem" -}}
+{"type":"/problems/{{ .type }}","title":"{{ .title }}","status":{{ .status }},"instance":"urn:uuid:%{{ .id | default "REQ(X-REQUEST-ID)" }}%"}
+{{- end }}
+
+{{/* The browser gives the colours, because the style sheet can be away too. */}}
+{{- define "f2.errorPage" -}}
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>{{ .heading }} (Scrollout F2)</title></head><body><main><h1>{{ .heading }}</h1><p>{{ .help }}</p></main></body></html>
+{{- end }}
+
 {{/* Gives one service account the right to use one policy. */}}
 {{- define "f2.certificatePolicyUse" -}}
 apiVersion: rbac.authorization.k8s.io/v1

@@ -27,34 +27,55 @@ func New(logger *slog.Logger, settings *store.Store, tokens *Tokens, gateway dom
 	return &API{logger: logger, store: settings, tokens: tokens, gateway: gateway}
 }
 
-// Read has all methods that change nothing.
-func (a *API) Read() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /users/me", a.getCurrentUser)
-	mux.HandleFunc("GET /domains", a.listDomains)
-	mux.HandleFunc("GET /domains/{domain}", a.getDomain)
-	mux.HandleFunc("GET /changes", a.listChanges)
-	mux.HandleFunc("GET /changes/{revision}", a.getChange)
-	return a.authenticate(a.route(mux))
+// routes are the functions for each method and path.
+type routes map[string]http.HandlerFunc
+
+func (a *API) reads() routes {
+	return routes{
+		"GET /users/me":           a.getCurrentUser,
+		"GET /domains":            a.listDomains,
+		"GET /domains/{domain}":   a.getDomain,
+		"GET /changes":            a.listChanges,
+		"GET /changes/{revision}": a.getChange,
+	}
 }
 
-// Write has all methods that store something.
-func (a *API) Write() http.Handler {
+func (a *API) writes() routes {
+	return routes{"PUT /domains/{domain}": a.putDomain}
+}
+
+func newMux(parts ...routes) *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc("PUT /domains/{domain}", a.putDomain)
-	return a.authenticate(a.route(mux))
+	for _, part := range parts {
+		for pattern, handler := range part {
+			mux.HandleFunc(pattern, handler)
+		}
+	}
+	return mux
+}
+
+// Read has all methods that change nothing.
+func (a *API) Read() http.Handler { return a.settings(a.reads()) }
+
+// Write has all methods that store something.
+func (a *API) Write() http.Handler { return a.settings(a.writes()) }
+
+// settings answers one part of the settings API. The other part runs in another process, but a client sees one API.
+func (a *API) settings(own routes) http.Handler {
+	return a.authenticate(a.route(newMux(own), newMux(a.reads(), a.writes())))
 }
 
 // Published is for smtp-access. The mesh and the network policies allow only this caller.
 func (a *API) Published() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /publishedRevisions", a.getPublishedRevisions)
-	mux.HandleFunc("GET /publishedRevisions/{revision}", a.getPublishedRevision)
-	return a.route(mux)
+	mux := newMux(routes{
+		"GET /publishedRevisions":            a.getPublishedRevisions,
+		"GET /publishedRevisions/{revision}": a.getPublishedRevision,
+	})
+	return a.route(mux, mux)
 }
 
-// route gives also an unknown path or method an answer in the format of all errors.
-func (a *API) route(mux *http.ServeMux) http.Handler {
+// route gives also an unknown path or method an answer in the format of all errors. `complete` has each method of the API.
+func (a *API) route(mux, complete *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), requestTime)
 		defer cancel()
@@ -64,7 +85,7 @@ func (a *API) route(mux *http.ServeMux) http.Handler {
 			mux.ServeHTTP(w, r)
 			return
 		}
-		if methods := otherMethods(mux, r); methods != nil {
+		if methods := methodsOf(complete, r); methods != nil {
 			w.Header().Set("Allow", strings.Join(methods, ", "))
 			a.writeProblem(w, r, kindMethodNotAllowed, "")
 			return
@@ -73,8 +94,8 @@ func (a *API) route(mux *http.ServeMux) http.Handler {
 	})
 }
 
-// otherMethods gives the methods that this path has.
-func otherMethods(mux *http.ServeMux, r *http.Request) []string {
+// methodsOf gives the methods that this path has.
+func methodsOf(mux *http.ServeMux, r *http.Request) []string {
 	var methods []string
 	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPut} {
 		other := *r

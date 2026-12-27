@@ -1,13 +1,19 @@
 package apply
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"sync"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
+
+	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
 )
 
 func testPod(name, address string) *corev1.Pod {
@@ -43,6 +49,46 @@ func TestAddressesNeedEachPodOfTheSet(t *testing.T) {
 		got, err := pods.Addresses(t.Context())
 		if !slices.Equal(got, test.want) || (err == nil) != (test.want != nil) {
 			t.Errorf("%s: %v, %v", name, got, err)
+		}
+	}
+}
+
+// Each call of a round carries the trace of this round (W3C Trace Context).
+func TestCallsOfKubernetesCarryTheTrace(t *testing.T) {
+	t.Parallel()
+	var mutex sync.Mutex
+	headers := map[string]http.Header{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mutex.Lock()
+		headers[r.URL.Path] = r.Header.Clone()
+		mutex.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		body := `{"kind":"PodList","apiVersion":"v1","items":[{"metadata":{"name":"smtp-access-0"},"status":{"podIP":"192.0.2.1"}}]}`
+		if r.URL.Path == "/apis/apps/v1/namespaces/f2/statefulsets/smtp-access" {
+			body = `{"kind":"StatefulSet","apiVersion":"apps/v1","spec":{"replicas":1,"selector":{"matchLabels":{"app":"smtp-access"}}}}`
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	defer server.Close()
+	pods, err := newPods(&rest.Config{Host: server.URL}, "f2", "smtp-access", "8081")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"vendor=one", "vendor=two"} {
+		trace := platform.TraceFromHeader(http.Header{
+			"Traceparent": {"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"}, "Tracestate": {state},
+		})
+		got, err := pods.Addresses(platform.WithTrace(t.Context(), trace))
+		if err != nil || !slices.Equal(got, []string{"http://192.0.2.1:8081"}) {
+			t.Fatalf("addresses: %v, %v", got, err)
+		}
+		if len(headers) != 2 {
+			t.Errorf("got calls for %d addresses, want 2", len(headers))
+		}
+		for path, header := range headers {
+			if platform.TraceFromHeader(header).TraceID() != trace.TraceID() || header.Get("Tracestate") != state {
+				t.Errorf("%s: traceparent %q, tracestate %q", path, header.Get("Traceparent"), header.Get("Tracestate"))
+			}
 		}
 	}
 }

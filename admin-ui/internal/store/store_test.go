@@ -64,16 +64,17 @@ func TestALoginAttemptWorksOnce(t *testing.T) {
 	equal(t, "second use", err, store.ErrNotFound)
 }
 
-func TestALoginAttemptEndsAfterTenMinutes(t *testing.T) {
+// WCAG 2.2.1 accepts a time limit of more than 20 hours.
+func TestALoginAttemptEndsAfter24Hours(t *testing.T) {
 	t.Parallel()
 	database := storetest.New(t)
 	s := database.Open(t)
 	noError(t, s.AddLoginAttempt(t.Context(), hash("in time"), store.LoginAttempt{}))
-	database.Age(t, 9*time.Minute, 0)
+	database.Age(t, 24*time.Hour-time.Minute, 0)
 	_, err := s.TakeLoginAttempt(t.Context(), hash("in time"))
 	noError(t, err)
 	noError(t, s.AddLoginAttempt(t.Context(), hash("too late"), store.LoginAttempt{}))
-	database.Age(t, 10*time.Minute+time.Second, 0)
+	database.Age(t, 24*time.Hour+time.Second, 0)
 	_, err = s.TakeLoginAttempt(t.Context(), hash("too late"))
 	equal(t, "late attempt", err, store.ErrNotFound)
 }
@@ -91,11 +92,11 @@ func TestSessionLimits(t *testing.T) {
 		"used, 24 hours old":        {24*time.Hour + time.Second, 0, true},
 	}
 	for name, test := range tests {
-		t.Run(name, func(t *testing.T) {
+		_ = t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			database := storetest.New(t)
 			s := database.Open(t)
-			addSession(t, s, "a", "1")
+			_ = addSession(t, s, "a", "1")
 			database.Age(t, test.total, test.idle)
 			got, err := read(t, s, "a")
 			noError(t, err)
@@ -108,10 +109,15 @@ func TestChangesOfASession(t *testing.T) {
 	t.Parallel()
 	database := storetest.New(t)
 	s := database.Open(t)
-	addSession(t, s, "a", "1")
-	addSession(t, s, "b", "2")
+	_ = addSession(t, s, "a", "1")
+	_ = addSession(t, s, "b", "2")
 	got, err := read(t, s, "a")
 	noError(t, err)
+	if got.LeftInTotal > 24*time.Hour || got.LeftInTotal < 24*time.Hour-10*time.Second ||
+		got.LeftWithoutActivity > time.Hour || got.LeftWithoutActivity < time.Hour-10*time.Second {
+		t.Errorf("a new session has %s in total, and %s without activity", got.LeftInTotal, got.LeftWithoutActivity)
+	}
+	got.LeftInTotal, got.LeftWithoutActivity = 0, 0
 	equal(t, "session", got, store.Session{ID: hash("a"), Account: account("1"), Tokens: []byte("sealed 1")})
 
 	change := func(id string, wanted store.Change, fault error) error {
@@ -148,7 +154,7 @@ func TestChangesOfASession(t *testing.T) {
 func TestTwoRequestsDoNotUseASessionAtTheSameTime(t *testing.T) {
 	t.Parallel()
 	s := storetest.New(t).Open(t)
-	addSession(t, s, "a", "1")
+	_ = addSession(t, s, "a", "1")
 	inside, second := make(chan struct{}), make(chan string, 1)
 	go func() {
 		<-inside
@@ -170,8 +176,8 @@ func TestTwoRequestsDoNotUseASessionAtTheSameTime(t *testing.T) {
 func TestRemoveSession(t *testing.T) {
 	t.Parallel()
 	s := storetest.New(t).Open(t)
-	addSession(t, s, "a", "1")
-	addSession(t, s, "b", "2")
+	_ = addSession(t, s, "a", "1")
+	_ = addSession(t, s, "b", "2")
 	got, err := s.RemoveSession(t.Context(), hash("a"))
 	noError(t, err)
 	equal(t, "account", got.Account, account("1"))
@@ -186,8 +192,8 @@ func TestALoginDeletesExpiredRows(t *testing.T) {
 	t.Parallel()
 	database := storetest.New(t)
 	s := database.Open(t)
-	addSession(t, s, "a", "1")
-	addSession(t, s, "b", "2")
+	_ = addSession(t, s, "a", "1")
+	_ = addSession(t, s, "b", "2")
 	database.Age(t, 2*time.Hour, 2*time.Hour)
 	ended := addSession(t, s, "c", "3")
 	slices.SortFunc(ended, func(a, b store.Account) int { return int(a.Subject[0]) - int(b.Subject[0]) })

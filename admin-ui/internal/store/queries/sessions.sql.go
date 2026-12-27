@@ -92,18 +92,22 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 
 const lockSession = `-- name: LockSession :one
 SELECT account_issuer, account_subject, account_name, tokens,
-    session_has_expired(created_at, last_used_at)::boolean AS expired
+    session_has_expired(created_at, last_used_at)::boolean AS expired,
+    floor(extract(EPOCH FROM session_end_in_total(created_at) - now()))::bigint AS seconds_in_total,
+    floor(extract(EPOCH FROM session_end_without_activity(last_used_at) - now()))::bigint AS seconds_without_activity
 FROM session
 WHERE id_hash = $1
 FOR UPDATE
 `
 
 type LockSessionRow struct {
-	AccountIssuer  string
-	AccountSubject string
-	AccountName    string
-	Tokens         []byte
-	Expired        bool
+	AccountIssuer          string
+	AccountSubject         string
+	AccountName            string
+	Tokens                 []byte
+	Expired                bool
+	SecondsInTotal         int64
+	SecondsWithoutActivity int64
 }
 
 // A second request with the same session waits here, so a refresh token is used only once.
@@ -116,6 +120,8 @@ func (q *Queries) LockSession(ctx context.Context, idHash []byte) (LockSessionRo
 		&i.AccountName,
 		&i.Tokens,
 		&i.Expired,
+		&i.SecondsInTotal,
+		&i.SecondsWithoutActivity,
 	)
 	return i, err
 }

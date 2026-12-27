@@ -3,9 +3,12 @@ module github.com/Scrollout/scrollout-f2/tools
 go 1.27.5
 
 tool (
+	github.com/Scrollout/scrollout-f2/tools/ignoredvalues
 	github.com/sqlc-dev/sqlc/cmd/sqlc
 	golang.org/x/vuln/cmd/govulncheck
 )
+
+require golang.org/x/tools v0.54.0
 
 require (
 	cel.dev/cel-go v0.33.4 // indirect
@@ -46,7 +49,6 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/telemetry v0.0.0-20261209163622-71384a4e5764 // indirect
 	golang.org/x/text v0.45.0 // indirect
-	golang.org/x/tools v0.54.0 // indirect
 	golang.org/x/vuln v1.11.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261208174415-ec42e8b014cb // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb // indirect

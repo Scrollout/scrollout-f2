@@ -51,7 +51,7 @@ func TestParseDomainName(t *testing.T) {
 		{"user@a.example", "", FaultNotADomainName},
 	}
 	for _, test := range tests {
-		t.Run(test.text, func(t *testing.T) {
+		_ = t.Run(test.text, func(t *testing.T) {
 			t.Parallel()
 			got, err := ParseDomainName(test.text)
 			if got.String() != test.want || !errors.Is(err, test.err) {
@@ -95,7 +95,7 @@ func TestParseNextHop(t *testing.T) {
 		{"mail.a.example]:25\nDATA", "", FaultNotANextHop},
 	}
 	for _, test := range tests {
-		t.Run(test.text, func(t *testing.T) {
+		_ = t.Run(test.text, func(t *testing.T) {
 			t.Parallel()
 			got, err := ParseNextHop(test.text, testGateway())
 			if !errors.Is(err, test.err) {

@@ -18,7 +18,7 @@ import (
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "admin-ui:", err)
+		_, _ = fmt.Fprintln(os.Stderr, "admin-ui:", err)
 		os.Exit(1)
 	}
 }

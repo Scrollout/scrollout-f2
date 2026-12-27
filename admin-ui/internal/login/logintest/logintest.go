@@ -128,7 +128,7 @@ func (p *Provider) Approve(t *testing.T, address string) url.Values {
 }
 
 func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
-	p.calls.Add(1)
+	_ = p.calls.Add(1)
 	name, secret, _ := r.BasicAuth()
 	if name != url.QueryEscape(ClientID) || secret != url.QueryEscape(ClientSecret) {
 		refuse(w, http.StatusUnauthorized, "invalid_client")

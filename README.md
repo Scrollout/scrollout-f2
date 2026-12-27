@@ -32,7 +32,7 @@ Scrollout F2 is an email gateway. There is no release yet.
 | `content-filter/` | Filter (Rspamd) |
 | `keycloak/` | Realm and login pages of the optional identity provider |
 | `deploy/` | Helm chart, platform versions and the local test system |
-| `tools/` | Fixed versions of the Go tools |
+| `tools/` | Fixed versions of the Go tools, the checks, and an own checker for ignored values |
 | `tests/acceptance/` | Tests of the complete system |
 
 ## License

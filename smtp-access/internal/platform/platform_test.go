@@ -25,9 +25,9 @@ func TestConfigNamesAllFaultsWithoutValues(t *testing.T) {
 	t.Parallel()
 	values := map[string]string{"F2_LOG_LEVEL": "s3cret", "F2_EMPTY": " "}
 	config := NewConfig(func(name string) (string, bool) { value, found := values[name]; return value, found })
-	config.Required("F2_EMPTY")
-	config.Required("F2_ABSENT")
-	config.LogLevel()
+	_ = config.Required("F2_EMPTY")
+	_ = config.Required("F2_ABSENT")
+	_ = config.LogLevel()
 	if got := config.Optional("F2_OTHER", "standard"); got != "standard" {
 		t.Errorf("Optional = %q", got)
 	}
@@ -63,7 +63,7 @@ func TestParseParent(t *testing.T) {
 		"line break instead of the flags": {knownParent[:53] + "\r\n", false},
 	}
 	for name, test := range tests {
-		t.Run(name, func(t *testing.T) {
+		_ = t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			if _, valid := parseParent(test.value); valid != test.valid {
 				t.Errorf("valid = %v", valid)

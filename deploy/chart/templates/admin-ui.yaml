@@ -83,6 +83,8 @@ spec:
 {{- $rules := list (dict "service" "admin-ui" "port" 8080) }}
 {{ include "f2.adminRoute" (dict "context" . "name" "admin-ui" "host" .Values.hosts.admin "rules" $rules) }}
 ---
+{{ include "f2.proxyErrors" (dict "context" . "name" "admin-ui" "format" "page") }}
+---
 # The program itself waits for PostgreSQL, so Kubernetes does not repeat the job.
 apiVersion: batch/v1
 kind: Job

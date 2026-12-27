@@ -33,7 +33,7 @@ type templateSet map[string]*template.Template
 
 func loadTemplates(known texts) (templateSet, error) {
 	shared, err := template.New("").Funcs(template.FuncMap{"t": known.text}).
-		ParseFS(adminui.Files, "templates/layout.html", "templates/result.html")
+		ParseFS(adminui.Files, "templates/layout.html", "templates/result.html", "templates/session.html")
 	if err != nil {
 		return nil, fmt.Errorf("read the templates: %w", err)
 	}

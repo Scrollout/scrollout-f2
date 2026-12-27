@@ -49,7 +49,7 @@ func newProvider(t *testing.T) *provider {
 	p := &provider{key: key}
 	mux := http.NewServeMux()
 	write := func(w http.ResponseWriter, body any) {
-		p.calls.Add(1)
+		_ = p.calls.Add(1)
 		if p.away.Load() {
 			w.WriteHeader(http.StatusBadGateway)
 			return

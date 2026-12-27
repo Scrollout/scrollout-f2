@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { faultsOf } from "./lib/accessibility.ts";
-import { createAccount, createSecondTemporaryAccount, removeAccount } from "./lib/accounts.ts";
+import { createAccount, createSecondTemporaryAccount, provider, removeAccount } from "./lib/accounts.ts";
 import {
   adminUi,
   expectChangePage,
@@ -13,6 +13,7 @@ import {
   openNewDomain,
   resultOf,
   save,
+  saveAndWait,
   startLogin,
 } from "./lib/admin-ui.ts";
 import { apiToken, authorizationUrl, fillCode, fillPassword } from "./lib/login.ts";
@@ -136,6 +137,101 @@ test("a screen reader announces the new result (FR-014)", async ({ page }) => {
   });
   await expectResult(page, "applied", saved);
   await expect(resultOf(page)).toHaveAttribute("data-test", "same");
+});
+
+/** A session has one hour without activity. So the test gives the script a shorter time in the real answer. */
+async function setTimeLeft(page: Page, time: { secondsLeft: number; canExtend: boolean }): Promise<void> {
+  await page.route(`${adminUi}/session`, async (route) => {
+    if (route.request().method() !== "GET") {
+      await route.continue();
+      return;
+    }
+    const answer = await route.fetch();
+    const real: unknown = await answer.json();
+    expect(real).toEqual({ secondsLeft: expect.any(Number), canExtend: true });
+    await route.fulfill({ response: answer, json: time });
+  });
+}
+
+function sessionWarning(page: Page) {
+  return page.getByRole("alertdialog", { name: "Your session ends soon" });
+}
+
+/** WCAG 2.2.1: a warning at least 20 seconds before the end, one simple action, at least ten times. */
+test("a warning comes before the session ends, and one key extends it (FR-016, SC-009)", async ({ page }) => {
+  const { domain } = await withDomain();
+  await logInNewAdministrator(page);
+  // The warning comes 5 minutes before the end, so here 8 seconds after the start of the page.
+  const time = { secondsLeft: 308, canExtend: true };
+  await setTimeLeft(page, time);
+  await openDomain(page, domain);
+  const values = { "Next hop": "next-hop-2.f2.test:1025" } as const;
+  await field(page, "Next hop").fill(values["Next hop"]);
+  await expect(sessionWarning(page)).toBeHidden();
+  time.secondsLeft = 280;
+  await expect(sessionWarning(page)).toBeVisible({ timeout: 15_000 });
+  // The focus moves into the dialog, so a screen reader reads its title and its text.
+  await expect(page.getByRole("button", { name: "Stay logged in" })).toBeFocused();
+  await expect(sessionWarning(page)).toHaveAccessibleDescription(/without activity/u);
+  await check(page, "warning before the end of the session");
+
+  const extended = page.waitForResponse((answer) => answer.request().method() === "POST" && answer.url() === `${adminUi}/session`);
+  await page.keyboard.press("Enter");
+  expect(await (await extended).json()).toMatchObject({ canExtend: true });
+  await expect(sessionWarning(page)).toBeHidden();
+  // The person goes on at the same place, with the same values.
+  await expect(field(page, "Next hop")).toBeFocused();
+  await expect(field(page, "Next hop")).toHaveValue(values["Next hop"]);
+  await saveAndWait(page, domain, "applied");
+});
+
+test("each page with a session warns before its end (FR-016, SC-009)", async ({ page }) => {
+  const { api, domain } = await withDomain();
+  const [change] = await api.changes(domain);
+  await logInNewAdministrator(page);
+  await setTimeLeft(page, { secondsLeft: 280, canExtend: true });
+  const paths = ["/domains", "/domains/new", `/domains/${domain}`, `/domains/${domain}/changes/${change?.revision ?? 0}`, "/login", "/x"];
+  for (const path of paths) {
+    // oxlint-disable no-await-in-loop -- one page.
+    await page.goto(`${adminUi}${path}`);
+    await expect(sessionWarning(page), path).toBeVisible();
+    // Escape is the usual key to close a dialog. It extends the session too.
+    await page.keyboard.press("Escape");
+    await expect(sessionWarning(page), path).toBeHidden();
+    // oxlint-enable no-await-in-loop
+  }
+});
+
+test("a session that no action can extend also ends with a warning, and the values stay (FR-016, SC-009)", async ({ page }) => {
+  await logInNewAdministrator(page);
+  const time = { secondsLeft: 308, canExtend: false };
+  await setTimeLeft(page, time);
+  const domain = newDomain();
+  await openNewDomain(page, domain, valid.nextHop);
+  time.secondsLeft = 280;
+  const last = page.getByRole("alertdialog", { name: "You must log in again soon" });
+  await expect(last).toBeVisible({ timeout: 15_000 });
+  await check(page, "warning before the limit of 24 hours");
+  await page.keyboard.press("Enter");
+  await expect(last).toBeHidden();
+  await expect(field(page, "Next hop")).toHaveValue(valid.nextHop);
+
+  time.secondsLeft = 0;
+  const ended = page.getByRole("alertdialog", { name: "Your session has ended" });
+  await expect(ended).toBeVisible({ timeout: 30_000 });
+  await expect(ended.getByRole("link", { name: "Log in" })).toBeVisible();
+  await check(page, "end of the session");
+  // The person can still copy the values.
+  await expect(page.locator("#domain")).toHaveValue(domain);
+});
+
+/** WCAG 2.2.1 has an exception for a limit of more than 20 hours. */
+test("the login pages of the provider have no limit below 20 hours (FR-016, SC-009)", async () => {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- format of the administration API.
+  const realm = (await (await provider("")).json()) as Record<string, number>;
+  for (const limit of ["accessCodeLifespanLogin", "accessCodeLifespanUserAction"]) {
+    expect.soft(realm[limit], limit).toBeGreaterThan(20 * 60 * 60);
+  }
 });
 
 const callback = "http://127.0.0.1:1/callback";

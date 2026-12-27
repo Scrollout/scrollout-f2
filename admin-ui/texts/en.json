@@ -18,6 +18,16 @@
   "login.onlyHere": "You are logged out here. You can still be logged in at the login service. Close your browser to end that too.",
 
   "message.back": "Go to the list of domains",
+  "session.warningTitle": "Your session ends soon",
+  "session.warningText": "You are logged out after one hour without activity. Less than 5 minutes are left. Values that you did not save are then lost.",
+  "session.extend": "Stay logged in",
+  "session.notExtended": "The session is not extended. Try again.",
+  "session.lastWarningTitle": "You must log in again soon",
+  "session.lastWarningText": "A session ends after 24 hours, and nothing can extend it. Less than 5 minutes are left. Save your changes now.",
+  "session.close": "Close",
+  "session.endedTitle": "Your session has ended",
+  "session.endedText": "You cannot save the values on this page any more. If you need them, close this message and copy them. Then log in again.",
+
   "roleMissing.title": "Role missing",
   "roleMissing.text": "Your account does not have the role Administrator, so you cannot see or change anything here. Ask the person who manages your account for this role. Then log out and log in again.",
   "notFound.title": "Page not found",

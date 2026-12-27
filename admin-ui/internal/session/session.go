@@ -32,6 +32,9 @@ const (
 	idSize  = 32
 	// A token must not end on its way to the settings API.
 	renewBefore = 10 * time.Second
+	// The provider counts its own hour without activity from the last refresh, and does not see each use of a session.
+	// So its session can end earlier by this time.
+	providerDelay = time.Minute
 	// More than one call of the identity provider, and less than the time limit of the database.
 	openTime = 9 * time.Second
 )
@@ -48,12 +51,21 @@ type Tokens struct {
 	Refresh string    `json:"refresh"`
 	ID      string    `json:"id"`
 	Expires time.Time `json:"expires"`
+	// Received is the time when the provider gave these tokens.
+	Received time.Time `json:"received"`
 }
 
 // Session is an open login with a valid access token.
 type Session struct {
 	Account store.Account
 	Tokens  Tokens
+}
+
+// TimeLeft says when a session ends if nobody uses it.
+type TimeLeft struct {
+	Time time.Duration
+	// CanExtend is false if the limit of 24 hours comes first.
+	CanExtend bool
 }
 
 // Purpose says if a request extends the session.
@@ -141,7 +153,7 @@ func (s *Sessions) Open(ctx context.Context, id string, purpose Purpose) (Sessio
 			ended = reasonUnreadable
 			return store.Change{Remove: true}, nil //nolint:nilerr // The reason is in the log.
 		}
-		opened.Tokens, change.Tokens, err = s.renew(platform.WithAccount(ctx, found.Account.Subject), found, tokens)
+		opened.Tokens, change.Tokens, err = s.renew(platform.WithAccount(ctx, found.Account.Subject), found, tokens, purpose)
 		if errors.Is(err, ErrRefused) {
 			ended = ErrRefused.Error()
 			return store.Change{Remove: true}, nil
@@ -176,10 +188,28 @@ func (s *Sessions) AccountOf(ctx context.Context, id string) (store.Account, err
 	return account, err
 }
 
+// Left gives the time until the end of an open session, or ErrEnded. The question does not extend the session.
+func (s *Sessions) Left(ctx context.Context, id string) (TimeLeft, error) {
+	var left TimeLeft
+	err := s.store.UseSession(ctx, HashOf(id), func(found store.Session) (store.Change, error) {
+		if found.Expired {
+			return store.Change{}, ErrEnded
+		}
+		end := min(found.LeftInTotal, found.LeftWithoutActivity) - providerDelay
+		left = TimeLeft{Time: max(0, end), CanExtend: found.LeftInTotal > found.LeftWithoutActivity}
+		return store.Change{}, nil
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		return TimeLeft{}, ErrEnded
+	}
+	return left, err
+}
+
 // renew gives the tokens to use, and their encrypted form if they are new.
-func (s *Sessions) renew(ctx context.Context, found store.Session, old Tokens) (Tokens, []byte, error) {
+// A use also gets new tokens for the session of the provider: otherwise, that one could end while the person works.
+func (s *Sessions) renew(ctx context.Context, found store.Session, old Tokens, purpose Purpose) (Tokens, []byte, error) {
 	left := time.Until(old.Expires)
-	if left > renewBefore {
+	if left > renewBefore && (purpose == Watch || time.Since(old.Received) < providerDelay) {
 		return old, nil, nil
 	}
 	renewed, err := s.provider.Refresh(ctx, found.Account, old)

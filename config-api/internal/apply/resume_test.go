@@ -172,7 +172,7 @@ func TestACrashAtAnyStepLosesNoJobAndRepeatsNoEffect(t *testing.T) {
 		"failed":  {true, "failed cannotStoreRevision, failed baseRefused"},
 	} {
 		for _, deliver := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, delivered %t", name, deliver), func(t *testing.T) {
+			_ = t.Run(fmt.Sprintf("%s, delivered %t", name, deliver), func(t *testing.T) {
 				t.Parallel()
 				s := newSystem(t)
 				good := s.add(t, "good.example")
@@ -180,7 +180,7 @@ func TestACrashAtAnyStepLosesNoJobAndRepeatsNoEffect(t *testing.T) {
 				broken := true
 				for messages := 0; broken; messages++ {
 					// Each one is a test of its own, so its connections end with it.
-					t.Run(fmt.Sprintf("message %d", messages), func(t *testing.T) {
+					_ = t.Run(fmt.Sprintf("message %d", messages), func(t *testing.T) {
 						broken = s.crashOnce(t, good, messages, deliver, test.refuse, test.want)
 					})
 					if !broken && messages < 10 {

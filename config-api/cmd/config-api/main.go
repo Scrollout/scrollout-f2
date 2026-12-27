@@ -19,7 +19,7 @@ import (
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "config-api:", err)
+		_, _ = fmt.Fprintln(os.Stderr, "config-api:", err)
 		os.Exit(1)
 	}
 }

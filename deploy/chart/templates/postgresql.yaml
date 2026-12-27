@@ -86,6 +86,9 @@ spec:
             - postgres
             - -c
             - hba_file=/files/pg_hba.conf
+            # No own time in a line: Kubernetes writes one before each line, in the format of RFC 3339.
+            - -c
+            - "log_line_prefix=[%p] "
             - -c
             - ssl=on
             - -c

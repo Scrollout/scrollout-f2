@@ -30,6 +30,8 @@ linters:
 
     errcheck:
       check-type-assertions: true
+      # By default, a list of functions needs no check, e.g. fmt.Fprintln.
+      disable-default-exclusions: true
 
     exhaustive:
       check: [switch, mapliteral]

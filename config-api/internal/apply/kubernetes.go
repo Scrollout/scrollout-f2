@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/http"
 	"slices"
 	"time"
 
@@ -11,6 +12,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+
+	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
 )
 
 // Pods finds the mail servers in Kubernetes. The StatefulSet says how many there must be.
@@ -27,6 +30,20 @@ func NewPods(namespace, set, port string) (*Pods, error) {
 	if err != nil {
 		return nil, fmt.Errorf("account of this pod: %w", err)
 	}
+	return newPods(config, namespace, set, port)
+}
+
+// roundTrip is a function that sends requests.
+type roundTrip func(*http.Request) (*http.Response, error)
+
+// RoundTrip is for http.RoundTripper.
+func (send roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return send(r) }
+
+func newPods(config *rest.Config, namespace, set, port string) (*Pods, error) {
+	// Each call carries the trace of the change that caused it (W3C Trace Context).
+	config.Wrap(func(next http.RoundTripper) http.RoundTripper {
+		return roundTrip(func(r *http.Request) (*http.Response, error) { return next.RoundTrip(platform.PassTrace(r)) })
+	})
 	config.Timeout = 5 * time.Second
 	client, err := kubernetes.NewForConfig(config)
 	if err != nil {

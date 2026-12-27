@@ -26,7 +26,7 @@ const (
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "smtp-access:", err)
+		_, _ = fmt.Fprintln(os.Stderr, "smtp-access:", err)
 		os.Exit(1)
 	}
 }

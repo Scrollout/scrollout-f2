@@ -54,7 +54,7 @@ func (s *Server) Run(ctx context.Context) error {
 	defer open.Wait()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	context.AfterFunc(ctx, func() { _ = s.listener.Close() })
+	_ = context.AfterFunc(ctx, func() { _ = s.listener.Close() })
 	for {
 		connection, err := s.listener.Accept()
 		if ctx.Err() != nil {
@@ -75,7 +75,7 @@ func (s *Server) Run(ctx context.Context) error {
 func (s *Server) serve(ctx context.Context, connection net.Conn) {
 	stop := context.AfterFunc(ctx, func() { _ = connection.Close() })
 	defer func() {
-		stop()
+		_ = stop()
 		_ = connection.Close()
 	}()
 	reader := bufio.NewReaderSize(connection, 4<<10)

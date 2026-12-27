@@ -35,6 +35,9 @@ type Session struct {
 	// Encrypted.
 	Tokens  []byte
 	Expired bool
+	// The time until each limit. It is negative after the end.
+	LeftInTotal         time.Duration
+	LeftWithoutActivity time.Duration
 }
 
 // LoginAttempt is what the check of the provider's answer needs.

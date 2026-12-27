@@ -20,6 +20,8 @@ spec:
 ---
 {{ include "f2.adminRoute" (dict "context" . "name" "keycloak" "host" .Values.hosts.login "rules" (list (dict "service" "keycloak" "port" 8080))) }}
 ---
+{{ include "f2.proxyErrors" (dict "context" . "name" "keycloak" "format" "page") }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:

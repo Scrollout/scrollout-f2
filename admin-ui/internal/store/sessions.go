@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store/queries"
 )
@@ -52,6 +53,9 @@ func (s *Store) UseSession(ctx context.Context, id Hash, use func(Session) (Chan
 			Account: Account{row.AccountIssuer, row.AccountSubject, row.AccountName},
 			Tokens:  row.Tokens,
 			Expired: row.Expired,
+
+			LeftInTotal:         time.Duration(row.SecondsInTotal) * time.Second,
+			LeftWithoutActivity: time.Duration(row.SecondsWithoutActivity) * time.Second,
 		})
 		if err != nil {
 			return callerError{err}

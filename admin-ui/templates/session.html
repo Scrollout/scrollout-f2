@@ -1,0 +1,18 @@
+{{define "session"}}
+  <dialog class="dialog" id="session-warning" role="alertdialog" aria-labelledby="session-warning-title" aria-describedby="session-warning-text">
+    <h2 id="session-warning-title">{{t "session.warningTitle"}}</h2>
+    <p id="session-warning-text">{{t "session.warningText"}}</p>
+    <p class="error" role="alert" hidden>{{t "session.notExtended"}}</p>
+    <button class="button" type="button" autofocus>{{t "session.extend"}}</button>
+  </dialog>
+  <dialog class="dialog" id="session-last-warning" role="alertdialog" aria-labelledby="session-last-warning-title" aria-describedby="session-last-warning-text">
+    <h2 id="session-last-warning-title">{{t "session.lastWarningTitle"}}</h2>
+    <p id="session-last-warning-text">{{t "session.lastWarningText"}}</p>
+    <form method="dialog"><button class="button" type="submit" autofocus>{{t "session.close"}}</button></form>
+  </dialog>
+  <dialog class="dialog" id="session-ended" role="alertdialog" aria-labelledby="session-ended-title" aria-describedby="session-ended-text">
+    <h2 id="session-ended-title">{{t "session.endedTitle"}}</h2>
+    <p id="session-ended-text">{{t "session.endedText"}}</p>
+    <form method="dialog"><button class="button" type="submit" autofocus>{{t "session.close"}}</button> <a href="/login">{{t "login.title"}}</a></form>
+  </dialog>
+{{- end}}

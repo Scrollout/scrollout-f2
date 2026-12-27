@@ -61,6 +61,8 @@ spec:
               route: "%ROUTE_NAME%"
               traceparent: "%REQ(TRACEPARENT)%"
               requestId: "%REQ(X-REQUEST-ID)%"
+              # The ID of an error before a route.
+              errorId: "%RESP(X-REQUEST-ID)%"
   {{- end }}
 {{- end }}
 ---
@@ -103,6 +105,56 @@ spec:
     ecdhCurves: [X25519MLKEM768, X25519, P-256]
   # By default, the proxy redirects `/domains/a%2Fb` to `/domains/a/b`. The settings API must see and refuse such a name.
   path: { escapedSlashesAction: KeepUnchanged }
-  # A client cannot choose its own address or request ID: the proxy removes these headers, then sets them itself.
   headers:
-    earlyRequestHeaders: { remove: [X-Forwarded-For, X-Real-IP, Forwarded, X-Request-Id] }
+    # Each program behind the proxy has a higher limit. So only the proxy refuses such a request.
+    maxRequestHeaderLimit: 16Ki
+    # A client cannot choose its own address or request ID: the proxy removes these headers, then sets them itself.
+    # Expect: the HTTP server of Go answers an unknown value itself, without the format of the settings API.
+    earlyRequestHeaders: { remove: [X-Forwarded-For, X-Real-IP, Forwarded, X-Request-Id, Expect] }
+---
+# The errors before a route: the proxy cannot read the request, so it does not know the host. Each one is a `Problem` (RFC 9457).
+# The other policies of the proxy have no setting for them.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyPatchPolicy
+metadata:
+  name: admin-early-errors
+  labels: {{- $labels | nindent 4 }}
+spec:
+  targetRef: { group: gateway.networking.k8s.io, kind: Gateway, name: admin }
+  type: JSONPatch
+  jsonPatches:
+    - type: type.googleapis.com/envoy.config.listener.v3.Listener
+      name: {{ .Release.Namespace }}/admin/https
+      operation:
+        op: add
+        path: /filter_chains/0/filters/0/typed_config/local_reply_config
+        value:
+          mappers:
+            {{- $errors := list
+              (dict "from" 431 "to" 431 "type" "too-large" "title" "The headers are too large")
+              (dict "from" 404 "to" 404 "type" "not-found" "title" "This host does not exist")
+              (dict "from" 400 "to" 499 "type" "malformed" "title" "The request is not correct") }}
+            {{- range $errors }}
+            - filter:
+                and_filter:
+                  filters:
+                    - status_code_filter: { comparison: { op: GE, value: { default_value: {{ .from }}, runtime_key: f2.not-used } } }
+                    - status_code_filter: { comparison: { op: LE, value: { default_value: {{ .to }}, runtime_key: f2.not-used } } }
+                    # The errors of a request with a route are in `responseOverride` of the route.
+                    - extension_filter:
+                        name: envoy.access_loggers.extension_filters.cel
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.access_loggers.filters.cel.v3.ExpressionFilter
+                          expression: "!has(xds.route_name)"
+              headers_to_add:
+                - header: { key: X-Request-Id, value: "%UNIQUE_ID%" }
+                  append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                {{- range include "f2.errorHeaders" "problem" | fromYamlArray }}
+                - header: { key: {{ .name }}, value: {{ .value }} }
+                  append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                {{- end }}
+              body_format_override:
+                content_type: application/problem+json
+                text_format_source:
+                  inline_string: {{ include "f2.problem" (merge (dict "status" "%RESPONSE_CODE%" "id" "RESP(X-REQUEST-ID)") .) | quote }}
+            {{- end }}

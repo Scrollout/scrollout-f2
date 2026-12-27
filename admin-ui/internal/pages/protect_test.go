@@ -33,7 +33,7 @@ func TestOnlyTheAdminUIChangesSomething(t *testing.T) {
 		"address that a person typed":      {"GET", nil, true},
 	}
 	for name, test := range tests {
-		t.Run(name, func(t *testing.T) {
+		_ = t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var log bytes.Buffer
 			called := false
