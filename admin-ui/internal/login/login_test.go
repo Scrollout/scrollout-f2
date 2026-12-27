@@ -415,3 +415,29 @@ func TestAFaultOfTheLogoutNamesTheSender(t *testing.T) {
 	equal(t, "address", redirect(t, answer), "/login?reason="+string(login.ReasonOnlyHere))
 	s.event(t, "no logout at the identity provider", map[string]string{"sourceAddress": "192.0.2.7", "account": "7"})
 }
+
+func TestCallsOfTheProviderCarryTheTrace(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	const id, state = "0af7651916cd43dd8448eb211c80319c", "a=1,b=2"
+	in := http.Header{"Traceparent": {"00-" + id + "-b7ad6b7169203331-01"}, "Tracestate": {state}}
+	ctx := platform.WithTrace(t.Context(), platform.TraceFromHeader(in))
+	_, err := s.client.Refresh(ctx, store.Account{}, session.Tokens{Refresh: "unknown"})
+	if !errors.Is(err, session.ErrRefused) {
+		t.Errorf("Refresh = %v", err)
+	}
+	for _, path := range []string{"/.well-known/openid-configuration", "/token"} {
+		got := s.provider.Header(path, "Traceparent")
+		if !strings.HasPrefix(got, "00-"+id+"-") || strings.Contains(got, "b7ad6b7169203331") {
+			t.Errorf("%s got the traceparent %q, want the same trace with an own span", path, got)
+		}
+		equal(t, path+", tracestate", s.provider.Header(path, "Tracestate"), state)
+	}
+
+	// The keys are loaded later, also for other requests. So this call has its own trace.
+	s.logIn(t)
+	got := s.provider.Header("/keys", "Traceparent")
+	if len(got) != len(in.Get("Traceparent")) || strings.Contains(got, id) {
+		t.Errorf("the keys got the traceparent %q", got)
+	}
+}

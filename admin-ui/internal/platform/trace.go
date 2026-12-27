@@ -60,6 +60,17 @@ func (t Trace) SetHeader(header http.Header) {
 	}
 }
 
+// PassTrace gives a copy of a request to another service, with the trace of its context. Without one, it starts a new trace.
+func PassTrace(r *http.Request) *http.Request {
+	trace, found := TraceFrom(r.Context())
+	if !found {
+		trace = NewTrace()
+	}
+	r = r.Clone(r.Context())
+	trace.SetHeader(r.Header)
+	return r
+}
+
 // Version, trace ID, parent ID and flags. A later version can add fields after the flags.
 var parentFormat = regexp.MustCompile(`^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})(-.*)?$`)
 

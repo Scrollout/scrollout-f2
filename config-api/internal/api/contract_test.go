@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,6 +38,8 @@ type provider struct {
 	key    *rsa.PrivateKey
 	away   atomic.Bool
 	calls  atomic.Int32
+	// The headers of the last request for each path.
+	headers sync.Map
 }
 
 func newProvider(t *testing.T) *provider {
@@ -62,9 +65,25 @@ func newProvider(t *testing.T) *provider {
 	mux.HandleFunc("GET /keys", func(w http.ResponseWriter, _ *http.Request) {
 		write(w, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: key.Public(), KeyID: "1", Algorithm: "RS256", Use: "sig"}}})
 	})
-	p.server = httptest.NewServer(mux)
+	p.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p.headers.Store(r.URL.Path, r.Header.Clone())
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(p.server.Close)
 	return p
+}
+
+// trace gives the trace ID and the state that the last request for a path carried.
+func (p *provider) trace(t *testing.T, path string) (id, state string) {
+	t.Helper()
+	found, _ := p.headers.Load(path)
+	header, _ := found.(http.Header)
+	parts := strings.Split(header.Get("Traceparent"), "-")
+	if len(parts) != 4 || len(parts[1]) != 32 {
+		t.Errorf("%s got the traceparent %q", path, header.Get("Traceparent"))
+		return "", ""
+	}
+	return parts[1], header.Get("Tracestate")
 }
 
 func sign(t *testing.T, algorithm jose.SignatureAlgorithm, key any, claims map[string]any) string {

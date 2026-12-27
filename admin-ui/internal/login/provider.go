@@ -13,6 +13,7 @@ import (
 	"github.com/sony/gobreaker/v2"
 	"golang.org/x/oauth2"
 
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 )
@@ -71,7 +72,7 @@ func newBreaker() *breaker {
 
 func (b *breaker) RoundTrip(r *http.Request) (*http.Response, error) {
 	response, err := b.circuit.Execute(func() (*http.Response, error) {
-		response, err := http.DefaultTransport.RoundTrip(r)
+		response, err := http.DefaultTransport.RoundTrip(platform.PassTrace(r))
 		if err == nil && response.StatusCode >= http.StatusInternalServerError {
 			err = errServerFault
 		}

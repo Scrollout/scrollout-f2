@@ -60,6 +60,7 @@ spec:
               sourceAddress: "%DOWNSTREAM_DIRECT_REMOTE_ADDRESS_WITHOUT_PORT%"
               route: "%ROUTE_NAME%"
               traceparent: "%REQ(TRACEPARENT)%"
+              requestId: "%REQ(X-REQUEST-ID)%"
   {{- end }}
 {{- end }}
 ---
@@ -102,6 +103,6 @@ spec:
     ecdhCurves: [X25519MLKEM768, X25519, P-256]
   # By default, the proxy redirects `/domains/a%2Fb` to `/domains/a/b`. The settings API must see and refuse such a name.
   path: { escapedSlashesAction: KeepUnchanged }
-  # A client cannot choose its own address: the proxy removes this header, then sets it itself.
+  # A client cannot choose its own address or request ID: the proxy removes these headers, then sets them itself.
   headers:
-    earlyRequestHeaders: { remove: [X-Forwarded-For, X-Real-IP, Forwarded] }
+    earlyRequestHeaders: { remove: [X-Forwarded-For, X-Real-IP, Forwarded, X-Request-Id] }

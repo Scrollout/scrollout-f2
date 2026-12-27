@@ -95,6 +95,37 @@ spec:
 {{- $changes := dict "service" "config-write" "port" 8080 }}
 {{ include "f2.adminRoute" (dict "context" . "name" "settings-api" "host" .Values.hosts.api "rules" (list $reads $changes)) }}
 ---
+# The proxy answers itself while a part is away. Its errors have the format of the settings API too (RFC 9457).
+# `instance` finds the entry in the log of the proxy.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: settings-api
+  labels: {{- $labels | nindent 4 }}
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, name: settings-api }]
+  responseOverride:
+    # Local: the errors of config-api itself stay as they are.
+    {{- $errors := list
+      (dict "start" 400 "status" 400 "type" "malformed" "title" "The request is not correct")
+      (dict "start" 500 "status" 503 "type" "unavailable" "title" "Try again later") }}
+    {{- range $errors }}
+    - source: Local
+      match: { statusCodes: [{ type: Range, range: { start: {{ .start }}, end: {{ add .start 99 }} } }] }
+      response:
+        statusCode: {{ .status }}
+        contentType: application/problem+json
+        header:
+          # This answer does not get the headers of the route.
+          set:
+            - { name: Strict-Transport-Security, value: max-age=31536000; includeSubDomains }
+            - { name: Cache-Control, value: no-store }
+            - { name: X-Content-Type-Options, value: nosniff }
+        body:
+          type: Inline
+          inline: '{"type":"/problems/{{ .type }}","title":"{{ .title }}","status":{{ .status }},"instance":"urn:uuid:%REQ(X-REQUEST-ID)%"}'
+    {{- end }}
+---
 # The worker reads how many mail servers there must be, and where they are. It has no other right.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

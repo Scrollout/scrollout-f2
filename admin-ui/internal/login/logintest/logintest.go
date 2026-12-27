@@ -41,6 +41,8 @@ type Provider struct {
 	claims map[string]any
 	// Requests to the token endpoint.
 	calls atomic.Int32
+	// The headers of the last request for each path.
+	headers sync.Map
 }
 
 type grant struct {
@@ -71,6 +73,7 @@ func New(t *testing.T) *Provider {
 	})
 	mux.HandleFunc("POST /token", p.token)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p.headers.Store(r.URL.Path, r.Header.Clone())
 		if p.Away.Load() {
 			w.WriteHeader(http.StatusBadGateway)
 			return
@@ -87,6 +90,13 @@ func (p *Provider) Claim(name string, value any) {
 	p.mutex.Lock()
 	defer p.mutex.Unlock()
 	p.claims[name] = value
+}
+
+// Header gives a header of the last request for a path.
+func (p *Provider) Header(path, name string) string {
+	found, _ := p.headers.Load(path)
+	header, _ := found.(http.Header)
+	return header.Get(name)
 }
 
 // Calls counts the requests for tokens.

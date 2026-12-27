@@ -27,6 +27,13 @@ export async function logLines(part: Part): Promise<LogLine[]> {
   return (await textLines(part)).flatMap((line) => parse(line));
 }
 
+/** The lines of the admin proxy in the last minutes, one for each request. */
+export async function proxyLines(): Promise<LogLine[]> {
+  const admin = "gateway.envoyproxy.io/owning-gateway-name=admin";
+  const place = ["--namespace", "envoy-gateway-system", "--selector", admin, "--container", "envoy"];
+  return (await kubectl(["logs", ...place, "--tail=-1", "--since=5m"])).split("\n").flatMap((line) => parse(line));
+}
+
 /** The contract names the event of a line, but not its key. So this looks at each value. */
 export function isEvent(line: LogLine, event: string): boolean {
   return Object.values(line).includes(event);

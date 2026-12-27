@@ -1,6 +1,8 @@
 package api_test
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
 	"fmt"
 	"net/http"
 	"strings"
@@ -190,6 +192,31 @@ func TestProviderIsAway(t *testing.T) {
 	expect(t, "the provider is back", s.as(t, get("/domains")), http.StatusOK, "")
 	s.provider.away.Store(true)
 	expect(t, "known keys", s.as(t, get("/domains")), http.StatusOK, "")
+}
+
+func TestCallsOfTheProviderCarryTheTrace(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	const first, second = "0af7651916cd43dd8448eb211c80319c", "4bf92f3577b34da6a3ce929d0e0e4736"
+	sent := get("/domains")
+	sent.header = map[string]string{"Traceparent": "00-" + first + "-b7ad6b7169203331-01", "Tracestate": "a=1,b=2"}
+	expect(t, "first request", s.as(t, sent), http.StatusOK, "")
+	id, state := s.provider.trace(t, "/.well-known/openid-configuration")
+	equal(t, "trace of the settings of the provider", id+" "+state, first+" a=1,b=2")
+
+	// An unknown key makes the library load the keys again. It must not use the trace of the first request.
+	other, err := rsa.GenerateKey(rand.Reader, 2048)
+	noError(t, err)
+	sent.header = map[string]string{
+		"Traceparent":   "00-" + second + "-b7ad6b7169203331-01",
+		"Authorization": "Bearer " + sign(t, jose.RS256, other, s.provider.claims(nil)),
+	}
+	loads := s.provider.calls.Load()
+	expect(t, "unknown key", s.settings.send(t, sent), http.StatusUnauthorized, "unauthenticated")
+	equal(t, "new loads of the keys", s.provider.calls.Load()-loads, int32(1))
+	if id, _ := s.provider.trace(t, "/keys"); id == first {
+		t.Error("the keys have the trace of an old request")
+	}
 }
 
 func TestStoreIsAway(t *testing.T) {
