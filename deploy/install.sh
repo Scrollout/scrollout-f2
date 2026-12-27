@@ -112,12 +112,21 @@ say "All parts are ready"
 
 value() { helm --namespace "${namespace}" get values f2 --all --output json | jq --raw-output "$1"; }
 
-# Keycloak has the account until a person deletes it.
+# Keycloak has the account until a person deletes it. Its own tool tries to log in with it, through the API of Keycloak.
+# The password stays in the container, and no list of processes shows it: the tool reads it from its environment.
 temporary_account_exists() {
-  local found
-  found=$(kubectl --namespace "${namespace}" exec postgresql-0 --container postgresql -- psql -qAt keycloak --command \
-    "select 1 from user_entity u join realm r on r.id = u.realm_id where r.name = 'master' and u.username = 'temporary-admin'")
-  [[ ${found} == 1 ]]
+  local answer
+  # The variables have their values only in the container.
+  # shellcheck disable=SC2016
+  if answer=$(kubectl --namespace "${namespace}" exec deploy/keycloak -- sh -c '
+    export KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" KC_OPTS="-Xmx64m -XX:+UseSerialGC"
+    exec /opt/keycloak/bin/kcadm.sh get realms/master --fields realm --no-config \
+      --server http://localhost:8080 --realm master --user "$KC_BOOTSTRAP_ADMIN_USERNAME"' 2>&1); then
+    return 0
+  fi
+  if [[ ${answer} == *invalid_grant* ]]; then return 1; fi
+  echo "Keycloak does not say if its temporary account exists: ${answer}" >&2
+  exit 1
 }
 
 echo

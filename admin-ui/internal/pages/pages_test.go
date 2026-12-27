@@ -102,6 +102,7 @@ func newSystem(t *testing.T) *system {
 		api:      &settingsAPI{answers: map[string]answer{"GET /users/me": {http.StatusOK, `{"name":"A Person","roles":["Administrator"]}`}}},
 		provider: logintest.New(t), database: storetest.New(t), log: &bytes.Buffer{},
 	}
+	t.Cleanup(func() { sendersAreKnown(t, s.log) })
 	server := httptest.NewServer(s.api)
 	t.Cleanup(server.Close)
 	logger := platform.NewLogger(s.log, "admin-ui", slog.LevelInfo)
@@ -110,13 +111,26 @@ func newSystem(t *testing.T) *system {
 	sessions, err := session.New(logger, data, provider, bytes.Repeat([]byte{7}, 32))
 	noError(t, err)
 	s.sessions = sessions
-	s.handler, err = pages.New(pages.Parts{
+	handler, err := pages.New(pages.Parts{
 		Logger: logger, Sessions: sessions, Login: login.New(logger, data, sessions, provider),
 		API: apiclient.New(server.URL), Issuer: s.provider.Issuer,
 	})
 	noError(t, err)
+	s.handler = platform.Observe(logger, handler)
 	s.logIn(t, time.Hour)
 	return s
+}
+
+// sendersAreKnown checks each warning and error of a request.
+func sendersAreKnown(t *testing.T, log *bytes.Buffer) {
+	t.Helper()
+	for text := range strings.Lines(log.String()) {
+		var line map[string]any
+		noError(t, json.Unmarshal([]byte(text), &line))
+		if (line["level"] == "WARN" || line["level"] == "ERROR") && line["sourceAddress"] == nil {
+			t.Errorf("the entry does not name the sender: %s", text)
+		}
+	}
 }
 
 func (s *system) logIn(t *testing.T, lifetime time.Duration) {
@@ -262,18 +276,25 @@ func TestAPartDoesNotAnswer(t *testing.T) {
 	s := newSystem(t)
 	s.api.set("GET /domains", http.StatusServiceUnavailable, problem("unavailable", 503))
 	s.get("/domains").has(t, "settings API", http.StatusServiceUnavailable, "Try again", "Log out", "!<table")
+	equal(t, "entries that name the account", strings.Count(s.log.String(), `"account":"7"`), 1)
 
 	s.logIn(t, -time.Second)
 	s.provider.Away.Store(true)
 	s.get("/domains/new").has(t, "identity provider", http.StatusServiceUnavailable, "The login service does not answer. Try again later.", "A Person", "Log out")
 	s.post("/domains/new", url.Values{"domain": {"a.example"}}).has(t, "save", http.StatusServiceUnavailable, "The login service does not answer.", "A Person", "Log out")
 	equal(t, "changes", len(s.api.changes()), 0)
+	equal(t, "entries that name the account", strings.Count(s.log.String(), `"account":"7"`), 3)
 	// The session stays.
 	s.provider.Away.Store(false)
 	s.get("/domains/new").has(t, "after that", http.StatusOK, "<form")
 
 	noError(t, s.database.Drop(t.Context()))
-	s.get("/domains").has(t, "database", http.StatusServiceUnavailable, "Try again")
+	for range 6 {
+		s.get("/domains").has(t, "database", http.StatusServiceUnavailable, "Try again")
+	}
+	if !strings.Contains(s.log.String(), "circuit breaker is open") {
+		t.Error("the circuit breaker did not open")
+	}
 }
 
 func TestList(t *testing.T) {
@@ -389,6 +410,28 @@ func TestASaveThatFails(t *testing.T) {
 	s.logIn(t, time.Hour)
 	large := form("a.example", strings.Repeat("a", 20000), "5", "")
 	s.post("/domains/new", large).has(t, "large form", http.StatusRequestEntityTooLarge, "Log out")
+}
+
+// The first call of a save asks for the role. Without its answer, the form stays with all entered values (contract, table "Form").
+func TestASaveWithoutTheAnswerAboutTheRole(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.api.set("GET /domains/a.example", http.StatusOK, oneDomain)
+	s.api.set("GET /users/me", http.StatusServiceUnavailable, problem("unavailable", 503))
+	const notSaved = "The change was not saved. Try again."
+	added := s.post("/domains/new", form("b.example", "entered.b.example", "1", ""))
+	added.has(t, "new domain", http.StatusServiceUnavailable, notSaved, `action="/domains/new"`, `value="b.example"`,
+		`value="entered.b.example"`, "!readonly", "Log out")
+	added.hasLevels(t, "new domain", "1")
+	changed := s.post("/domains/a.example", form("a.example", "entered.a.example", "1", `"5"`))
+	changed.has(t, "existing domain", http.StatusServiceUnavailable, notSaved, `action="/domains/a.example"`, "readonly",
+		`value="entered.a.example"`, `name="etag" value="&#34;5&#34;"`, "!mail.a.example")
+	changed.hasLevels(t, "existing domain", "1")
+	equal(t, "changes", len(s.api.changes()), 0)
+	s.get("/domains/a.example").has(t, "a page without entered values", http.StatusServiceUnavailable, "Try again", "!<input", "!mail.a.example")
+
+	s.api.set("GET /users/me", http.StatusUnauthorized, problem("unauthenticated", 401))
+	equal(t, "ended session", s.post("/domains/new", form("b.example", "x", "1", "")).location, "/login?reason=session-ended")
 }
 
 // The page shows the current values next to the entered ones, and the next save uses the new version (FR-022).

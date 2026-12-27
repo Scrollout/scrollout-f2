@@ -200,6 +200,14 @@ func TestStoreIsAway(t *testing.T) {
 		expect(t, sent.method+" "+sent.path, s.as(t, sent), http.StatusServiceUnavailable, "unavailable")
 	}
 	expect(t, "published list", s.published.send(t, get("/publishedRevisions")), http.StatusServiceUnavailable, "unavailable")
+	equal(t, "entries that name the account", strings.Count(s.log.String(), `"account":"7"`), 4)
+	// The circuit breaker opens, and the answer stays the same.
+	for range 6 {
+		expect(t, "circuit breaker", s.as(t, get("/domains")), http.StatusServiceUnavailable, "unavailable")
+	}
+	if !strings.Contains(s.log.String(), "circuit breaker is open") {
+		t.Error("the circuit breaker did not open")
+	}
 }
 
 func TestPublishedRevisions(t *testing.T) {

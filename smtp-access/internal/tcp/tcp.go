@@ -79,8 +79,9 @@ func (s *Server) serve(ctx context.Context, connection net.Conn) {
 		_ = connection.Close()
 	}()
 	reader := bufio.NewReaderSize(connection, 4<<10)
+	caller := platform.HostOf(connection.RemoteAddr().String())
 	for {
-		request := platform.WithTrace(ctx, platform.NewTrace())
+		request := platform.WithSender(platform.WithTrace(ctx, platform.NewTrace()), caller)
 		err := s.next(request, connection, reader)
 		if errors.Is(err, io.EOF) || ctx.Err() != nil {
 			return

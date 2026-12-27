@@ -92,6 +92,7 @@ func (l *Login) Callback(w http.ResponseWriter, r *http.Request) {
 		redirect(w, r, Address(reasonOf(err)))
 		return
 	}
+	r = r.WithContext(platform.WithAccount(r.Context(), account.Subject))
 	l.endOld(r)
 	session.SetCookie(w, id)
 	l.logEvent(r, slog.LevelInfo, platform.EventLogin, account, "success", "")
@@ -180,6 +181,7 @@ func (l *Login) Logout(w http.ResponseWriter, r *http.Request) {
 		redirect(w, r, Address(ReasonUnavailable))
 		return
 	}
+	r = r.WithContext(platform.WithAccount(r.Context(), ended.Account.Subject))
 	session.DeleteCookie(w)
 	l.logEvent(r, slog.LevelInfo, platform.EventLogout, ended.Account, "", "requested by the person")
 	target, err := l.provider.logoutAddress(r.Context(), ended.Tokens.ID)

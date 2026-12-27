@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -232,5 +234,46 @@ func TestServiceNeedsAFreePort(t *testing.T) {
 	service.Serve(address, http.NotFoundHandler())
 	if err := service.Run(t.Context()); err == nil {
 		t.Error("two servers use one port")
+	}
+}
+
+// Each error entry of a request says who sent it. Other entries stay short.
+func TestAnErrorEntryNamesTheSender(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	logger := NewLogger(&out, "test", slog.LevelInfo)
+	handler := Observe(logger, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		logger.InfoContext(r.Context(), "info")
+		logger.WarnContext(r.Context(), "unknown person")
+		known := WithAccount(r.Context(), "7")
+		logger.ErrorContext(known, "known person")
+		logger.WarnContext(known, "own value", slog.String("sourceAddress", "x"), slog.String("account", "8"))
+	}))
+	for _, forwarded := range []string{"", "192.0.2.6, 192.0.2.7"} {
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)
+		request.RemoteAddr = "192.0.2.1:1234"
+		if forwarded != "" {
+			request.Header.Set("X-Forwarded-For", forwarded)
+		}
+		handler.ServeHTTP(httptest.NewRecorder(), request)
+	}
+	logger.WarnContext(t.Context(), "no request")
+	var got []string
+	for text := range strings.Lines(out.String()) {
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(text), &entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry["msg"] != "request answered" {
+			got = append(got, fmt.Sprint(entry["msg"], " ", entry["sourceAddress"], " ", entry["account"], " ", strings.Count(text, "sourceAddress")))
+		}
+	}
+	want := []string{
+		"info <nil> <nil> 0", "unknown person 192.0.2.1 <nil> 1", "known person 192.0.2.1 7 1", "own value x 8 1",
+		"info <nil> <nil> 0", "unknown person 192.0.2.7 <nil> 1", "known person 192.0.2.7 7 1", "own value x 8 1",
+		"no request <nil> <nil> 0",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got the entries %q, want %q", got, want)
 	}
 }

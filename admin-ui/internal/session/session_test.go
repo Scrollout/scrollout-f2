@@ -286,3 +286,22 @@ func TestTheKeyHas256Bits(t *testing.T) {
 		t.Error("got no error for a short key")
 	}
 }
+
+// A warning says who sent the request, also if the session names the person only later.
+func TestWarningsNameTheSender(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	ctx := platform.WithSender(t.Context(), "192.0.2.7")
+	s.provider.fault = errors.New("no answer")
+	_, err := s.sessions.Open(ctx, s.start(t, tokens("a", 5*time.Second)), session.Use)
+	noError(t, err)
+	// The tokens of another key are not readable.
+	other, err := session.New(slog.New(slog.DiscardHandler), s.store, s.provider, bytes.Repeat([]byte{8}, 32))
+	noError(t, err)
+	id, err := other.Start(t.Context(), person, tokens("b", time.Hour))
+	noError(t, err)
+	_, err = s.sessions.End(ctx, id)
+	noError(t, err)
+	equal(t, "warnings", strings.Count(s.log.String(), `"level":"WARN"`), 2)
+	equal(t, "warnings with the sender", strings.Count(s.log.String(), `"sourceAddress":"192.0.2.7","account":"7"`), 2)
+}

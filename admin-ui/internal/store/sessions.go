@@ -54,7 +54,7 @@ func (s *Store) UseSession(ctx context.Context, id Hash, use func(Session) (Chan
 			Expired: row.Expired,
 		})
 		if err != nil {
-			return err
+			return callerError{err}
 		}
 		return store(ctx, q, id, change)
 	})

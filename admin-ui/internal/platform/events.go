@@ -3,7 +3,6 @@ package platform
 import (
 	"log/slog"
 	"net/http"
-	"strings"
 )
 
 // Event is the name of a security event in the log.
@@ -27,10 +26,4 @@ func LogEvent(r *http.Request, logger *slog.Logger, level slog.Level, event Even
 		}
 	}
 	logger.LogAttrs(r.Context(), level, string(event), append(known, slog.String("sourceAddress", SourceAddress(r)))...)
-}
-
-// SourceAddress is the last entry of X-Forwarded-For. Only the admin proxy reaches this port, and it sets the header itself.
-func SourceAddress(r *http.Request) string {
-	forwarded := r.Header.Get("X-Forwarded-For")
-	return strings.TrimSpace(forwarded[strings.LastIndex(forwarded, ",")+1:])
 }

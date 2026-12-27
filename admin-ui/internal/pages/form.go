@@ -125,7 +125,6 @@ func (p *Pages) add(v visit) {
 	if !valid {
 		return
 	}
-	form.Action, form.IsNew, form.Domain = "/domains/new", true, v.r.PostFormValue("domain")
 	change, err := p.api.AddDomain(v.r.Context(), v.token, form.Domain, form.values())
 	p.afterSave(v, form, change, err)
 }
@@ -136,10 +135,15 @@ func (p *Pages) change(v visit) {
 	if !valid {
 		return
 	}
-	form.Domain = v.r.PathValue("domain")
-	form.Action = domainAddress(form.Domain)
 	change, err := p.api.ChangeDomain(v.r.Context(), v.token, form.Domain, form.ETag, form.values())
 	p.afterSave(v, form, change, err)
+}
+
+// keepForm answers a save if the settings API gives no role. It shows only values that the person entered.
+func (p *Pages) keepForm(v visit, err error) {
+	if form, valid := p.readForm(v); valid {
+		p.notSaved(v, form, err)
+	}
 }
 
 // readForm answers itself if the form is not readable. It checks no value, because the API does this (FR-017).
@@ -153,9 +157,15 @@ func (p *Pages) readForm(v visit) (formView, bool) {
 		}
 		return formView{}, false
 	}
-	return formView{
+	form := formView{
 		NextHop: v.r.PostFormValue("nextHop"), SpamLevel: v.r.PostFormValue("spamLevel"), ETag: v.r.PostFormValue("etag"),
-	}, true
+	}
+	if form.Domain = v.r.PathValue("domain"); form.Domain != "" {
+		form.Action = domainAddress(form.Domain)
+	} else {
+		form.Action, form.IsNew, form.Domain = "/domains/new", true, v.r.PostFormValue("domain")
+	}
+	return form, true
 }
 
 // values are for the API. A level that is no number becomes 0, and the API refuses it.

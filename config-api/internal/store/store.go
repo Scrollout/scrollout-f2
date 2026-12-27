@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/sony/gobreaker/v2"
 
 	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store/queries"
@@ -27,6 +28,9 @@ var (
 
 // IsUnavailable reports that the same request can work later: PostgreSQL does not answer, or the tables do not exist yet.
 func IsUnavailable(err error) bool {
+	if errors.Is(err, gobreaker.ErrOpenState) || errors.Is(err, gobreaker.ErrTooManyRequests) {
+		return true
+	}
 	if _, found := errors.AsType[*pgconn.ConnectError](err); found || pgconn.Timeout(err) {
 		return true
 	}
@@ -42,6 +46,7 @@ func IsUnavailable(err error) bool {
 type Store struct {
 	pool    *pgxpool.Pool
 	queries *queries.Queries
+	breaker *gobreaker.CircuitBreaker[struct{}]
 }
 
 // Open prepares the pool. It does not wait for PostgreSQL, so a service can start before it.
@@ -62,7 +67,7 @@ func Open(ctx context.Context, address string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("prepare the connection pool: %w", err)
 	}
-	return &Store{pool: pool, queries: queries.New(pool)}, nil
+	return &Store{pool: pool, queries: queries.New(pool), breaker: newBreaker()}, nil
 }
 
 // Close ends all connections.
@@ -70,8 +75,10 @@ func (s *Store) Close() { s.pool.Close() }
 
 // transaction runs the function and keeps its writes only if it returns no error.
 func (s *Store) transaction(ctx context.Context, options pgx.TxOptions, work func(*queries.Queries) error) error {
-	return pgx.BeginTxFunc(ctx, s.pool, options, func(tx pgx.Tx) error {
-		return work(s.queries.WithTx(tx))
+	return s.ask(func() error {
+		return pgx.BeginTxFunc(ctx, s.pool, options, func(tx pgx.Tx) error {
+			return work(s.queries.WithTx(tx))
+		})
 	})
 }
 

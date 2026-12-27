@@ -52,9 +52,9 @@ func New(parts Parts) (http.Handler, error) {
 	mux.HandleFunc("POST /logout", parts.Login.Logout)
 	mux.HandleFunc("GET /domains", p.open(session.Use, p.list))
 	mux.HandleFunc("GET /domains/new", p.open(session.Use, p.newForm))
-	mux.HandleFunc("POST /domains/new", p.open(session.Use, p.add))
+	mux.HandleFunc("POST /domains/new", p.openOr(session.Use, p.keepForm, p.add))
 	mux.HandleFunc("GET /domains/{domain}", p.open(session.Use, p.changeForm))
-	mux.HandleFunc("POST /domains/{domain}", p.open(session.Use, p.change))
+	mux.HandleFunc("POST /domains/{domain}", p.openOr(session.Use, p.keepForm, p.change))
 	mux.HandleFunc("GET /domains/{domain}/changes/{revision}", p.open(session.Use, p.changePage))
 	mux.HandleFunc("GET /domains/{domain}/changes/{revision}/result", p.open(session.Watch, p.result))
 	mux.HandleFunc("GET /domains/{domain}/changes/{revision}/form", p.open(session.Watch, p.changedForm))
@@ -99,8 +99,14 @@ type visit struct {
 	token   string
 }
 
-// open lets only administrators through. It asks the settings API for the role at each request (FR-005, FR-006).
+// open shows a page only to administrators.
 func (p *Pages) open(purpose session.Purpose, next func(visit)) http.HandlerFunc {
+	return p.openOr(purpose, p.fail, next)
+}
+
+// openOr lets only administrators through. It asks the settings API for the role at each request (FR-005, FR-006).
+// If the API gives no role, the function failed answers.
+func (p *Pages) openOr(purpose session.Purpose, failed func(visit, error), next func(visit)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		v := visit{w: w, r: r, purpose: purpose}
 		id := session.IDOf(r)
@@ -110,6 +116,8 @@ func (p *Pages) open(purpose session.Purpose, next func(visit)) http.HandlerFunc
 		}
 		opened, err := p.sessions.Open(r.Context(), id, purpose)
 		v.account, v.token = opened.Account, opened.Tokens.Access
+		r = r.WithContext(platform.WithAccount(r.Context(), v.account.Subject))
+		v.r = r
 		switch {
 		case errors.Is(err, session.ErrEnded):
 			p.toLogin(v, "session ended", login.Address(login.ReasonEnded))
@@ -123,7 +131,7 @@ func (p *Pages) open(purpose session.Purpose, next func(visit)) http.HandlerFunc
 			return
 		}
 		if _, err := p.api.GetCurrentUser(r.Context(), v.token); err != nil {
-			p.fail(v, err)
+			failed(v, err)
 			return
 		}
 		next(v)

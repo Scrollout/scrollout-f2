@@ -22,7 +22,7 @@ COMPOSE := docker compose --file deploy/local/compose.yaml
 FIND := find . \( -name node_modules -o -name .cache \) -prune -o
 
 .PHONY: help start stop remove acceptance send check contracts \
-	check-all check-node check-shell check-docker check-helm check-tools $(GO_MODULES:%=check-go-%)
+	check-all check-node check-shell check-docker check-helm check-install check-tools $(GO_MODULES:%=check-go-%)
 
 help:
 	@echo "Targets: start [LAN_ADDRESS=<address>], stop, remove, check, acceptance [PART=<name>], send TO=<address> MESSAGE=<name>, contracts"
@@ -53,7 +53,7 @@ check: | .cache/go .cache/npm
 	@$(MAKE) --no-print-directory --jobs=4 --keep-going --output-sync=target check-all
 	@echo "All checks passed."
 
-check-all: check-node check-shell check-docker check-helm $(GO_MODULES:%=check-go-%)
+check-all: check-node check-shell check-docker check-helm check-install $(GO_MODULES:%=check-go-%)
 
 .cache/go .cache/npm:
 	@mkdir -p $@
@@ -81,6 +81,10 @@ check-helm:
 	@if [[ -f deploy/chart/Chart.yaml ]]; then \
 		docker run --rm $(USER_ARGS) -v $(CURDIR):/src:ro -w /src $(HELM_IMAGE) lint --strict --values deploy/local/values.yaml --set images.keycloak=x,images.config-api=x,images.smtp-access=x,images.mta-in=x,images.content-filter=x,images.admin-ui=x deploy/chart; \
 	else echo "no chart yet"; fi
+
+# The image has bash. The test replaces helm itself.
+check-install:
+	@docker run --rm $(USER_ARGS) -v $(CURDIR):/src:ro -w /src --entrypoint bash $(HELM_IMAGE) tools/check-install.sh
 
 # Makes the OpenAPI files again after a change of a TypeSpec source.
 contracts: | .cache/npm

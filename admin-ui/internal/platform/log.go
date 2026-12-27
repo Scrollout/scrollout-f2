@@ -12,35 +12,36 @@ import (
 // so no value can add a false log entry.
 func NewLogger(out io.Writer, service string, level slog.Level) *slog.Logger {
 	handler := slog.NewJSONHandler(out, &slog.HandlerOptions{Level: level})
-	return slog.New(traceHandler{handler}).With(slog.String("service", service))
+	return slog.New(contextHandler{handler}).With(slog.String("service", service))
 }
 
-// traceHandler adds the trace ID of the context to each log line.
-type traceHandler struct {
+// contextHandler adds what the context knows: the trace ID to each log line, and the sender of the request to each fault.
+type contextHandler struct {
 	slog.Handler
 }
 
-func (h traceHandler) Handle(ctx context.Context, record slog.Record) error {
+func (h contextHandler) Handle(ctx context.Context, record slog.Record) error {
+	addSender(ctx, &record)
 	if trace, found := TraceFrom(ctx); found {
 		record.AddAttrs(slog.String("traceId", trace.TraceID()))
 	}
 	return h.Handler.Handle(ctx, record)
 }
 
-func (h traceHandler) WithAttrs(attributes []slog.Attr) slog.Handler {
-	return traceHandler{h.Handler.WithAttrs(attributes)}
+func (h contextHandler) WithAttrs(attributes []slog.Attr) slog.Handler {
+	return contextHandler{h.Handler.WithAttrs(attributes)}
 }
 
-func (h traceHandler) WithGroup(name string) slog.Handler {
-	return traceHandler{h.Handler.WithGroup(name)}
+func (h contextHandler) WithGroup(name string) slog.Handler {
+	return contextHandler{h.Handler.WithGroup(name)}
 }
 
-// Observe takes over the trace context of a request, or starts a new trace, and logs each answer.
+// Observe takes over the trace context of a request, or starts a new trace. It notes the sender, and logs each answer.
 // The log has no query and no header, because both can hold a secret.
 func Observe(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		r = r.WithContext(WithTrace(r.Context(), TraceFromHeader(r.Header)))
+		r = r.WithContext(WithSender(WithTrace(r.Context(), TraceFromHeader(r.Header)), SourceAddress(r)))
 		answer := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(answer, r)
 		logger.LogAttrs(r.Context(), slog.LevelInfo, "request answered",

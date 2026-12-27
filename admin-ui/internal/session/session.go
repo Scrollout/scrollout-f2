@@ -141,7 +141,7 @@ func (s *Sessions) Open(ctx context.Context, id string, purpose Purpose) (Sessio
 			ended = reasonUnreadable
 			return store.Change{Remove: true}, nil //nolint:nilerr // The reason is in the log.
 		}
-		opened.Tokens, change.Tokens, err = s.renew(ctx, found, tokens)
+		opened.Tokens, change.Tokens, err = s.renew(platform.WithAccount(ctx, found.Account.Subject), found, tokens)
 		if errors.Is(err, ErrRefused) {
 			ended = ErrRefused.Error()
 			return store.Change{Remove: true}, nil
@@ -208,7 +208,7 @@ func (s *Sessions) End(ctx context.Context, id string) (Session, error) {
 	tokens, err := s.unseal(found.ID, found.Tokens)
 	if err != nil {
 		// The session is gone, which is what counts. Only the logout at the provider misses its hint.
-		s.logger.WarnContext(ctx, reasonUnreadable, slog.Any("error", err))
+		s.logger.WarnContext(platform.WithAccount(ctx, found.Account.Subject), reasonUnreadable, slog.Any("error", err))
 	}
 	return Session{Account: found.Account, Tokens: tokens}, nil
 }

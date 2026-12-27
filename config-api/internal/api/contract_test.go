@@ -133,6 +133,7 @@ func loadRouter(t *testing.T, file string) routers.Router {
 func newSystem(t *testing.T) *system {
 	t.Helper()
 	s := &system{provider: newProvider(t), database: storetest.New(t), log: &bytes.Buffer{}}
+	t.Cleanup(func() { sendersAreKnown(t, s.log) })
 	s.worker = s.database.Open(t, storetest.Worker)
 	logger := platform.NewLogger(s.log, "test", slog.LevelInfo)
 	tokens := api.NewTokens(api.TokenRules{Issuer: s.provider.server.URL, Audience: "config-api", RoleClaim: "roles", Role: "Administrator"})
@@ -142,6 +143,18 @@ func newSystem(t *testing.T) *system {
 	s.settings = contract{loadRouter(t, "settings-api.openapi.yaml"), platform.Observe(logger, reader.Read()), platform.Observe(logger, writer.Write())}
 	s.published = contract{router: loadRouter(t, "published-revisions.openapi.yaml"), read: platform.Observe(logger, reader.Published())}
 	return s
+}
+
+// sendersAreKnown checks each warning and error of a request.
+func sendersAreKnown(t *testing.T, log *bytes.Buffer) {
+	t.Helper()
+	for text := range strings.Lines(log.String()) {
+		var line map[string]any
+		noError(t, json.Unmarshal([]byte(text), &line))
+		if (line["level"] == "WARN" || line["level"] == "ERROR") && line["sourceAddress"] == nil {
+			t.Errorf("the entry does not name the sender: %s", text)
+		}
+	}
 }
 
 type call struct {

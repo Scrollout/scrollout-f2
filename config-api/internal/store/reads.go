@@ -71,7 +71,9 @@ func (s *Store) Domain(ctx context.Context, name domain.DomainName) (domain.Doma
 
 // Changes gives the changes of a domain with a lower number than before, newest first.
 func (s *Store) Changes(ctx context.Context, name domain.DomainName, before domain.RevisionNumber, size int32) ([]Change, error) {
-	rows, err := s.queries.ListChanges(ctx, queries.ListChangesParams{Domain: name.String(), Before: int64(before), PageSize: size})
+	rows, err := askFor(s, func() ([]queries.ListChangesRow, error) {
+		return s.queries.ListChanges(ctx, queries.ListChangesParams{Domain: name.String(), Before: int64(before), PageSize: size})
+	})
 	if err != nil {
 		return nil, fmt.Errorf("read the changes: %w", err)
 	}
@@ -88,7 +90,7 @@ func (s *Store) Changes(ctx context.Context, name domain.DomainName, before doma
 
 // Change gives one change.
 func (s *Store) Change(ctx context.Context, revision domain.RevisionNumber) (Change, error) {
-	row, err := s.queries.GetChange(ctx, int64(revision))
+	row, err := askFor(s, func() (queries.GetChangeRow, error) { return s.queries.GetChange(ctx, int64(revision)) })
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Change{}, ErrNotFound
 	}

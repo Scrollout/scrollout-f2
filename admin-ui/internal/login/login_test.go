@@ -35,6 +35,7 @@ type system struct {
 func newSystem(t *testing.T) *system {
 	t.Helper()
 	s := &system{provider: logintest.New(t), database: storetest.New(t), log: &bytes.Buffer{}}
+	t.Cleanup(func() { sendersAreKnown(t, s.log) })
 	s.client = login.NewProvider(login.Settings{
 		Issuer: s.provider.Issuer, ClientID: logintest.ClientID, ClientSecret: logintest.ClientSecret,
 		Scopes: []string{"openid", "profile"}, Address: address,
@@ -45,6 +46,18 @@ func newSystem(t *testing.T) *system {
 	noError(t, err)
 	s.sessions, s.login = sessions, login.New(logger, data, sessions, s.client)
 	return s
+}
+
+// sendersAreKnown checks each warning and error of a request.
+func sendersAreKnown(t *testing.T, log *bytes.Buffer) {
+	t.Helper()
+	for text := range strings.Lines(log.String()) {
+		var line map[string]any
+		noError(t, json.Unmarshal([]byte(text), &line))
+		if (line["level"] == "WARN" || line["level"] == "ERROR") && line["sourceAddress"] == nil {
+			t.Errorf("the entry does not name the sender: %s", text)
+		}
+	}
 }
 
 func noError(t *testing.T, err error) {
@@ -68,7 +81,7 @@ func send(handler http.HandlerFunc, method, target string, cookies ...*http.Cook
 		r.AddCookie(cookie)
 	}
 	w := httptest.NewRecorder()
-	handler(w, r)
+	platform.Observe(slog.New(slog.DiscardHandler), handler).ServeHTTP(w, r)
 	return w.Result()
 }
 
@@ -390,4 +403,15 @@ func TestTheCircuitBreakerOpens(t *testing.T) {
 		t.Errorf("open circuit breaker: got the error %v", err)
 	}
 	equal(t, "calls while the circuit breaker is open", s.provider.Calls(), before)
+}
+
+func TestAFaultOfTheLogoutNamesTheSender(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.Away.Store(true)
+	id, err := s.sessions.Start(t.Context(), store.Account{Issuer: s.provider.Issuer, Subject: "7"}, session.Tokens{})
+	noError(t, err)
+	answer := send(s.login.Logout, http.MethodPost, "/logout", session.NewCookie("__Host-session", id, 0))
+	equal(t, "address", redirect(t, answer), "/login?reason="+string(login.ReasonOnlyHere))
+	s.event(t, "no logout at the identity provider", map[string]string{"sourceAddress": "192.0.2.7", "account": "7"})
 }

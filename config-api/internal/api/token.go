@@ -16,6 +16,7 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/sony/gobreaker/v2"
 
+	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
@@ -208,25 +209,17 @@ func (a *API) authenticate(next http.Handler) http.Handler {
 			a.logRefusal(r, who, "role missing")
 			a.writeProblem(w, r, kindRoleMissing, "Ask an administrator of the identity provider for this role.")
 		default:
-			*r = *r.WithContext(context.WithValue(r.Context(), callerKey{}, who))
+			*r = *r.WithContext(context.WithValue(platform.WithAccount(r.Context(), who.actor.Subject), callerKey{}, who))
 			next.ServeHTTP(w, r)
 		}
 	})
 }
 
 func (a *API) logRefusal(r *http.Request, who caller, reason string) {
-	attributes := []slog.Attr{
-		slog.String("reason", reason),
-		slog.String("sourceAddress", sourceAddress(r)),
-	}
+	// The log adds the source address.
+	attributes := []slog.Attr{slog.String("reason", reason)}
 	if who.actor.Subject != "" {
 		attributes = append(attributes, slog.String("account", who.actor.Subject), slog.String("caller", who.program))
 	}
 	a.logger.LogAttrs(r.Context(), slog.LevelWarn, "requestRefused", attributes...)
-}
-
-// sourceAddress is the last entry of X-Forwarded-For. Only the admin proxy reaches this port, and it sets the header itself.
-func sourceAddress(r *http.Request) string {
-	forwarded := r.Header.Get("X-Forwarded-For")
-	return strings.TrimSpace(forwarded[strings.LastIndex(forwarded, ",")+1:])
 }

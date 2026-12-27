@@ -2,20 +2,24 @@ package tcp_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"net"
+	"strings"
 	"testing"
 
+	"github.com/Scrollout/scrollout-f2/smtp-access/internal/platform"
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/tcp"
 )
 
 func TestServerAnswersEachRequestAndStops(t *testing.T) {
 	t.Parallel()
 	ctx, stop := context.WithCancel(t.Context())
-	server, err := tcp.Listen(ctx, slog.New(slog.DiscardHandler), "127.0.0.1:0", answerLine)
+	var log bytes.Buffer
+	server, err := tcp.Listen(ctx, platform.NewLogger(&log, "test", slog.LevelInfo), "127.0.0.1:0", answerLine)
 	noError(t, err)
 	done := make(chan error)
 	go func() { done <- server.Run(ctx) }()
@@ -34,6 +38,9 @@ func TestServerAnswersEachRequestAndStops(t *testing.T) {
 	stop()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Errorf("Run = %v", err)
+	}
+	if !strings.Contains(log.String(), `"msg":"the connection closes"`) || !strings.Contains(log.String(), `"sourceAddress":"127.0.0.1"`) {
+		t.Errorf("the log does not name the caller: %s", log.String())
 	}
 	if _, err := first.Read(make([]byte, 1)); err == nil {
 		t.Error("the connection is still open")
