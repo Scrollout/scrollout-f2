@@ -59,6 +59,8 @@ export interface SmtpResult extends Transaction {
   /** Replies to `commands`. */
   readonly commands: string[];
   readonly firstTry?: Transaction;
+  /** The reply `421`, at any step. The server then closed the connection (RFC 5321, section 3.8). */
+  readonly shutDown?: string;
   /** Absent if the session ended without an error. */
   readonly error?: string;
 }
@@ -73,6 +75,8 @@ class Session {
   #end: Error | undefined;
   #wake: (() => void) | undefined;
   readonly #timeout: number;
+  /** The reply `421`, after which the server closed the connection. */
+  shutDown: string | undefined;
 
   constructor(socket: Socket, timeout: number) {
     this.#socket = this.#watch(socket);
@@ -89,6 +93,14 @@ class Session {
     }
     const reply = this.#buffer.slice(0, end).trimEnd();
     this.#buffer = this.#buffer.slice(end);
+    if (reply.startsWith("421")) {
+      while (this.#end === undefined) {
+        // oxlint-disable-next-line no-await-in-loop -- the end comes after the reply.
+        await this.#more(deadline);
+      }
+      this.shutDown = reply;
+      throw new Error("the server ended the session");
+    }
     return reply;
   }
 
@@ -239,7 +251,11 @@ export async function send(request: SmtpRequest): Promise<SmtpResult> {
   try {
     await talk(session, request, result);
   } catch (error) {
-    result.error = error instanceof Error ? error.message : String(error);
+    if (session.shutDown === undefined) {
+      result.error = error instanceof Error ? error.message : String(error);
+    } else {
+      result.shutDown = session.shutDown;
+    }
   } finally {
     session.close();
   }

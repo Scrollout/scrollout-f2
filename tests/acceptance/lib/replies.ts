@@ -8,13 +8,16 @@ export const spam = "550 5.7.1 Spam message rejected";
 export const tooComplex = "550 5.7.1 Message too complex to check";
 export const relayDenied = /^550 5\.7\.1 .*Relay access denied$/u;
 export const tryAgain = /^451 4\.3\.0 (?:.*: )?Service unavailable - try again later$/u;
+/** The connection then closes, so the client starts a new session. */
+export const closing = /^421 4\.3\.0 Service unavailable - try again later$/u;
 export const noSettings = /^451 4\.3\.0 (?:Settings not available|(?:.*: )?Service unavailable - try again later)$/u;
 
 /** FR-043: names of internal parts and addresses of the pod and service networks. */
 const internal = /smtp-access|content-filter|config-|admin-ui|postgres|rspamd|milter|socketmap|policy|\b10\.4[23]\.|\.svc\b/iu;
 
 function repliesOf(result: SmtpResult): string[] {
-  return [result.mail, ...result.recipients, ...(result.data === undefined ? [] : [result.data])];
+  // Without a reply to `MAIL`, the session ended before.
+  return [result.mail, ...result.recipients, result.data ?? "", result.shutDown ?? ""].filter((reply) => reply !== "");
 }
 
 /** The first refusal of a session with one recipient. It fails if the message got `250`. */

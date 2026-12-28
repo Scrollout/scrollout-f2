@@ -24,6 +24,9 @@ process.stdout.write(`MAIL  ${result.mail}\nRCPT  ${result.recipients.join("\n  
 if (result.data !== undefined) {
   process.stdout.write(`DATA  ${result.data}\n`);
 }
+if (result.shutDown !== undefined) {
+  process.stdout.write(`END   ${result.shutDown}\n`);
+}
 if (result.error !== undefined) {
   process.stderr.write(`The session ended with an error: ${result.error}\n`);
   process.exitCode = 1;

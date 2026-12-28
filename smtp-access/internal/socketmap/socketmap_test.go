@@ -28,6 +28,9 @@ func TestAnswers(t *testing.T) {
 	if got := ask(t, maps, netstring("domains a.example")); got != netstring("TEMP no settings") {
 		t.Errorf("without settings: %q", got)
 	}
+	if got := ask(t, maps, netstring("bounces To: s@out.example")); got != netstring("TEMP no settings") {
+		t.Errorf("a bounce without settings: %q", got)
+	}
 	settings.Use(t, 7, "a.example")
 	for text, want := range map[string]string{
 		"domains a.example":             "OK yes",
@@ -44,6 +47,19 @@ func TestAnswers(t *testing.T) {
 		"nexthops u@x.a.example":        "NOTFOUND ",
 		"nexthops u@a.example@b.sample": "NOTFOUND ",
 		"other a.example":               "PERM unknown map",
+		// Only a bounce to an outside sender gets a way out.
+		"bounces To: s@out.example":              "OK FILTER smtp:",
+		`bounces To: "a b@a.example"@out.sample`: "OK FILTER smtp:",
+		"bounces to: s@x.a.example":              "OK FILTER smtp:",
+		"bounces To: u@a.example":                "NOTFOUND ",
+		"bounces TO: U@A.Example":                "NOTFOUND ",
+		`bounces To: "x@out.example"@a.example`:  "NOTFOUND ",
+		"bounces To: s":                          "NOTFOUND ",
+		"bounces To:":                            "NOTFOUND ",
+		"bounces From: s@out.example":            "NOTFOUND ",
+		"bounces X-To: s@out.example":            "NOTFOUND ",
+		"bounces Subject: To: s@out.example":     "NOTFOUND ",
+		"bounces":                                "NOTFOUND ",
 	} {
 		if got := ask(t, maps, netstring(text)); got != netstring(want) {
 			t.Errorf("%s: %q, want %q", text, got, want)

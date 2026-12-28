@@ -1,4 +1,4 @@
-// Package socketmap answers the lookups of Postfix: hosted domains and next hops.
+// Package socketmap answers the lookups of Postfix: hosted domains, next hops, and the way of a bounce.
 package socketmap
 
 import (
@@ -55,9 +55,22 @@ func (m *Maps) find(name, key string) string {
 		}
 		// The brackets stop a lookup of MX records.
 		return "OK relay:[" + domain.NextHopHost + "]:" + strconv.Itoa(domain.NextHopPort)
+	case "bounces":
+		return wayOfBounce(revision, key)
 	default:
 		return "PERM unknown map"
 	}
+}
+
+// wayOfBounce gets each header of a bounce that Postfix makes. Only a recipient outside the hosted domains gets the transport
+// for outside servers. Each other message waits without a next hop.
+func wayOfBounce(revision *revisions.Revision, header string) string {
+	address, isRecipient := strings.CutPrefix(header, "to:")
+	_, domainName, found := cutLast(strings.TrimSpace(address))
+	if _, hosted := revision.Domain(domainName); !isRecipient || !found || hosted {
+		return notFound
+	}
+	return "OK FILTER smtp:"
 }
 
 func cutLast(address string) (user, domain string, found bool) {

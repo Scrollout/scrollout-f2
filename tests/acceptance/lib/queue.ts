@@ -49,7 +49,7 @@ export async function waitForDelay(id: string): Promise<string> {
  * Starts the next attempt for each waiting message. Without it, a test waits up to 10 minutes for this.
  * `postqueue -f` needs the service for local mail, which this mail server does not have.
  */
-async function flushQueue(): Promise<void> {
+export async function flushQueue(): Promise<void> {
   const ids = (await allMail()).filter((mail) => mail.queue_name === "deferred").map((mail) => mail.queue_id);
   await inMailServer(["sh", "-c", 'for id in "$@"; do postqueue -i "$id"; done', "sh", ...ids]);
 }

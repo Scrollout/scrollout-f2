@@ -96,6 +96,8 @@ test("page for an account without the role (FR-015, FR-016, Q-16)", async ({ pag
 });
 
 test("list and forms (FR-015, FR-016, Q-16)", async ({ page }) => {
+  // The local system keeps the domains of each earlier run. With 1330 of them, the scans of the list take 90 seconds.
+  test.setTimeout(300_000);
   const { domain } = await withDomain();
   await logInNewAdministrator(page);
   await expect(page.getByRole("row").filter({ hasText: domain })).toBeVisible();

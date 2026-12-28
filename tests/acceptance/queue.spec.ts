@@ -3,13 +3,14 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { expect, test } from "@playwright/test";
 import { expectReceived } from "./lib/clean-mail.ts";
+import { keepSettingsCopy, returnToEarlierSettings } from "./lib/fault.ts";
 import { textLines } from "./lib/logs.ts";
 import { rawMail, receivedMails, refuseRecipients, sendMail, sendMails, type Mail } from "./lib/mail.ts";
 import { testMessage, type TestMessage } from "./lib/messages.ts";
-import { expectAfterRetry, expireMail, queuedMail, queueId, waitForDelay } from "./lib/queue.ts";
-import { accepted } from "./lib/replies.ts";
+import { expectAfterRetry, expireMail, flushQueue, queuedMail, queueId, waitForDelay } from "./lib/queue.ts";
+import { accepted, relayDenied } from "./lib/replies.ts";
 import { administratorApi, type SettingsApi } from "./lib/settings-api.ts";
-import { crashPart, restartPart, startServer, stopServer, waitForPart } from "./lib/system.ts";
+import { crashPart, restartPart, startPart, startServer, stopPart, stopServer, waitForPart } from "./lib/system.ts";
 
 const working = { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 } as const;
 /** The tests stop this next hop, or let it refuse mail. */
@@ -28,6 +29,8 @@ test.beforeEach(async () => {
 });
 
 test.afterEach(async () => {
+  await startPart("config-read");
+  await startPart("smtp-access");
   await startServer("next-hop-2");
   await waitForPart("mta-in");
   await expect(async () => {
@@ -130,6 +133,62 @@ test("waiting mail goes to the new next hop (3.6, FR-046, Q-46)", async () => {
     expect(await receivedMails("next-hop-2", mail.id)).toHaveLength(0);
     // oxlint-enable no-await-in-loop
   }
+});
+
+/** Lines of the mail server about the delivery to an address. */
+async function deliveriesTo(address: string): Promise<string> {
+  return (await textLines("mta-in")).filter((line) => line.includes(`to=<${address}>`)).join("\n");
+}
+
+test("mail waits if its domain leaves the settings in use, and only a bounce goes to an outside server (edge case, FR-047, FR-058)", async () => {
+  test.setTimeout(400_000);
+  const [hosted, domain] = [newDomain(), `${randomUUID().slice(0, 13)}.outside.example`];
+  await api.apply(hosted, working);
+  await keepSettingsCopy();
+  // For this domain, DNS names the server "outside-mail", which offers no encryption.
+  await api.apply(domain, faulty);
+  await stopServer("next-hop-2");
+  const [usual, withoutSender, toOutside, toHosted, later] = [
+    await sendAccepted(domain),
+    await sendAccepted(domain, ""),
+    await sendAccepted(domain),
+    await sendAccepted(domain, `sender@${hosted}`),
+    await sendAccepted(domain),
+  ];
+  const all = [usual, withoutSender, toOutside, toHosted, later];
+  await Promise.all(all.map(async (mail) => await waitForDelay(mail.queueId)));
+  await returnToEarlierSettings();
+  const refused = await sendMail({ from: "sender@outside.example", recipients: [`user@${domain}`] });
+  expect(refused.recipients, "the domain is not hosted now").toEqual([expect.stringMatching(relayDenied)]);
+  // Postfix keeps its last lookup for 30 s.
+  await sleep(31_000);
+
+  await flushQueue();
+  for (const mail of [usual, withoutSender]) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other gives one clear message.
+    await expect.poll(async () => (await queuedMail(mail.queueId))?.recipients[0]?.delay_reason).toContain("The next hop is not known now");
+  }
+  await expireMail(toOutside.queueId);
+  await expectBounce(toOutside, /\S/u);
+  // The returned message names an address in "To" that is not hosted now. It does not change the way of the bounce.
+  await expireMail(toHosted.queueId);
+  await expectReceived("next-hop-1", toHosted.sender);
+  expect(await deliveriesTo(toHosted.sender)).toMatch(/relay=next-hop-1\.f2\.test\S+ .*tls=encrypt.*status=sent/u);
+
+  await stopPart("smtp-access");
+  await expireMail(later.queueId);
+  await sleep(3000);
+  expect(await queuedMail(later.queueId), "without smtp-access, the bounce waits").toBeDefined();
+  expect(await receivedMails("outside-mail", later.sender)).toHaveLength(0);
+  await startPart("smtp-access");
+  await expectAfterRetry("outside-mail", later.sender);
+  await expectBounce(later, /\S/u);
+
+  // Only the two bounces arrived at an outside server. The other messages reach their next hop when it is known again.
+  expect(await receivedMails("outside-mail", domain)).toHaveLength(2);
+  await startServer("next-hop-2");
+  await startPart("config-read");
+  await expectAfterRetry("next-hop-2", domain, 2);
 });
 
 test("a message that the next hop refuses for good goes back to its sender (FR-047)", async () => {

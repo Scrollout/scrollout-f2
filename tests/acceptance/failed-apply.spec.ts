@@ -176,6 +176,8 @@ test("after a failed change, a change to another domain is applied (1.7, FR-050,
 });
 
 test("the pages of a failed change have no fault of WCAG 2.1 A and AA (FR-014, FR-016, Q-16)", async ({ page }) => {
+  // The local system keeps the domains of each earlier run. With 1330 of them, the scans of the list take 90 seconds.
+  test.setTimeout(300_000);
   const [changed, added] = [newDomain(), newDomain()];
   await api.apply(changed, before);
   const change = await failedChange(changed, { "if-match": await versionOf(changed) });

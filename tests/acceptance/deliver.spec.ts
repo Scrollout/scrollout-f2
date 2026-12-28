@@ -2,7 +2,9 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { expect, test } from "@playwright/test";
+import { textLines } from "./lib/logs.ts";
 import { rawMail, receivedMails, sendMail, sendMails, type NextHop } from "./lib/mail.ts";
+import { queueId } from "./lib/queue.ts";
 import { administratorApi } from "./lib/settings-api.ts";
 import { system } from "./lib/system.ts";
 
@@ -191,7 +193,7 @@ test("postmaster without a domain is refused at once (1.3, FR-034, SC-005)", asy
   // Postfix ignores white space before a command.
   forms.push(` ${rcpt("<postmaster>")}`, `\f${rcpt("<postmaster>")}`);
   // Postfix takes the inner address, or an address of a group.
-  const nested = ["<foo <postmaster>>", '<foo <"postmaster">>', "<postmaster <postmaster>>", "postmaster@:;postmaster"].map((form) => rcpt(form));
+  const nested = ["<foo <postmaster>>", '<foo <"postmaster">>', "<postmaster <postmaster>>", "postmaster@:;postmaster", "postmaster>"].map((form) => rcpt(form));
   expect(await repliesTo([...forms, ...nested])).toEqual({ ...each(forms, denied), ...each(nested, badSyntax) });
   // A hosted recipient next to it changes nothing.
   const hosted = rcpt(`<user@${domainA}>`);
@@ -235,6 +237,11 @@ test("a local part that breaks RFC 5321 gets a final reply (FR-033, edge case)",
     rcpt(`<"user@${domainA}">`),
     rcpt('<"user">'),
     `\f${rcpt(`<first..last@${domainA}>`)}`,
+    // A `>` without a `<`.
+    rcpt(`user@${domainA}>`),
+    rcpt(`user@${domainA}> SIZE=5`),
+    rcpt(`"a>b"@${domainA}>`),
+    rcpt(`@x.example:user@${domainA}>`),
   );
   expect(await repliesTo(wrong)).toEqual(each(wrong, badSyntax));
 });
@@ -245,6 +252,8 @@ test("a local part in quotes or with special characters reaches the next hop (FR
   const commands = [
     ...localParts.map((localPart) => `<${localPart}@${domainA}>`),
     `user@${domainA}`,
+    `"a>b"@${domainA}`,
+    `<"a>b"@${domainA}>`,
     ` <user@${domainA}>`,
     `<@x.example,@y.example:user@${domainA}>`,
   ];
@@ -257,6 +266,26 @@ test("a local part in quotes or with special characters reaches the next hop (FR
   expect(result.recipients).toEqual(commands.map((): unknown => expect.stringMatching(recipientAccepted)));
   expect(result.data).toMatch(/^250 2\.0\.0 /u);
   await waitForMail("next-hop-1", subject);
+});
+
+test("a route has no effect, also before a local part with angle brackets (FR-033, edge case)", async () => {
+  // Each recipient is alone in its message: next to another one, the filter could find that one.
+  for (const localPart of ["user", '"a>b"', '"a<b"', String.raw`"a\"b>c"`]) {
+    const address = `${localPart}@${domainA}`;
+    // oxlint-disable-next-line no-await-in-loop -- one after the other gives one clear message.
+    const result = await sendMail({
+      from: "news@outside.example",
+      recipients: [],
+      recipientCommands: [rcpt(`<@x.example,@y.example:${address}>`)],
+      message: cleanMessage(`user@${domainA}`, `route ${randomUUID()}`),
+    });
+    expect(result.recipients, localPart).toEqual([expect.stringMatching(recipientAccepted)]);
+    const id = queueId(result.data);
+    // The test server refuses a `<` or `>` in an address, so only the log shows that it got the correct one.
+    const deliveries = async (): Promise<string> => (await textLines("mta-in")).filter((line) => line.includes(`${id}: to=`)).join("\n");
+    // oxlint-disable-next-line no-await-in-loop -- as above.
+    await expect.poll(deliveries, { message: localPart, timeout: 15_000 }).toContain(`to=<${address}>, relay=next-hop-1.f2.test`);
+  }
 });
 
 test("the gateway sends no report about a success (Bounces)", async () => {

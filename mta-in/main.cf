@@ -35,7 +35,8 @@ relay_domains_reject_code = 550
 
 # --- content-filter. Each inner time limit is shorter than the outer one. ---
 smtpd_milters = inet:content-filter:11332
-milter_default_action = tempfail
+# Without an answer, the sender gets 421 and connects again. With "tempfail", an open session gets 451 until its end.
+milter_default_action = shutdown
 milter_connect_timeout = 3s
 milter_command_timeout = 5s
 milter_content_timeout = 20s
@@ -45,7 +46,9 @@ message_size_limit = 26214400
 # --- Next hops ---
 transport_maps = socketmap:inet:smtp-access:10032:nexthops
 # Without a next hop, mail waits. By default, Postfix would look for an MX.
+# The second line is for a domain that left the settings while its mail waits. Only a bounce gets another way, see "cleanup-bounce" in master.cf.
 relay_transport = retry:4.3.0 The next hop is not known now
+default_transport = retry:4.3.0 The next hop is not known now
 
 # --- Mail that waits. Tries for 5 days (RFC 5321, section 4.5.4.1), then a bounce to the sender. ---
 queue_run_delay = 300s

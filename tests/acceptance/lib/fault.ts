@@ -20,6 +20,22 @@ export async function removeSettingsCopy(): Promise<void> {
   await runIn("node", ["sh", "-c", `rm -rf ${copy}/revisions ${copy}/current.json`]);
 }
 
+const earlierCopy = "/var/lib/f2/earlier-settings-copy";
+
+/** Keeps the settings copy of now for `returnToEarlierSettings`. */
+export async function keepSettingsCopy(): Promise<void> {
+  await runIn("node", ["sh", "-c", `rm -rf ${earlierCopy} && cp -a ${copy} ${earlierCopy}`]);
+}
+
+/** `smtp-access` uses the kept settings again. Without `config-read`, it gets no newer ones. */
+export async function returnToEarlierSettings(): Promise<void> {
+  await stopPart("config-read");
+  await stopPart("smtp-access");
+  await removeSettingsCopy();
+  await runIn("node", ["sh", "-c", `cp -a ${earlierCopy}/. ${copy}/ && rm -rf ${earlierCopy}`]);
+  await startPart("smtp-access");
+}
+
 /** Changes one byte in the content of each revision of the copy. `smtp-access` must not run. */
 export async function damageSettingsCopy(): Promise<void> {
   const change = 'printf "#" | dd of="$file" bs=1 seek=100 conv=notrunc 2>/dev/null';

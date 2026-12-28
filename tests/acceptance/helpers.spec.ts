@@ -6,7 +6,7 @@ import { expectReceived } from "./lib/clean-mail.ts";
 import { addSlowCheck, fillQueueDisk, freeQueueDisk, removeSettingsCopy, removeSlowCheck } from "./lib/fault.ts";
 import { receivedMails, sendMail, type Mail } from "./lib/mail.ts";
 import { testMessage, type TestMessage } from "./lib/messages.ts";
-import { accepted, noSettings, refusalOf, relayDenied, tryAgain } from "./lib/replies.ts";
+import { accepted, closing, noSettings, refusalOf, relayDenied, tryAgain } from "./lib/replies.ts";
 import { administratorApi } from "./lib/settings-api.ts";
 import type { SmtpResult } from "./lib/smtp-client.ts";
 import { freezePart, startPart, startTimes, stopPart, thawPart, waitForNewStart } from "./lib/system.ts";
@@ -89,7 +89,7 @@ for (const helper of helpers) {
       const message = await testMessage("clean", recipient);
       await cause(helper);
       const refused = await send(message);
-      expect(refusalOf(refused)).toMatch(tryAgain);
+      expect(refusalOf(refused)).toMatch(helper === "smtp-access" ? tryAgain : closing);
       expect(refused.data, "no message without a check").toBeUndefined();
       await end(helper);
       await expectNormalResult(message);
@@ -107,7 +107,7 @@ for (const helper of helpers) {
       expect(refused.recipientsAt, "the recipient came before the fault").toBeLessThan(start);
       expect(refused.dataAt, "the message came after the fault").toBeGreaterThan(done);
       expect(refused.recipients).toEqual([expect.stringMatching(/^250 2\.1\.5 /u)]);
-      expect(refusalOf(refused)).toMatch(helper === "smtp-access" ? noSettings : tryAgain);
+      expect(refusalOf(refused)).toMatch(helper === "smtp-access" ? noSettings : closing);
       await end(helper);
       await expectNormalResult(message);
     });
@@ -130,6 +130,22 @@ test("an open session gets its normal result as soon as smtp-access runs again (
   expect(result.recipients).toEqual([expect.stringMatching(/^250 2\.1\.5 /u)]);
   expect(result.data).toMatch(accepted);
   await expectReceived("next-hop-1", message.id);
+});
+
+test("an open session closes without content-filter, and the next one gets its normal result (US3/AC3, FR-033)", async () => {
+  const message = await testMessage("clean", recipient);
+  // The time for the stop of content-filter, which ends its open requests first.
+  const session = send(message, { repeatAfter: 15_000 });
+  await expectReceived("next-hop-1", message.id);
+  await stopPart("content-filter");
+  const done = Date.now();
+  const result = await session;
+  expect(result.firstTry?.data, "the session was good before").toMatch(accepted);
+  expect(result.startAt, "the second try came after the stop").toBeGreaterThan(done);
+  expect(refusalOf(result)).toMatch(closing);
+  await startPart("content-filter");
+  await expectNormalResult(await testMessage("clean", recipient));
+  expect(await receivedMails("next-hop-1", message.id), "only the first try").toHaveLength(1);
 });
 
 test("a check of content-filter does not end (3.2, 3.3, FR-040, FR-043, SC-008, Q-35)", async () => {
