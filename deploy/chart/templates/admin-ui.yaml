@@ -80,7 +80,8 @@ spec:
   selector: { app: admin-ui }
   ports: [{ name: http, port: 8080 }]
 ---
-{{- $rules := list (dict "service" "admin-ui" "port" 8080) }}
+{{- $wrongPaths := dict "answer" "wrong-path" "path" (include "f2.wrongPath" .) }}
+{{- $rules := list $wrongPaths (dict "service" "admin-ui" "port" 8080) }}
 {{ include "f2.adminRoute" (dict "context" . "name" "admin-ui" "host" .Values.hosts.admin "rules" $rules) }}
 ---
 {{ include "f2.proxyErrors" (dict "context" . "name" "admin-ui" "format" "page") }}

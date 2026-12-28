@@ -91,6 +91,11 @@ spec:
     {{- end }}
 {{- end }}
 
+{{/* A percent sign without two hexadecimal digits after it, in the path. The HTTP server of Go would answer it with plain text. */}}
+{{- define "f2.wrongPath" -}}
+[^?]*%([^0-9A-Fa-f?].*|[0-9A-Fa-f][^0-9A-Fa-f].*|[0-9A-Fa-f]?)
+{{- end }}
+
 {{/*
 The errors that the proxy makes itself for one route, e.g. while a part is away. By default, their text names the fault of the connection.
 A program gets the format of the settings API (RFC 9457), and a person gets a page.

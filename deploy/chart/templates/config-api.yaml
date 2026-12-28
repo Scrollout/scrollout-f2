@@ -93,11 +93,10 @@ spec:
 ---
 {{- $reads := dict "service" "config-read" "port" 8080 "methods" (list "GET" "HEAD" "OPTIONS") }}
 {{- $changes := dict "service" "config-write" "port" 8080 }}
-{{- /* A percent sign without two hexadecimal digits after it, in the path. The HTTP server of Go would answer it with plain text. */}}
-{{- $wrongPaths := dict "answer" "wrong-path" "path" "[^?]*%([^0-9A-Fa-f?].*|[0-9A-Fa-f][^0-9A-Fa-f].*|[0-9A-Fa-f]?)" }}
+{{- $wrongPaths := dict "answer" "wrong-path" "path" (include "f2.wrongPath" .) }}
 {{ include "f2.adminRoute" (dict "context" . "name" "settings-api" "host" .Values.hosts.api "rules" (list $wrongPaths $reads $changes)) }}
 ---
-# The policy below gives this answer its format.
+# The answer to a wrong path, also for the route admin-ui. The policy of each route gives it its format.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: HTTPRouteFilter
 metadata:

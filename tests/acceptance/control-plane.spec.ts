@@ -208,9 +208,9 @@ test("a request that is no correct HTTP gets the error format of the settings AP
 });
 
 /** Sends a path as it is. `fetch` would correct it. */
-async function askFor(method: string, path: string): Promise<Response> {
-  const lines = [`${method} ${path} HTTP/1.1`, `Host: ${system.apiHost}`, "Connection: close"];
-  return await sendRaw(system.apiHost, `${lines.join("\r\n")}\r\n\r\n`);
+async function askFor(method: string, path: string, host: string = system.apiHost): Promise<Response> {
+  const lines = [`${method} ${path} HTTP/1.1`, `Host: ${host}`, "Connection: close"];
+  return await sendRaw(host, `${lines.join("\r\n")}\r\n\r\n`);
 }
 
 test("a path with a wrong percent sign gets the error format of the settings API (FR-025)", async () => {
@@ -228,6 +228,18 @@ test("a path with a wrong percent sign gets the error format of the settings API
   await Promise.all(["/domains/a%2Fb", "/domains/a.example?x=%zz"].map(async (path) => {
     const problem = await expectProblem(await askFor("GET", path), 401, "unauthenticated");
     expect(problem["instance"], path).toMatch(/^urn:trace:/u);
+  }));
+});
+
+test("a path with a wrong percent sign gets a page of the admin UI (FR-016)", async () => {
+  await Promise.all(["/domains/%zz", "/domains/a%", "/domains/a%2", "/domains/50%off.example"].map(async (path) => {
+    await expectProxyPage(await askFor("GET", path, system.adminHost), 400, "The request is not correct");
+  }));
+  // These paths are correct. The admin UI itself sends the browser to the login.
+  await Promise.all(["/domains/a%2Fb", "/domains/a.example?x=%zz"].map(async (path) => {
+    const answer = await askFor("GET", path, system.adminHost);
+    expect(answer.status, path).toBe(303);
+    expect(answer.headers.get("location"), path).toMatch(/^\/login/u);
   }));
 });
 

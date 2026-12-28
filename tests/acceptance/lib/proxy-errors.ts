@@ -28,8 +28,8 @@ export function headersOf(size: number): Record<string, string> {
 }
 
 /** The page is the same for each cause. So it says nothing about the network behind the proxy. */
-export async function expectProxyPage(answer: Response): Promise<void> {
-  expect(answer.status).toBe(503);
+export async function expectProxyPage(answer: Response, status = 503, heading = "This page is not available"): Promise<void> {
+  expect(answer.status).toBe(status);
   expect(answer.headers.get("content-type")).toBe("text/html; charset=utf-8");
   expect(answer.headers.get("strict-transport-security")).toBe("max-age=31536000; includeSubDomains");
   expect(answer.headers.get("x-content-type-options")).toBe("nosniff");
@@ -37,7 +37,9 @@ export async function expectProxyPage(answer: Response): Promise<void> {
   expect(answer.headers.get("cache-control")).toBe("no-store");
   expect(answer.headers.get("content-security-policy")).toContain("default-src 'none'");
   const text = await answer.text();
-  expect(text).toMatch(/<html lang="en">[^]*<title>[^<]*not available[^<]*<\/title>/u);
+  expect(text).toMatch(/<html lang="en">/u);
+  expect(text).toContain(`<title>${heading} (Scrollout F2)</title>`);
+  expect(text).toContain(`<h1>${heading}</h1>`);
   expect(text).not.toMatch(/upstream|connect|reset|envoy/iu);
 }
 
