@@ -8,11 +8,12 @@ export POSTGRES_IMAGE := postgres:18.7@sha256:6ffe8a1f493d046f17c6ba72238347d9b9
 NODE_IMAGE := mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
 SHELLCHECK_IMAGE := koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149
 HADOLINT_IMAGE := hadolint/hadolint:v2.17.0@sha256:fcfb13bca1f605f3eb57d6afe57feb3451d1d4cbdfee1d3bdeeb3e7275b0f569
+LUACHECK_IMAGE := ghcr.io/lunarmodules/luacheck:v1.2.0@sha256:46601a794d24e86dda2a94d957cfba6a451db7c0f4f61f8abe04c4fcd5184e0f
 HELM_IMAGE := alpine/helm:4.3.3@sha256:7a67b35df96f2ebc295072d4748a82853224c8ea70eed5aaddc107482d0589ba
 
 export INSTALLER_IMAGE := alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
 
-GO_MODULES := config-api smtp-access admin-ui
+GO_MODULES := config-api smtp-access admin-ui log-filter
 USER_ARGS := -u $(shell id -u):$(shell id -g)
 GO_RUN := docker run --rm $(USER_ARGS) -v $(CURDIR):/src -v $(CURDIR)/.cache/go:/cache \
 	-e HOME=/cache -e GOPATH=/cache/gopath -e GOCACHE=/cache/build -e GOFLAGS=-modcacherw
@@ -22,7 +23,7 @@ COMPOSE := docker compose --file deploy/local/compose.yaml
 FIND := find . \( -name node_modules -o -name .cache \) -prune -o
 
 .PHONY: help start stop remove acceptance send check contracts \
-	check-all check-node check-shell check-docker check-helm check-chart check-install check-tools $(GO_MODULES:%=check-go-%)
+	check-all check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-tools $(GO_MODULES:%=check-go-%)
 
 help:
 	@echo "Targets: start [LAN_ADDRESS=<address>], stop, remove, check, acceptance [PART=<name>], send TO=<address> MESSAGE=<name>, contracts"
@@ -53,7 +54,7 @@ check: | .cache/go .cache/npm
 	@$(MAKE) --no-print-directory --jobs=4 --keep-going --output-sync=target check-all
 	@echo "All checks passed."
 
-check-all: check-node check-shell check-docker check-helm check-chart check-install $(GO_MODULES:%=check-go-%)
+check-all: check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform $(GO_MODULES:%=check-go-%)
 
 .cache/go .cache/npm:
 	@mkdir -p $@
@@ -77,6 +78,11 @@ check-docker:
 	@echo "== hadolint"
 	@$(FIND) -name '*Dockerfile' -print0 | xargs -0 docker run --rm -v $(CURDIR):/src:ro -w /src $(HADOLINT_IMAGE) hadolint --failure-threshold style
 
+# Rspamd uses LuaJIT, and gives its settings to a file through the global name "rspamd_config".
+check-lua:
+	@echo "== Luacheck"
+	@$(FIND) -name '*.lua' -print0 | xargs -0 docker run --rm -v $(CURDIR):/src:ro -w /src $(LUACHECK_IMAGE) --std luajit --globals rspamd_config --
+
 check-helm:
 	@echo "== helm lint"
 	@if [[ -f deploy/chart/Chart.yaml ]]; then \
@@ -89,6 +95,10 @@ check-chart:
 # The image has bash. The test replaces helm itself.
 check-install:
 	@docker run --rm $(USER_ARGS) -v $(CURDIR):/src:ro -w /src --entrypoint bash $(HELM_IMAGE) tools/check-install.sh
+
+# It downloads the charts at its first run.
+check-platform:
+	@docker run --rm $(USER_ARGS) -e HOME=/tmp -v $(CURDIR):/src -w /src --entrypoint bash $(HELM_IMAGE) tools/check-platform.sh
 
 # Makes the OpenAPI files again after a change of a TypeSpec source.
 contracts: | .cache/npm

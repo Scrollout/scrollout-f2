@@ -53,12 +53,21 @@ const (
 
 // Tokens belong to one login.
 type Tokens struct {
-	Access  string    `json:"access"`
-	Refresh string    `json:"refresh"`
-	ID      string    `json:"id"`
+	Access  string `json:"access"`
+	Refresh string `json:"refresh"`
+	ID      string `json:"id"`
+	// Expires is zero if the provider did not name the end of the access token.
 	Expires time.Time `json:"expires"`
 	// Received is the time when the provider gave these tokens.
 	Received time.Time `json:"received"`
+}
+
+// hasUnknownEnd is true if the provider sent no "expires_in" (RFC 6749, section 5.1). Only the settings API then says if the token has ended.
+func (t Tokens) hasUnknownEnd() bool { return t.Expires.IsZero() }
+
+// lastsFor says that the access token does not end in this time, as far as this is known.
+func (t Tokens) lastsFor(rest time.Duration) bool {
+	return t.hasUnknownEnd() || time.Until(t.Expires) > rest
 }
 
 // Session is an open login with a valid access token.
@@ -165,12 +174,17 @@ func (s *Sessions) Open(ctx context.Context, id string, purpose Purpose) (Sessio
 }
 
 // isValid says that the access token does not end on its way to the settings API.
-func isValid(tokens Tokens) bool { return time.Until(tokens.Expires) > renewBefore }
+func isValid(tokens Tokens) bool { return tokens.lastsFor(renewBefore) }
 
 // needsRenewal is also true for a use with a valid token that is not new: otherwise, the session of the provider could end
-// while the person works. Without a refresh token, the access token works until its end.
+// while the person works. A token with an unknown end can have ended, so a question of the script renews it too.
+// Without a refresh token, the access token works until its end.
 func needsRenewal(tokens Tokens, purpose Purpose) bool {
-	return !isValid(tokens) || (purpose == Use && tokens.Refresh != "" && time.Since(tokens.Received) >= providerDelay)
+	if !isValid(tokens) {
+		return true
+	}
+	isOld := time.Since(tokens.Received) >= providerDelay
+	return isOld && tokens.Refresh != "" && (purpose == Use || tokens.hasUnknownEnd())
 }
 
 // read gives the stored session. An action of the person with a valid token extends it at once.
@@ -272,7 +286,7 @@ func (s *Sessions) Left(ctx context.Context, id string) (TimeLeft, error) {
 			return store.Change{}, fmt.Errorf("%w: %w", ErrEnded, err)
 		}
 		withoutActivity, limit := found.LeftWithoutActivity-providerDelay, found.LeftInTotal-providerDelay
-		if tokens.Refresh == "" {
+		if tokens.Refresh == "" && !tokens.hasUnknownEnd() {
 			limit = min(limit, time.Until(tokens.Expires)-renewBefore)
 		}
 		left = TimeLeft{Time: max(0, min(withoutActivity, limit)), CanExtend: limit > withoutActivity}
@@ -292,7 +306,7 @@ func (s *Sessions) askProvider(ctx context.Context, found store.Session, old Tok
 	switch {
 	case errors.Is(err, ErrRefused):
 		return Tokens{}, nil, err
-	case err != nil && time.Until(old.Expires) > 0:
+	case err != nil && old.lastsFor(0):
 		s.logger.WarnContext(ctx, "the old token is still valid, but the provider gave no new one", slog.Any("error", err))
 		return old, nil, nil
 	case err != nil:

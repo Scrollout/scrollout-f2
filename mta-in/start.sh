@@ -7,9 +7,9 @@ chown postfix:postfix /var/lib/postfix
 chmod 755 /var/lib/postfix /var/spool/postfix
 postconf -e "myhostname=${F2_MAIL_NAME:?}"
 # Kubernetes writes the time before each line, in the format of RFC 3339. The time of Postfix has another format, so it goes away.
-# The statistics also end with such a time. It is less than 10 minutes before the line.
+# Some lines of the statistics also end with such a time, e.g. of `anvil` and `scache`. It is at most 10 minutes before the line.
 # The end of the pod stops Postfix first, and sed then ends with the last line.
 exec postfix start-fg > >(
   trap '' TERM
-  exec sed --unbuffered --regexp-extended 's/^[A-Z][a-z]{2} [ 0-9][0-9] [0-9:]{8} //; /^[^ ]+ postfix\/anvil\[/s/ at [A-Z][a-z]{2} [ 0-9][0-9] [0-9:]{8}$//'
+  exec sed --unbuffered --regexp-extended 's/^[A-Z][a-z]{2} [ 0-9][0-9] [0-9:]{8} //; /^[^ ]+ postfix\/[^ ]+: statistics: /s/( at)? [A-Z][a-z]{2} [ 0-9][0-9] [0-9:]{8}$//'
 )

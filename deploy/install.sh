@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs or updates Scrollout F2 on a Kubernetes cluster: install.sh <values file>...
-# Needs: helm, kubectl, and KUBECONFIG for the cluster. It asks no question.
+# Needs: helm, kubectl, jq, yq, and KUBECONFIG for the cluster. It asks no question.
 # A second run keeps all data, accounts and secrets.
 set -euo pipefail
 shopt -s inherit_errexit
@@ -9,8 +9,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 charts=${F2_CHART_CACHE:-$(mktemp -d)}
 namespace=f2
 
+files=("$@")
 values=()
-for file in "$@"; do values+=(--values "${file}"); done
+for file in "${files[@]}"; do values+=(--values "${file}"); done
 
 say() { echo "==> $*"; }
 
@@ -31,9 +32,26 @@ create_namespace() {
   kubectl create namespace "$1" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 }
 
+# Some platform programs write times in a wrong format. Their own images are in the values files of F2, next to those of F2.
+# own_images <release>: prints the options of Helm for them, one on each line.
+own_images() {
+  local wanted=$1 name release value image
+  while read -r name release value; do
+    if [[ ${name} == "#" || ${release} != "${wanted}" ]]; then continue; fi
+    # The last file with a value wins, as in Helm.
+    image=$(yq eval-all ". as \$file ireduce ({}; . * \$file) | .images.\"${name}\" // \"\"" "${files[@]}")
+    if [[ -z ${image} ]]; then
+      echo "Set images.${name} in the values file. See deploy/platform/images.txt." >&2
+      return 1
+    fi
+    # A tag of digits only stays a text.
+    printf '%s\n' --set-string "${value}.repository=${image%:*}" --set-string "${value}.tag=${image##*:}"
+  done <"${here}/platform/images.txt"
+}
+
 # Downloads one platform chart, compares its checksum, and installs it.
 install_chart() {
-  local wanted=$1 release target chart version checksum file
+  local wanted=$1 release target chart version checksum file text images=()
   read -r release target chart version checksum < <(grep -E "^${wanted} " "${here}/platform/charts.txt")
   file="${charts}/$(basename "${chart}")-${version}.tgz"
   if [[ ! -f "${file}" ]]; then
@@ -47,9 +65,11 @@ install_chart() {
     echo "The chart ${chart} ${version} has a wrong checksum." >&2
     return 1
   }
+  text=$(own_images "${release}")
+  if [[ -n ${text} ]]; then mapfile -t images <<<"${text}"; fi
   end_interrupted "${release}" "${target}"
   helm upgrade --install "${release}" "${file}" --namespace "${target}" \
-    --values "${here}/platform/values/${release}.yaml" --wait --timeout 10m >/dev/null
+    --values "${here}/platform/values/${release}.yaml" "${images[@]}" --wait --timeout 10m >/dev/null
   say "${release} ${version} is ready"
 }
 
@@ -93,6 +113,17 @@ create_missing_secrets() {
   create_secret admin-ui-session-key key
 }
 
+# Envoy Gateway changes the proxies only after the end of "helm upgrade". Until then, the old ones are ready, and their gateways too.
+# So this waits until both proxies have the number of the new release, and then until each pod is replaced.
+# An old pod has 6 minutes to end its connections.
+wait_for_proxies() {
+  local revision proxies=(--selector "gateway.envoyproxy.io/owning-gateway-namespace=${namespace}")
+  revision=$(helm get metadata f2 --namespace "${namespace}" --output json | jq --raw-output .revision)
+  kubectl --namespace envoy-gateway-system wait daemonset "${proxies[@]}" \
+    --for=jsonpath='{.metadata.annotations.f2-release}'="${revision}" --timeout=2m >/dev/null
+  kubectl --namespace envoy-gateway-system rollout status daemonset "${proxies[@]}" --timeout=10m >/dev/null
+}
+
 create_namespace istio-system
 create_namespace cert-manager
 create_namespace envoy-gateway-system
@@ -108,6 +139,7 @@ say "Installing Scrollout F2"
 end_interrupted f2 "${namespace}"
 helm upgrade --install f2 "${here}/chart" --namespace "${namespace}" "${values[@]}" --wait --wait-for-jobs --timeout 10m >/dev/null
 kubectl --namespace "${namespace}" wait --for=condition=Programmed gateway --all --timeout=2m >/dev/null
+wait_for_proxies
 say "All parts are ready"
 
 value() { helm --namespace "${namespace}" get values f2 --all --output json | jq --raw-output "$1"; }

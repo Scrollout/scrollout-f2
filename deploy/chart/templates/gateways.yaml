@@ -18,6 +18,8 @@ metadata:
   name: {{ .name }}
   labels: {{- $labels | nindent 4 }}
 spec:
+  # The default format of Envoy without its time, which is not in the format of RFC 3339. Kubernetes writes the time before each line.
+  extraArgs: ["--log-format", "[%t][%l][%n] [%g:%#] %v"]
   provider:
     type: Kubernetes
     kubernetes:
@@ -29,6 +31,8 @@ spec:
         patch:
           type: StrategicMerge
           value:
+            # The number of the Helm release. install.sh waits for it. The pods do not have it, so a new number restarts none.
+            metadata: { annotations: { f2-release: {{ $.Release.Revision | quote }} } }
             spec:
               template:
                 spec:

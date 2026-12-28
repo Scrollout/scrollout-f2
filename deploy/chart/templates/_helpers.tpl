@@ -223,11 +223,11 @@ secret:
 {{- end }}
 
 {{/*
-One `local` volume on each mail server. The folder must exist there.
-include "f2.localVolumes" (dict "context" . "name" "settings-copy" "claim" "copy-smtp-access" "size" "1Gi")
+One `local` volume on each server. The folder must exist there.
+include "f2.localVolumes" (dict "context" . "servers" .Values.mailServers "name" "settings-copy" "claim" "settings-copy-smtp-access" "size" "1Gi")
 */}}
 {{- define "f2.localVolumes" -}}
-{{- range $i, $server := .context.Values.mailServers }}
+{{- range $i, $server := .servers }}
 ---
 apiVersion: v1
 kind: PersistentVolume

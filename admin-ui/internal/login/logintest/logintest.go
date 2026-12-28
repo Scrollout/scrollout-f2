@@ -39,6 +39,8 @@ type Provider struct {
 	Removed atomic.Bool
 	// NoLogout leaves out the address for a logout, as some providers do.
 	NoLogout atomic.Bool
+	// NoLifetime and NoRefresh leave out "expires_in" and the refresh token. RFC 6749, section 5.1, permits both.
+	NoLifetime, NoRefresh atomic.Bool
 
 	key    *rsa.PrivateKey
 	mutex  sync.Mutex
@@ -157,10 +159,14 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
-	write(w, http.StatusOK, map[string]any{
-		"access_token": "access-" + rand.Text(), "refresh_token": "refresh-" + rand.Text(), "id_token": id,
-		"token_type": "Bearer", "expires_in": 300,
-	})
+	answer := map[string]any{"access_token": "access-" + rand.Text(), "id_token": id, "token_type": "Bearer"}
+	if !p.NoRefresh.Load() {
+		answer["refresh_token"] = "refresh-" + rand.Text()
+	}
+	if !p.NoLifetime.Load() {
+		answer["expires_in"] = 300
+	}
+	write(w, http.StatusOK, answer)
 }
 
 // checkGrant gives the nonce for the ID token. A refresh has none.

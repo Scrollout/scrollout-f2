@@ -224,6 +224,33 @@ func TestLogin(t *testing.T) {
 	s.event(t, "login", map[string]string{"result": "success", "account": "7", "sourceAddress": "192.0.2.7"})
 }
 
+// RFC 6749, section 5.1, only recommends "expires_in". An unknown end is not an ended token.
+func TestAProviderThatDoesNotNameTheEndOfItsTokens(t *testing.T) {
+	t.Parallel()
+	for name, withoutRefresh := range map[string]bool{"no refresh token": true, "refresh token": false} {
+		_ = t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSystem(t)
+			s.provider.NoLifetime.Store(true)
+			s.provider.NoRefresh.Store(withoutRefresh)
+			id := s.logIn(t).Value
+			opened, err := s.sessions.Open(t.Context(), id, session.Use)
+			noError(t, err)
+			token := opened.Tokens.Access
+			calls := s.provider.Calls()
+			for i := range 5 {
+				if i == 3 {
+					s.provider.Away.Store(true)
+				}
+				opened, err = s.sessions.Open(t.Context(), id, []session.Purpose{session.Use, session.Watch}[i%2])
+				noError(t, err)
+				equal(t, "access token", opened.Tokens.Access, token)
+			}
+			equal(t, "calls of the provider in the first minute", s.provider.Calls()-calls, 0)
+		})
+	}
+}
+
 func TestTheNameOfAnAccount(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)

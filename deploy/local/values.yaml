@@ -11,5 +11,8 @@ hosts:
 
 mailServers: [f2]
 
+postgresql:
+  server: f2
+
 keycloak:
   enabled: true

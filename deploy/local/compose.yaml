@@ -33,6 +33,8 @@ services:
   node:
     image: rancher/k3s:v1.37.4-k3s1@sha256:df13d70f3ae9f8b4fc60516ef6c78d6f7da7367e41016611ed9a7f2e9b804f9a
     hostname: f2
+    # start.sh sets the checksum of the three files below. A changed file creates the container again, because K3s reads them only at its start.
+    labels: { f2.node-files: "${F2_NODE_FILES:-}" }
     # A Kubernetes node mounts file systems and sets packet filters.
     privileged: true
     restart: unless-stopped

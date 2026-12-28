@@ -31,6 +31,7 @@ Scrollout F2 is an email gateway. There is no release yet.
 | `mta-in/` | Mail server (Postfix) |
 | `content-filter/` | Filter (Rspamd) |
 | `keycloak/` | Realm and login pages of the optional identity provider |
+| `log-filter/` | Removes times in a wrong format from the logs of some platform programs |
 | `deploy/` | Helm chart, platform versions and the local test system |
 | `tools/` | Fixed versions of the Go tools, the checks, and an own checker for ignored values |
 | `tests/acceptance/` | Tests of the complete system |

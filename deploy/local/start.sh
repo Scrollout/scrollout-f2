@@ -10,16 +10,30 @@ if [[ -n ${LAN_ADDRESS:-} ]]; then compose+=(--file deploy/local/compose.lan.yam
 cache="${root}/.cache/start"
 mkdir -p "${cache}" .cache/charts
 
+F2_NODE_FILES=$(cat deploy/local/{k3s-config.yaml,firewall.sh,start-node.sh} | sha256sum | cut -c1-12)
+export F2_NODE_FILES
+
 say() { echo "==> $*"; }
 
 # Name in the values file, and directory of the Dockerfile.
 images=(config-api smtp-access admin-ui keycloak mta-in content-filter)
+# Platform programs with a log filter. Each one is a target of log-filter/Dockerfile.
+mapfile -t programs < <(awk '$1 != "#" { print $1 }' deploy/platform/images.txt)
+
+# build_image <name> <directory> [<more options>]
+# Without provenance, the same content always has the same ID. So an unchanged part does not restart.
+build_image() {
+  docker build --quiet --provenance=false --iidfile "${cache}/$1.id" --tag "f2-$1" "${@:3}" "$2" >/dev/null
+}
 
 build_images() {
   local name pids=() pid
   for name in "${images[@]}"; do
-    # Without provenance, the same content always has the same ID. So an unchanged part does not restart.
-    docker build --quiet --provenance=false --iidfile "${cache}/${name}.id" --tag "f2-${name}" "${name}" >/dev/null &
+    build_image "${name}" "${name}" &
+    pids+=($!)
+  done
+  for name in "${programs[@]}"; do
+    build_image "${name}" log-filter --target "${name}" &
     pids+=($!)
   done
   "${compose[@]}" build --quiet test-runner &
@@ -47,7 +61,7 @@ start_node() {
 load_images() {
   local name id tag
   echo "images:" >"${cache}/images.yaml"
-  for name in "${images[@]}"; do
+  for name in "${images[@]}" "${programs[@]}"; do
     id=$(<"${cache}/${name}.id")
     tag="docker.io/library/f2-${name}:${id:7:12}"
     if [[ -z $("${compose[@]}" exec -T node ctr images ls --quiet "name==${tag}") ]]; then

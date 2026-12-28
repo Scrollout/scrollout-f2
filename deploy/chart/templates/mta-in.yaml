@@ -1,7 +1,7 @@
 {{- $labels := include "f2.labels" . }}
 {{- $image := required "Set images.mta-in" (index .Values.images "mta-in") }}
 {{- $name := required "Set hosts.mail" .Values.hosts.mail }}
-{{- include "f2.localVolumes" (dict "context" . "name" "mail-queue" "claim" "queue-mta-in" "size" "10Gi") }}
+{{- include "f2.localVolumes" (dict "context" . "servers" .Values.mailServers "name" "mail-queue" "claim" "queue-mta-in" "size" "10Gi") }}
 ---
 apiVersion: v1
 kind: ServiceAccount

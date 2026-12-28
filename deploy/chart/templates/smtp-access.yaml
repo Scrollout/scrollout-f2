@@ -1,6 +1,6 @@
 {{- $labels := include "f2.labels" . }}
 {{- $image := required "Set images.smtp-access" (index .Values.images "smtp-access") }}
-{{- include "f2.localVolumes" (dict "context" . "name" "settings-copy" "claim" "settings-copy-smtp-access" "size" "1Gi") }}
+{{- include "f2.localVolumes" (dict "context" . "servers" .Values.mailServers "name" "settings-copy" "claim" "settings-copy-smtp-access" "size" "1Gi") }}
 ---
 apiVersion: v1
 kind: ServiceAccount

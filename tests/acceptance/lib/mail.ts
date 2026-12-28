@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { runIn, system, type Container, type TestClient } from "./system.ts";
+import { kubectl, runIn, system, type Container, type TestClient } from "./system.ts";
 import type { SmtpRequest, SmtpResult } from "./smtp-client.ts";
 
 export type Mail = Omit<SmtpRequest, "host">;
@@ -22,6 +22,11 @@ export async function sendMail(mail: Mail, client: TestClient = "client-1"): Pro
     throw new Error("the mail client gave no result");
   }
   return result;
+}
+
+/** Postfix reads its settings again. Its running programs end after their work, and new ones start. */
+export async function reloadMailServer(): Promise<void> {
+  await kubectl(["exec", "mta-in-0", "--", "postfix", "reload"]);
 }
 
 export interface ReceivedMail {

@@ -1,6 +1,7 @@
 import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expect } from "@playwright/test";
 import { isEvent, parse } from "./logs.ts";
 import { keptLogs, kubectl, run, runIn } from "./system.ts";
 
@@ -65,6 +66,20 @@ export async function readAllLogs(): Promise<AllLogs> {
   }));
   await run("rm", ["-rf", source]);
   return { folder, files };
+}
+
+/** The log of Kubernetes itself since the start of the node. The operator installs this program on a real server, so only the local one is correct. */
+export async function nodeLog(): Promise<string[]> {
+  return (await run("bash", ["-c", "docker logs f2-node-1 2>&1"])).split("\n");
+}
+
+/** Envoy Gateway writes a line for a client that does not speak TLS. The HTTP library of Go makes this line, not Envoy Gateway. */
+export async function causeWrongHandshake(): Promise<void> {
+  const place = ["--namespace", "envoy-gateway-system"];
+  const address = await kubectl(["get", "pod", ...place, "--selector", "control-plane=envoy-gateway", "--output", "jsonpath={.items[0].status.podIP}"]);
+  await expect(runIn("node", ["wget", "-T", "5", "-O", "-", `http://${address}:9443/`])).rejects.toThrow("400 Bad Request");
+  await expect.poll(async () => await kubectl(["logs", ...place, "deployment/envoy-gateway", "--since=1m"]), { timeout: 10_000 })
+    .toContain("TLS handshake error");
 }
 
 export async function removeCopy(logs: AllLogs): Promise<void> {

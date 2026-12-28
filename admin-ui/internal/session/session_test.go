@@ -302,6 +302,66 @@ func TestASessionWithoutARefreshToken(t *testing.T) {
 	equal(t, "calls of the provider", s.provider.calls.Load(), int32(0))
 }
 
+// withoutEnd gives tokens of a provider that sends no "expires_in". RFC 6749, section 5.1, permits this.
+func withoutEnd(name string, age time.Duration) session.Tokens {
+	given := tokens(name, 0)
+	given.Expires, given.Received = time.Time{}, time.Now().Add(-age)
+	return given
+}
+
+func TestATokenWithAnUnknownEndAndNoRefreshToken(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	given := withoutEnd("a", 61*time.Second)
+	given.Refresh = ""
+	id := s.start(t, given)
+	left := func(what string, want time.Duration, canExtend bool) {
+		t.Helper()
+		got, err := s.sessions.Left(t.Context(), id)
+		noError(t, err)
+		if got.Time > want || got.Time < want-10*time.Second || got.CanExtend != canExtend {
+			t.Errorf("%s: %+v, want %s and %t", what, got, want, canExtend)
+		}
+	}
+	left("only the limits of the session count", 59*time.Minute, true)
+	s.database.Age(t, 50*time.Minute, 50*time.Minute)
+	for _, purpose := range []session.Purpose{session.Watch, session.Use} {
+		got, err := s.sessions.Open(t.Context(), id, purpose)
+		noError(t, err)
+		equal(t, "access token", got.Tokens.Access, "access a")
+	}
+	left("a use extends the session", 59*time.Minute, true)
+	s.database.Age(t, 22*time.Hour+40*time.Minute, 0)
+	left("the 24 hours end first", 29*time.Minute, false)
+	equal(t, "calls of the provider", s.provider.calls.Load(), int32(0))
+}
+
+func TestATokenWithAnUnknownEndIsRenewedAfterOneMinute(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	open := func(id string, purpose session.Purpose) string {
+		t.Helper()
+		got, err := s.sessions.Open(t.Context(), id, purpose)
+		noError(t, err)
+		return got.Tokens.Access
+	}
+	fresh := s.start(t, withoutEnd("fresh", 30*time.Second))
+	for i := range 5 {
+		equal(t, "first minute", open(fresh, []session.Purpose{session.Use, session.Watch}[i%2]), "access fresh")
+	}
+	equal(t, "calls of the provider in the first minute", s.provider.calls.Load(), int32(0))
+	equal(t, "use after one minute", open(s.start(t, withoutEnd("a", 61*time.Second)), session.Use), "access new")
+	// The page of a waiting change can ask for a long time. Without new tokens, it would send an ended one.
+	equal(t, "question of the script after one minute", open(s.start(t, withoutEnd("b", 61*time.Second)), session.Watch), "access new")
+	equal(t, "calls of the provider", s.provider.calls.Load(), int32(2))
+
+	s.provider.fault = errors.New("no answer")
+	away := s.start(t, withoutEnd("c", 61*time.Second))
+	for _, purpose := range []session.Purpose{session.Use, session.Watch} {
+		equal(t, "the provider is away", open(away, purpose), "access c")
+	}
+}
+
 func TestALoginLogsTheEndOfOldSessions(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)

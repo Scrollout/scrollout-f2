@@ -9,6 +9,8 @@ trap 'rm -rf "${work}"' EXIT
 mkdir "${work}/bin"
 
 # One program with several names. FAKE_ACCOUNT says what Keycloak answers.
+# FAKE_IMAGE: the name of each image in the values file.
+# FAKE_PROXY: `old` for a proxy without its new settings, `stuck` for one that does not get ready.
 cat >"${work}/bin/helm" <<'FAKE'
 #!/usr/bin/env bash
 echo "${0##*/} $*" >>"${FAKE_CALLS}"
@@ -22,13 +24,18 @@ case "${0##*/} $*" in
       absent) echo "Invalid user credentials [invalid_grant]" >&2; exit 1 ;;
       *) echo "Connection refused" >&2; exit 1 ;;
     esac ;;
+  "jq --raw-output .revision") echo 7 ;;
+  # The name of each image in the values file.
+  "yq "*) echo "${FAKE_IMAGE-registry.example:5000/program:1}" ;;
+  "kubectl --namespace envoy-gateway-system wait "*) if [[ ${FAKE_PROXY:-} == old ]]; then exit 1; fi ;;
+  "kubectl --namespace envoy-gateway-system rollout status "*) if [[ ${FAKE_PROXY:-} == stuck ]]; then exit 1; fi ;;
   # E.g. another way to look for the account.
   "kubectl --namespace f2 exec "*) echo "not in this test" >&2; exit 1 ;;
   *) cat >/dev/null ;;
 esac
 FAKE
 chmod +x "${work}/bin/helm"
-for name in kubectl jq sha256sum; do ln -s helm "${work}/bin/${name}"; done
+for name in kubectl jq yq sha256sum; do ln -s helm "${work}/bin/${name}"; done
 
 failed=0
 fail() { echo "$1: $2" >&2; failed=1; }
@@ -60,6 +67,29 @@ lacks "without the account" "temporary account" "keycloak-temporary-account"
 echo "== install: no answer of Keycloak"
 if install broken; then fail "no answer" "the installation did not fail"; fi
 has "no answer" "Connection refused"
+
+# Envoy Gateway replaces the pods only after the end of "helm upgrade". Until then, the old ones are ready.
+echo "== install: the proxies get their new settings"
+install absent || fail "proxies" "the installation failed"
+calls=$(sed -n '/^helm upgrade --install f2 /,$p' "${work}/calls" | grep -F -- "--namespace envoy-gateway-system" || true)
+[[ ${calls} =~ ^[^$'\n']*\ wait\ [^$'\n']*f2-release}=7\ [^$'\n']*$'\n'[^$'\n']*\ rollout\ status\ [^$'\n']*$ ]] ||
+  fail "proxies" "no wait for the new settings, then for the pods: ${calls}"
+for state in old stuck; do
+  if FAKE_PROXY=${state} install absent; then fail "proxy: ${state}" "the installation did not fail"; fi
+  lacks "proxy: ${state}" "All parts are ready"
+done
+
+# Without its own image, a platform program writes times in a wrong format. So a missing name must not stay silent.
+echo "== install: the platform programs get their own images"
+install absent || fail "images" "the installation failed"
+while read -r name release value; do
+  if [[ -z ${name} || ${name} == "#" ]]; then continue; fi
+  grep -qE "^helm upgrade --install ${release} .*--set-string ${value}.repository=registry.example:5000/program --set-string ${value}.tag=1( |$)" "${work}/calls" ||
+    fail "images" "${release} does not get the image ${name}"
+done <"${root}/deploy/platform/images.txt"
+if FAKE_IMAGE="" install absent; then fail "no image" "the installation did not fail"; fi
+has "no image" "Set images.cert-manager-controller"
+lacks "no image" "All parts are ready"
 
 if ((failed)); then
   echo "The last output:" >&2

@@ -3,18 +3,20 @@ import { expect, test, type Page } from "@playwright/test";
 import { accountId, createAccount, logInToProvider } from "./lib/accounts.ts";
 import { adminUi, logIn } from "./lib/admin-ui.ts";
 import {
+  causeWrongHandshake,
   containersWithoutLog,
   findPatterns,
   findValues,
   hasEvent,
   linesOf,
+  nodeLog,
   readAllLogs,
   removeCopy,
   timeOf,
   type AllLogs,
 } from "./lib/all-logs.ts";
 import { newTrace, textLines } from "./lib/logs.ts";
-import { sendMail } from "./lib/mail.ts";
+import { receivedMails, reloadMailServer, sendMail, sendMails } from "./lib/mail.ts";
 import { testMessage } from "./lib/messages.ts";
 import { installedSecrets, usedSecrets } from "./lib/secrets.ts";
 import { administratorApi } from "./lib/settings-api.ts";
@@ -82,17 +84,50 @@ test("each part has its log lines (SC-010)", async ({ page }) => {
 /** RFC 3339 with `T` and `Z`. Kubernetes writes such a time before each line. */
 const correctTime = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/gu;
 
+/** The time of Postfix, e.g. `Dec 28 12:57:57`. */
+const postfixTime = /[A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2}/u;
+
+/**
+ * Two programs of Postfix write statistics with a time: `anvil` counts clients, and `scache` keeps open connections to a next hop.
+ * They write them each 10 minutes and at their end. A reload ends them. Postfix keeps a connection only if more mail waits.
+ */
+async function writeStatistics(): Promise<void> {
+  const api = await administratorApi();
+  const domain = `o-${randomUUID().slice(0, 13)}.example`;
+  await api.apply(domain, settings);
+  const messages = await Promise.all(Array.from({ length: 40 }, async () => await testMessage("clean", `user@${domain}`)));
+  const results = await sendMails(messages.map(({ text }) => ({ from: "sender@outside.example", recipients: [`user@${domain}`], message: text })));
+  for (const { data } of results) { expect(data).toMatch(/^250 /u); }
+  await expect.poll(async () => (await receivedMails("next-hop-1", domain)).length, { timeout: 60_000 }).toBe(messages.length);
+  await reloadMailServer();
+  await expect.poll(async () => {
+    const lines = await textLines("mta-in");
+    const last = lines.slice(lines.findLastIndex((line) => / postfix\/master\[\d+\]: reload /u.test(line)));
+    return ["anvil", "scache"].filter((program) => last.some((line) => line.includes(` postfix/${program}[`) && line.includes(": statistics: ")));
+  }, { message: "programs with statistics after the reload" }).toEqual(["anvil", "scache"]);
+}
+
 test("no log line has its time in another format than RFC 3339 (FR-009)", async ({ page }) => {
   await useEachPart(page);
-  for (const part of ["mta-in", "content-filter", "postgresql"] as const) {
-    // oxlint-disable-next-line no-await-in-loop -- one check after the other gives one clear message.
-    const lines = (await textLines(part)).filter((line) => line !== "");
-    expect.soft(lines.length, `lines of ${part}`).toBeGreaterThan(0);
-    // The text of a message can have a time too, e.g. of a mail. It comes later in the line.
-    // Only the statistics of Postfix always end with a time of Postfix itself.
-    const own = lines.map((line) => (line.includes("postfix/anvil[") ? line : line.slice(0, 40)));
-    const wrong = own.filter((line) => /\d{1,2}:\d{2}:\d{2}/u.test(line.replaceAll(correctTime, "")));
-    expect.soft(wrong.slice(0, 3), `lines of ${part} with a time of another format`).toEqual([]);
+  await writeStatistics();
+  await causeWrongHandshake();
+  const logs = await readAllLogs();
+  try {
+    const programs = [
+      ...logs.files.map(({ pod, container, lines }) => ({ name: `${pod} ${container}`, lines })),
+      { name: "Kubernetes", lines: await nodeLog() },
+    ];
+    for (const { name, lines } of programs) {
+      const wrong = lines.filter((line) => {
+        const rest = line.replaceAll(correctTime, (time) => " ".repeat(time.length));
+        // The text of a message can have a time too, e.g. of a mail. It comes later in the line.
+        // Postfix writes no text of a message in its own format of a time. So its lines have none at any place.
+        return /\d{1,2}:\d{2}:\d{2}/u.test(rest.slice(0, 40)) || (line.includes(" postfix/") && postfixTime.test(line));
+      });
+      expect.soft(wrong.slice(0, 3), `lines of ${name} with a time of another format`).toEqual([]);
+    }
+  } finally {
+    await removeCopy(logs);
   }
 });
 

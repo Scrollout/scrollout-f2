@@ -1,4 +1,7 @@
 {{- $labels := include "f2.labels" . }}
+{{- $server := required "Set postgresql.server" .Values.postgresql.server }}
+{{- include "f2.localVolumes" (dict "context" . "servers" (list $server) "name" "database" "claim" "database-postgresql" "size" .Values.postgresql.storage) }}
+---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -109,7 +112,7 @@ spec:
           securityContext: {{- include "f2.containerSecurity" . | nindent 12 }}
           resources: { requests: { cpu: 50m, memory: 128Mi } }
           volumeMounts:
-            - { name: data, mountPath: /var/lib/postgresql }
+            - { name: database, mountPath: /var/lib/postgresql }
             - { name: files, mountPath: /files, readOnly: true }
             - { name: files, mountPath: /docker-entrypoint-initdb.d/10-databases.sql, subPath: 10-databases.sql, readOnly: true }
             - { name: certificate, mountPath: /certificates, readOnly: true }
@@ -133,7 +136,8 @@ spec:
               csi.cert-manager.io/key-usages: digital signature,server auth
               csi.cert-manager.io/fs-group: "999"
   volumeClaimTemplates:
-    - metadata: { name: data }
+    - metadata: { name: database }
       spec:
         accessModes: [ReadWriteOnce]
+        storageClassName: f2-local
         resources: { requests: { storage: {{ .Values.postgresql.storage }} } }

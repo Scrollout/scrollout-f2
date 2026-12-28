@@ -57,10 +57,56 @@ elif ! grep -q 'Set identityProvider.networks' "${work}/error"; then
   fail "own provider without its networks: another error: $(<"${work}/error")"
 fi
 
+# No part needs a volume provider: each volume is a folder on a server that the values name.
+if render "${work}/volumes" --set postgresql.server=database-server; then
+  volume=$(document "${work}/volumes" PersistentVolume f2-database-0)
+  for wanted in "path: /var/lib/f2/database" "name: database-postgresql-0" 'values: ["database-server"]' "persistentVolumeReclaimPolicy: Retain"; do
+    [[ ${volume} == *"${wanted}"* ]] || fail "volumes: the volume of the database does not have: ${wanted}"
+  done
+  claims=$(grep -c '^  volumeClaimTemplates:$' "${work}/volumes")
+  [[ $(grep -c '^        storageClassName: f2-local$' "${work}/volumes") == "${claims}" ]] || fail "volumes: a claim needs a volume provider"
+else
+  fail "volumes: $(<"${work}/error")"
+fi
+if render "${work}/no-server" --set postgresql.server=; then
+  fail "no server for the database: the chart does not refuse it"
+elif ! grep -q 'Set postgresql.server' "${work}/error"; then
+  fail "no server for the database: another error: $(<"${work}/error")"
+fi
+
+# Envoy cannot write the time of its own messages in the format of RFC 3339. Kubernetes writes the correct time before each line.
+# These parts of a log format have no time: thread, level, name of the logger, place in the code, and text.
+check_log_format() {
+  local proxies proxy format
+  proxies=$(sed -n '/^kind: EnvoyProxy$/,/^spec:$/s/^  name: //p' "$1")
+  if [[ -z ${proxies} ]]; then fail "no proxy"; fi
+  for proxy in ${proxies}; do
+    format=$(document "$1" EnvoyProxy "${proxy}" | sed -n 's/^  extraArgs: \["--log-format", "\(.*\)"\]$/\1/p')
+    if [[ ${format} != *%v* ]]; then
+      fail "proxy ${proxy}: no log format"
+    elif [[ ${format} =~ %[^tlng#v] ]]; then
+      fail "proxy ${proxy}: the log format can have a time: ${format}"
+    fi
+  done
+}
+
+# The installation waits for this number, see install.sh. Only the DaemonSet has it: in its pods, each new release would restart them.
+check_release_id() {
+  local proxy text
+  for proxy in admin mail; do
+    text=$(document "$1" EnvoyProxy "${proxy}")
+    if [[ $(grep -c 'f2-release' <<<"${text}") != 1 ]] || ! grep -qE '^ {12}metadata: \{ annotations: \{ f2-release: "1" \} \}$' <<<"${text}"; then
+      fail "proxy ${proxy}: its DaemonSet does not have the release ID, or its pods have it"
+    fi
+  done
+}
+
 # The optional Keycloak is behind the admin proxy, so no part needs a way to an outside provider.
 if render "${work}/keycloak"; then
   if grep -n 'out-to-identity-provider' "${work}/keycloak"; then fail "Keycloak: a way to an outside provider"; fi
   [[ $(document "${work}/keycloak" Certificate admin-hosts) == *'"login.f2.test"'* ]] || fail "Keycloak: its name is not in the certificate"
+  check_log_format "${work}/keycloak"
+  check_release_id "${work}/keycloak"
 else
   fail "Keycloak: $(<"${work}/error")"
 fi
