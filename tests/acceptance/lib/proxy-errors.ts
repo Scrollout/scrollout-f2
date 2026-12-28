@@ -12,7 +12,7 @@ export async function expectProxyLog(problem: Record<string, unknown>, line: Rec
     .toMatchObject([line]);
 }
 
-/** The errors of the proxy before a route: they come from no part of F2. */
+/** An error of the proxy for a request that reaches no part of F2. */
 export async function expectEarlyProblem(answer: Response, status: number, type: string): Promise<void> {
   expect(answer.headers.get("strict-transport-security")).toContain("max-age=31536000");
   expect(answer.headers.get("cache-control")).toBe("no-store");

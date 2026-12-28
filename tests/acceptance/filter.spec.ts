@@ -1,3 +1,5 @@
+// oxlint-disable max-lines -- one part of the acceptance tests is one file.
+// oxlint-disable import/max-dependencies -- a story test uses most of the test library.
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import {
@@ -13,19 +15,16 @@ import { expectDelivery, expectReceived } from "./lib/clean-mail.ts";
 import { textLines } from "./lib/logs.ts";
 import { receivedMails, removeLargeMail, sendMail, type Mail } from "./lib/mail.ts";
 import { messageNames, testMessage, type MessageName, type TestMessage } from "./lib/messages.ts";
+import { forms, gtubeAsOnlyText, gtubeInLongText, manyLinks, messageAtLimit } from "./lib/mime.ts";
+import { accepted, gtube, spam, tooComplex } from "./lib/replies.ts";
 import { administratorApi, type DomainSettings, type SettingsApi } from "./lib/settings-api.ts";
 import type { SmtpResult } from "./lib/smtp-client.ts";
-import { kubectl, startTimes, system } from "./lib/system.ts";
+import { kubectl, restartPart, startTimes, system } from "./lib/system.ts";
 
 type Level = DomainSettings["spamLevel"];
 
 const levels: readonly Level[] = [1, 5, 10];
 const nextHop = "next-hop-1.f2.test:1025";
-
-/** The replies of contracts/smtp-replies.md, complete. */
-const spam = "550 5.7.1 Spam message rejected";
-const gtube = "550 5.7.1 Gtube pattern";
-const accepted = /^250 2\.0\.0 /u;
 
 /** research.md, R9: what each level does with each message. */
 const expected: Record<MessageName, Record<Level, string | RegExp>> = {
@@ -85,6 +84,74 @@ for (const level of levels) {
     });
   }
 }
+
+for (const level of levels) {
+  test(`level ${level} finds GTUBE in each text part (2.1, FR-036)`, async () => {
+    const domain = domains[level];
+    for (const build of [gtubeAsOnlyText, gtubeInLongText]) {
+      // oxlint-disable-next-line no-await-in-loop -- one message after the other gives one clear message.
+      const { result } = await sendTo(domain, "clean", { message: build(`user@${domain}`) });
+      expect.soft(result.data, build.name).toBe(gtube);
+    }
+  });
+}
+
+test("a message with its score exactly at the reject limit is rejected (FR-035, edge case)", async () => {
+  const { id, text } = messageAtLimit();
+  const { result } = await sendTo(domains[10], "clean", { from: "s@outside.example", message: text });
+  // The weights belong to the version of Rspamd. With another score, this test needs another message.
+  await expect
+    .poll(async () => (await textLines("content-filter")).filter((line) => line.includes("rspamd_task_write_log") && line.includes(`<${id}>`)), { timeout: 10_000 })
+    .toEqual([expect.stringContaining("[9.50/9.50]")]);
+  expect(result.data).toBe(spam);
+});
+
+test("a message that the filter cannot read completely is rejected (FR-042, edge case)", async () => {
+  test.setTimeout(90_000);
+  const domain = domains[10];
+  const recipient = `user@${domain}`;
+  const messages = {
+    "10,001 parts": forms.manyParts(recipient, 10_001),
+    "70 levels of parts": forms.nestedParts(recipient, 70),
+    "9,900 parts": forms.manyParts(recipient, 9900),
+    "no end of the only multipart": forms.withoutEnd(recipient),
+    "a space before the colon of a header": forms.spaceBeforeColon(recipient),
+  };
+  const replies: Record<string, string | undefined> = {};
+  for (const [name, message] of Object.entries(messages)) {
+    // oxlint-disable-next-line no-await-in-loop -- one large message after the other.
+    replies[name] = (await sendTo(domain, "clean", { message })).result.data;
+  }
+  expect(replies).toEqual({
+    "10,001 parts": tooComplex,
+    "70 levels of parts": tooComplex,
+    "9,900 parts": expect.stringMatching(accepted),
+    "no end of the only multipart": expect.stringMatching(accepted),
+    "a space before the colon of a header": expect.stringMatching(accepted),
+  });
+});
+
+test("the filter checks each link of a message, or rejects the message (FR-042, edge case)", async () => {
+  test.setTimeout(240_000);
+  const domain = domains[1];
+  const recipient = `user@${domain}`;
+  const spamLink = "http://admin:secret@203.0.113.7:8443/login";
+  // With too many links, the filter takes a sample, and each start gives another one.
+  for (const start of [1, 2, 3]) {
+    // oxlint-disable no-await-in-loop -- one start after the other.
+    await restartPart("content-filter");
+    // The cluster needs a moment to send connections to the new pod.
+    await expect(async () => {
+      await expectDelivery(domain, "next-hop-1");
+    }).toPass({ timeout: 30_000 });
+    const replies: (string | undefined)[] = [];
+    for (const message of [manyLinks(recipient, 9000, spamLink), manyLinks(recipient, 9000, "The end."), manyLinks(recipient, 10_100, "The end.")]) {
+      replies.push((await sendTo(domain, "clean", { message })).result.data);
+    }
+    // oxlint-enable no-await-in-loop
+    expect.soft(replies, `start ${start}`).toEqual([spam, expect.stringMatching(accepted), tooComplex]);
+  }
+});
 
 test("one control changes the result of the same message, without a restart (2.2, 2.3, 2.4, FR-011, FR-032, SC-004)", async ({ page }) => {
   test.setTimeout(60_000);

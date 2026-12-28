@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 /** Addresses and names of the local test system. They match deploy/local/. */
 export const system = {
   mailAddress: "172.30.25.10",
+  mailName: "mx.f2.test",
   adminAddress: "172.30.43.10",
   podNetwork: "10.42.0.0/16",
   serviceNetwork: "10.43.0.0/16",

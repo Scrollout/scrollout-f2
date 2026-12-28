@@ -14,6 +14,9 @@ import (
 
 const maxBody = 1 << 20
 
+// Rspamd adds the weights as binary numbers, so the sum of a message exactly at the limit can be slightly lower than the limit.
+const roundingError = 0.000001
+
 type request struct {
 	Revision   string   `json:"revision"`
 	Recipients []string `json:"recipients"`
@@ -54,7 +57,7 @@ func Handler(logger *slog.Logger, get func(number revisions.Number) *revisions.R
 			problem.Write(logger, w, r, problem.Internal)
 			return
 		}
-		problem.WriteJSON(logger, w, r, http.StatusOK, settings{actions{limit}, []string{"F2_SETTINGS"}})
+		problem.WriteJSON(logger, w, r, http.StatusOK, settings{actions{limit - roundingError}, []string{"F2_SETTINGS"}})
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { problem.Write(logger, w, r, problem.NotFound) })
 	return mux

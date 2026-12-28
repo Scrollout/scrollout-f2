@@ -18,6 +18,8 @@ export interface TlsOffer {
 export interface SmtpRequest {
   readonly host: string;
   readonly port?: number;
+  /** Complete commands before `MAIL`. */
+  readonly commands?: readonly string[];
   readonly from: string;
   readonly recipients: readonly string[];
   /** Complete `RCPT` commands after these recipients, one byte for each character. For forms that `recipients` cannot send. */
@@ -29,15 +31,16 @@ export interface SmtpRequest {
   readonly announcedSize?: number;
   /** Milliseconds between the last recipient and the message. */
   readonly pause?: number;
+  /** Milliseconds between two tries. The client sends the same message a second time in the same session. */
+  readonly repeatAfter?: number;
   /** Milliseconds for each reply. */
   readonly timeout?: number;
 }
 
-export interface SmtpResult {
-  readonly greeting: string;
-  readonly ehlo: string;
-  /** Version and key exchange, e.g. `TLSv1.3 X25519MLKEM768`. */
-  readonly tls?: string;
+/** The replies to one message. */
+export interface Transaction {
+  /** Time of the start, in milliseconds since 1970. */
+  readonly startAt?: number;
   readonly mail: string;
   readonly recipients: string[];
   /** Times of the last reply to a recipient and of the start of the message, in milliseconds since 1970. */
@@ -45,11 +48,22 @@ export interface SmtpResult {
   readonly dataAt?: number;
   /** The final reply. Absent if no recipient was accepted, or if the request has no message. */
   readonly data?: string;
+}
+
+/** With `repeatAfter`, the replies to the second try are here, and those to the first one in `firstTry`. */
+export interface SmtpResult extends Transaction {
+  readonly greeting: string;
+  readonly ehlo: string;
+  /** Version and key exchange, e.g. `TLSv1.3 X25519MLKEM768`. */
+  readonly tls?: string;
+  /** Replies to `commands`. */
+  readonly commands: string[];
+  readonly firstTry?: Transaction;
   /** Absent if the session ended without an error. */
   readonly error?: string;
 }
 
-type Result = { -readonly [key in keyof SmtpResult]: SmtpResult[key] };
+type Changeable<Type> = { -readonly [key in keyof Type]: Type[key] };
 
 /** Reads complete replies, also those with several lines. */
 class Session {
@@ -160,7 +174,7 @@ function accepted(reply: string): boolean {
 }
 
 /** One recipient after the other, as a mail server does. */
-async function sendRecipients(session: Session, request: SmtpRequest, result: Result): Promise<void> {
+async function sendRecipients(session: Session, request: SmtpRequest, result: Transaction): Promise<void> {
   for (const recipient of request.recipients) {
     // oxlint-disable-next-line no-await-in-loop -- SMTP sends one command after the other.
     result.recipients.push(await session.command(`RCPT TO:<${recipient}>`));
@@ -181,14 +195,8 @@ async function sendMessage(session: Session, message: string): Promise<string> {
   return await session.command(`${body}${body.endsWith("\r\n") ? "" : "\r\n"}.`);
 }
 
-async function talk(session: Session, request: SmtpRequest, result: Result): Promise<void> {
-  result.greeting = await session.reply();
-  result.ehlo = await session.command("EHLO client.outside.example");
-  if (request.startTls !== undefined) {
-    await session.command("STARTTLS");
-    result.tls = await session.startTls(request.startTls);
-    result.ehlo = await session.command("EHLO client.outside.example");
-  }
+async function transact(session: Session, request: SmtpRequest, result: Changeable<Transaction>): Promise<void> {
+  result.startAt = Date.now();
   const size = request.announcedSize === undefined ? "" : ` SIZE=${request.announcedSize}`;
   result.mail = await session.command(`MAIL FROM:<${request.from}>${size}`);
   await sendRecipients(session, request, result);
@@ -200,11 +208,33 @@ async function talk(session: Session, request: SmtpRequest, result: Result): Pro
     result.dataAt = Date.now();
     result.data = await sendMessage(session, request.message);
   }
+}
+
+async function talk(session: Session, request: SmtpRequest, result: Changeable<SmtpResult>): Promise<void> {
+  result.greeting = await session.reply();
+  result.ehlo = await session.command("EHLO client.outside.example");
+  if (request.startTls !== undefined) {
+    await session.command("STARTTLS");
+    result.tls = await session.startTls(request.startTls);
+    result.ehlo = await session.command("EHLO client.outside.example");
+  }
+  for (const command of request.commands ?? []) {
+    // oxlint-disable-next-line no-await-in-loop -- SMTP sends one command after the other.
+    result.commands.push(await session.command(command));
+  }
+  if (request.repeatAfter !== undefined) {
+    const firstTry: Changeable<Transaction> = { mail: "", recipients: [] };
+    result.firstTry = firstTry;
+    await transact(session, request, firstTry);
+    await session.command("RSET");
+    await sleep(request.repeatAfter);
+  }
+  await transact(session, request, result);
   await session.command("QUIT");
 }
 
 export async function send(request: SmtpRequest): Promise<SmtpResult> {
-  const result: Result = { greeting: "", ehlo: "", mail: "", recipients: [] };
+  const result: Changeable<SmtpResult> = { greeting: "", ehlo: "", commands: [], mail: "", recipients: [] };
   const session = new Session(connectTcp(request.port ?? 25, request.host), request.timeout ?? 30_000);
   try {
     await talk(session, request, result);

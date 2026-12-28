@@ -114,6 +114,24 @@ for (const helper of helpers) {
   }
 }
 
+test("an open session gets its normal result as soon as smtp-access runs again (US3/AC3, FR-033)", async () => {
+  const message = await testMessage("clean", recipient);
+  await stopPart("smtp-access");
+  // The time for the start of smtp-access, and for the first connections to its new pod.
+  const session = send(message, { repeatAfter: 30_000 });
+  await sleep(3000);
+  const start = Date.now();
+  await startPart("smtp-access");
+  const done = Date.now();
+  const result = await session;
+  expect(result.firstTry?.recipientsAt, "the first try came before the start").toBeLessThan(start);
+  expect(result.startAt, "the second try came after the start").toBeGreaterThan(done + 5000);
+  expect(result.firstTry?.recipients).toEqual([expect.stringMatching(tryAgain)]);
+  expect(result.recipients).toEqual([expect.stringMatching(/^250 2\.1\.5 /u)]);
+  expect(result.data).toMatch(accepted);
+  await expectReceived("next-hop-1", message.id);
+});
+
 test("a check of content-filter does not end (3.2, 3.3, FR-040, FR-043, SC-008, Q-35)", async () => {
   const message = await testMessage("clean", recipient);
   await addSlowCheck();

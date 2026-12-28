@@ -1,9 +1,14 @@
-# Changes a wrong RCPT command before Postfix reads it, so its sender gets a final reply. See regexp_table(5).
+# Changes a command before Postfix reads it, so its sender gets a final reply. See regexp_table(5).
 # Postfix ignores white space before the command, and takes the inner address of `<a <b>>`. It also reads a list or a group, e.g. `a@:;b`.
 # So only one address passes, and no `<` or `>` comes after it.
 if /^[[:space:]]*RCPT[[:space:]]+TO:/
 # `postmaster` without a domain: Postfix would accept it before all restrictions. This name is in no hosted domain.
 /^[[:space:]]*RCPT[[:space:]]+TO:[[:space:]]*<?[[:space:]]*(@[^()<>"\;:[:space:]]*:)?"?\\?p\\?o\\?s\\?t\\?m\\?a\\?s\\?t\\?e\\?r"?[[:space:]]*>?([[:space:]][^<>]*)?$/ RCPT TO:<postmaster@without-a-domain.invalid>
 # RFC 5321, section 4.1.2: a local part is a dot-string or a quoted string in ASCII. Postfix refuses the address "(".
-!;^[[:space:]]*RCPT[[:space:]]+TO:[[:space:]]*<?[[:space:]]*(@[^()<>"\;:[:space:]]*:)?([a-z0-9!#$%&'*+/=?^_`{|}~-]+([.][a-z0-9!#$%&'*+/=?^_`{|}~-]+)*|"([] !#-[^-~]|\\[ -~])*")(@([[][^][()<>"\;,[:space:]]*[]]|[^][()<>"\;:,[:space:]]+))?[[:space:]]*>?([[:space:]][^<>]*)?$; RCPT TO:<(>
+# A quoted string needs a domain: Postfix would read <"user@a.example"> as <user@a.example>, but Rspamd would find no domain.
+!;^[[:space:]]*RCPT[[:space:]]+TO:[[:space:]]*<?[[:space:]]*(@[^()<>"\;:[:space:]]*:)?([a-z0-9!#$%&'*+/=?^_`{|}~-]+([.][a-z0-9!#$%&'*+/=?^_`{|}~-]+)*(@([[][^][()<>"\;,[:space:]]*[]]|[^][()<>"\;:,[:space:]]+))?|"([] !#-[^-~]|\\[ -~])*"@([[][^][()<>"\;,[:space:]]*[]]|[^][()<>"\;:,[:space:]]+))[[:space:]]*>?([[:space:]][^<>]*)?$; RCPT TO:<(>
+# RFC 5321, section 4.1.1.3: a server ignores a route. With two hosts in it, Rspamd would find another recipient than Postfix.
+;^[[:space:]]*RCPT[[:space:]]+TO:[[:space:]]*<?[[:space:]]*@[^()<>"\;:[:space:]]*:([^<>]*[^<>[:space:]])[[:space:]]*>?([[:space:]][^<>]*)?$; RCPT TO:<${1}>${2}
 endif
+# This server keeps no mail for a pickup. Without this rule, the reply has no enhanced status code.
+/^[[:space:]]*ETRN([[:space:]].*)?$/ DISABLED

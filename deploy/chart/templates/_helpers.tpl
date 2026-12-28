@@ -55,6 +55,7 @@ capabilities: { drop: [ALL] }
 A route for one admin host. Only this template makes such routes, so each one sets HSTS.
 include "f2.adminRoute" (dict "context" . "name" "login" "host" "login.example" "rules" $rules)
 Each rule: service, port, and as an option methods.
+Or: path, a regular expression, and answer, the HTTPRouteFilter that answers itself.
 */}}
 {{- define "f2.adminRoute" -}}
 apiVersion: gateway.networking.k8s.io/v1
@@ -66,12 +67,21 @@ spec:
   parentRefs: [{ name: admin, sectionName: https }]
   hostnames: [{{ .host | quote }}]
   rules:
-    {{- range .rules }}
+    {{- range $rule := .rules }}
     - filters:
         - type: ResponseHeaderModifier
           responseHeaderModifier:
             set: [{ name: Strict-Transport-Security, value: max-age=31536000; includeSubDomains }]
-      backendRefs: [{ name: {{ .service }}, port: {{ .port }} }]
+        {{- with .answer }}
+        - type: ExtensionRef
+          extensionRef: { group: gateway.envoyproxy.io, kind: HTTPRouteFilter, name: {{ . }} }
+        {{- end }}
+      {{- with .service }}
+      backendRefs: [{ name: {{ . }}, port: {{ $rule.port }} }]
+      {{- end }}
+      {{- with .path }}
+      matches: [{ path: { type: RegularExpression, value: {{ . | quote }} } }]
+      {{- end }}
       {{- with .methods }}
       matches:
         {{- range . }}

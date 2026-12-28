@@ -16,15 +16,20 @@ relay_domains = socketmap:inet:smtp-access:10032:domains
 parent_domain_matches_subdomains =
 smtputf8_enable = no
 disable_vrfy_command = yes
-# A final reply for `postmaster` without a domain, and for a local part that breaks RFC 5321.
+# A final reply for `postmaster` without a domain, for a local part that breaks RFC 5321, and for ETRN.
 smtpd_command_filter = regexp:/etc/postfix/commands
-# No report about a success: it would go to the envelope sender, which can be forged.
-smtpd_discard_ehlo_keywords = dsn
+# No report about a success: it would go to the envelope sender, which can be forged. No mail for a pickup.
+smtpd_discard_ehlo_keywords = dsn, etrn
+# RFC 5321 allows an address that starts with "-". No program here gets an address as an argument.
+allow_min_user = yes
+# By default, Postfix accepts mail to this address before all restrictions. This server makes no address checks.
+address_verify_sender =
 
 # --- smtp-access: first the policy, so an absent smtp-access gives 451 and never 550. ---
 smtpd_relay_restrictions = check_policy_service inet:smtp-access:10031, reject_unauth_destination
 smtpd_policy_service_timeout = 3s
-smtpd_policy_service_try_limit = 1
+# With one try, Postfix keeps a broken connection until the session ends. Only the second try opens a new one.
+smtpd_policy_service_try_limit = 2
 smtpd_policy_service_default_action = 451 4.3.0 Service unavailable - try again later
 relay_domains_reject_code = 550
 

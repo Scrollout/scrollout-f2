@@ -4,6 +4,8 @@ import type { SmtpResult } from "./smtp-client.ts";
 /** The replies of contracts/smtp-replies.md. */
 export const accepted = /^250 2\.0\.0 /u;
 export const gtube = "550 5.7.1 Gtube pattern";
+export const spam = "550 5.7.1 Spam message rejected";
+export const tooComplex = "550 5.7.1 Message too complex to check";
 export const relayDenied = /^550 5\.7\.1 .*Relay access denied$/u;
 export const tryAgain = /^451 4\.3\.0 (?:.*: )?Service unavailable - try again later$/u;
 export const noSettings = /^451 4\.3\.0 (?:Settings not available|(?:.*: )?Service unavailable - try again later)$/u;

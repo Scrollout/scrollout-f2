@@ -1,8 +1,21 @@
+// oxlint-disable max-lines -- one part of the acceptance tests is one file.
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { expect, test } from "@playwright/test";
 import { rawMail, receivedMails, sendMail, sendMails, type NextHop } from "./lib/mail.ts";
 import { administratorApi } from "./lib/settings-api.ts";
+import { system } from "./lib/system.ts";
+
+const badSyntax = /^501 5\.1\.3 /u;
+const denied = /^550 5\.7\.1 .*Relay access denied$/u;
+const recipientAccepted = /^250 2\.1\.5 /u;
+
+/** By default, Postfix accepts this address before all restrictions. */
+const doubleBounces = [
+  `double-bounce@${system.mailName}`,
+  String.raw`"double\-bounce"@${system.mailName.toUpperCase()}`,
+  `@x.example:double-bounce@${system.mailName}`,
+];
 
 /** Each run has its own domains, so a second run does not see the first one. */
 const run = randomUUID().slice(0, 8);
@@ -87,6 +100,27 @@ test("a domain that was refused before gets mail after its change is applied (FR
   await waitForMail("next-hop-1", subject);
 });
 
+test("an open session uses a change as soon as it is applied (US1/AC2, FR-033)", async () => {
+  test.setTimeout(90_000);
+  const domain = `open-${run}.example`;
+  const recipient = `user@${domain}`;
+  const subject = `open ${randomUUID()}`;
+  const api = await administratorApi();
+  const session = sendMail({ from: "sender@outside.example", recipients: [recipient], message: cleanMessage(recipient, subject), repeatAfter: 20_000 });
+  // The client needs a moment to start. The times below prove the order.
+  await sleep(3000);
+  const start = Date.now();
+  await api.apply(domain, { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 });
+  const end = Date.now();
+  const result = await session;
+  expect(result.firstTry?.recipientsAt, "the first try came before the change").toBeLessThan(start);
+  expect(result.startAt, "the second try came after the change").toBeGreaterThan(end);
+  expect(result.firstTry?.recipients).toEqual([expect.stringMatching(denied)]);
+  expect(result.recipients).toEqual([expect.stringMatching(recipientAccepted)]);
+  expect(result.data).toMatch(/^250 2\.0\.0 /u);
+  await waitForMail("next-hop-1", subject);
+});
+
 test("no address form opens the relay (1.3, SC-005)", async () => {
   const recipients = [
     `user%other.example@${domainA}`,
@@ -96,7 +130,10 @@ test("no address form opens the relay (1.3, SC-005)", async () => {
     "user@[192.0.2.1]",
     `user@sub.${domainA}`,
     "user@other.example",
+    "-user@other.example",
     "user",
+    `@${domainA},@${domainB}:user@other.example`,
+    ...doubleBounces,
   ];
   for (const recipient of recipients) {
     // A session for each one: a refused recipient never changes the answer for the next one.
@@ -107,9 +144,22 @@ test("no address form opens the relay (1.3, SC-005)", async () => {
   }
 });
 
-const badSyntax = /^501 5\.1\.3 /u;
-const denied = /^550 5\.7\.1 .*Relay access denied$/u;
-const recipientAccepted = /^250 2\.1\.5 /u;
+test("the address of Postfix for its own checks changes nothing for a hosted recipient (1.3, FR-034, SC-005)", async () => {
+  const recipient = `user@${domainA}`;
+  const subject = `double bounce ${randomUUID()}`;
+  const result = await sendMail({
+    from: "sender@outside.example",
+    recipients: [recipient, ...doubleBounces, `double-bounce@${domainA}`],
+    message: cleanMessage(recipient, subject),
+  });
+  expect(result.recipients).toEqual([
+    expect.stringMatching(recipientAccepted),
+    ...doubleBounces.map((): unknown => expect.stringMatching(denied)),
+    expect.stringMatching(recipientAccepted),
+  ]);
+  expect(result.data).toMatch(/^250 2\.0\.0 /u);
+  await waitForMail("next-hop-1", subject);
+});
 
 function rcpt(address: string): string {
   return `RCPT TO:${address}`;
@@ -136,6 +186,7 @@ test("postmaster without a domain is refused at once (1.3, FR-034, SC-005)", asy
     "< postmaster >",
     "<@x.example:postmaster>",
     `<@${domainA}:postmaster>`,
+    "<@x.example,@y.example:postmaster>",
   ].map((form) => rcpt(form));
   // Postfix ignores white space before a command.
   forms.push(` ${rcpt("<postmaster>")}`, `\f${rcpt("<postmaster>")}`);
@@ -179,17 +230,26 @@ test("a local part that breaks RFC 5321 gets a final reply (FR-033, edge case)",
     rcpt(`<user@${domainA}(comment)>`),
     rcpt(`<foo <user@${domainA}>>`),
     rcpt(`<foo <first..last@${domainA}>>`),
+    rcpt(`<@x.example,@y.example:first..last@${domainA}>`),
+    // The complete address in quotes is a local part without a domain.
+    rcpt(`<"user@${domainA}">`),
+    rcpt('<"user">'),
     `\f${rcpt(`<first..last@${domainA}>`)}`,
   );
   expect(await repliesTo(wrong)).toEqual(each(wrong, badSyntax));
 });
 
 test("a local part in quotes or with special characters reaches the next hop (FR-033, edge case)", async () => {
-  const localParts = ['"first..last"', '"last."', '"john doe"', String.raw`"a\"b"`, "o'neil+tag.x_y", "#$&'*+/=?^_`{|}~-"];
+  const localParts = ["-user", '"first..last"', '"last."', '"john doe"', String.raw`"a\"b"`, "o'neil+tag.x_y", "#$&'*+/=?^_`{|}~-"];
   const subject = `local parts ${randomUUID()}`;
-  const commands = [...localParts.map((localPart) => `<${localPart}@${domainA}>`), `user@${domainA}`, ` <user@${domainA}>`];
+  const commands = [
+    ...localParts.map((localPart) => `<${localPart}@${domainA}>`),
+    `user@${domainA}`,
+    ` <user@${domainA}>`,
+    `<@x.example,@y.example:user@${domainA}>`,
+  ];
   const result = await sendMail({
-    from: "sender@outside.example",
+    from: "-news@outside.example",
     recipients: [],
     recipientCommands: commands.map((address) => rcpt(address)),
     message: cleanMessage(`user@${domainA}`, subject),
@@ -214,6 +274,13 @@ test("the gateway sends no report about a success (Bounces)", async () => {
   await expect.poll(async () => (await receivedMails("next-hop-1", subject)).length, { timeout: 15_000 }).toBeGreaterThan(0);
   await sleep(2000);
   expect(await receivedMails("outside-mail", sender)).toHaveLength(0);
+});
+
+test("the gateway does not offer ETRN, and refuses it with an enhanced status code (FR-043)", async () => {
+  const commands = ["ETRN", "ETRN other.example", "ETRN @", `ETRN ${domainA}`, " etrn other.example"];
+  const result = await sendMail({ from: "sender@outside.example", recipients: [], commands });
+  expect.soft(result.ehlo).not.toMatch(/^250[- ]ETRN$/mu);
+  expect(result.commands).toEqual(commands.map((): unknown => expect.stringMatching(/^500 5\.5\.2 /u)));
 });
 
 test("encryption is an offer (FR-048, Q-29)", async () => {

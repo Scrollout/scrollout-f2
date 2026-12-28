@@ -18,7 +18,7 @@ func (s *Store) AddLoginAttempt(ctx context.Context, state Hash, attempt LoginAt
 	})
 }
 
-// TakeLoginAttempt gives an attempt once. After that, or after 10 minutes, it is ErrNotFound.
+// TakeLoginAttempt gives an attempt once. After that, or after 24 hours, it is ErrNotFound.
 func (s *Store) TakeLoginAttempt(ctx context.Context, state Hash) (LoginAttempt, error) {
 	var attempt LoginAttempt
 	err := s.transaction(ctx, state, func(q *queries.Queries) error {

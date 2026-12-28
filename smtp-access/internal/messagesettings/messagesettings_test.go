@@ -19,6 +19,8 @@ func TestEachCaseOfTheContract(t *testing.T) {
 	settings.Use(t, 7, "a.example", "b.example")
 	logger := slog.New(slog.DiscardHandler)
 	handler := platform.Observe(logger, messagesettings.Handler(logger, settings.Get))
+	// The limit of level 5 is 7.0. smtp-access.md says why the answer is a little lower.
+	const settingsOfLevel5 = `{"actions":{"reject":6.999999},"symbols":["F2_SETTINGS"]}`
 	for name, test := range map[string]struct {
 		body   string
 		status int
@@ -41,7 +43,7 @@ func TestEachCaseOfTheContract(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/messageSettings", strings.NewReader(test.body)))
 		if test.status == http.StatusOK {
-			if got := recorder.Body.String(); recorder.Code != http.StatusOK || got != `{"actions":{"reject":7},"symbols":["F2_SETTINGS"]}` {
+			if got := recorder.Body.String(); recorder.Code != http.StatusOK || got != settingsOfLevel5 {
 				t.Errorf("%s: %d %s", name, recorder.Code, got)
 			}
 			continue

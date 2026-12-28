@@ -1,3 +1,4 @@
+// oxlint-disable max-lines -- one part of the acceptance tests is one file.
 // oxlint-disable import/max-dependencies -- a story test uses most of the test library.
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -198,6 +199,30 @@ test("a request that is no correct HTTP gets the error format of the settings AP
   await expectEarlyProblem(await sendRaw(system.apiHost, "GARBAGE\r\n\r\n"), 400, "malformed");
   // HTTP/1.1 needs the header Host. The client cannot choose the ID.
   await expectEarlyProblem(await sendRaw(system.apiHost, "GET /domains HTTP/1.1\r\nX-Request-Id: 1\r\n\r\n"), 400, "malformed");
+});
+
+/** Sends a path as it is. `fetch` would correct it. */
+async function askFor(method: string, path: string): Promise<Response> {
+  const lines = [`${method} ${path} HTTP/1.1`, `Host: ${system.apiHost}`, "Connection: close"];
+  return await sendRaw(system.apiHost, `${lines.join("\r\n")}\r\n\r\n`);
+}
+
+test("a path with a wrong percent sign gets the error format of the settings API (FR-025)", async () => {
+  const wrong = [
+    ["GET", "/domains/%zz"],
+    ["GET", "/domains/a%"],
+    ["GET", "/domains/a%2"],
+    ["GET", "/domains/a%?x=1"],
+    ["PUT", "/domains/50%off.example"],
+  ] as const;
+  await Promise.all(wrong.map(async ([method, path]) => {
+    await expectEarlyProblem(await askFor(method, path), 400, "malformed");
+  }));
+  // These paths are correct. The request has no token, and the settings API itself says so.
+  await Promise.all(["/domains/a%2Fb", "/domains/a.example?x=%zz"].map(async (path) => {
+    const problem = await expectProblem(await askFor("GET", path), 401, "unauthenticated");
+    expect(problem["instance"], path).toMatch(/^urn:trace:/u);
+  }));
 });
 
 async function expectHeaderLimit(size: number): Promise<void> {
