@@ -46,6 +46,8 @@ identityProvider:
   # The parts that check a login can call only these addresses.
   networks: []
   port: 443
+  # The certificate of the CA of the company in PEM format, if the certificate of the provider comes from it. Empty for a public CA.
+  certificateAuthority: ""
   audience: config-api
   roleClaim: roles
   administratorRole: Administrator

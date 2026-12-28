@@ -10,6 +10,21 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 automountServiceAccountToken: false
 {{- end }}
+{{- with $.Values.identityProvider.certificateAuthority }}
+{{- if not (contains "-----BEGIN CERTIFICATE-----" .) }}
+{{- fail "Set identityProvider.certificateAuthority to a certificate in PEM format, or leave it empty" }}
+{{- end }}
+---
+# The CA of the company, for each part that calls the identity provider.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: identity-provider-ca
+  labels: {{- $labels | nindent 4 }}
+data:
+  identity-provider-ca.crt: |
+    {{- . | trim | nindent 4 }}
+{{- end }}
 {{- range $process := list "read" "write" "worker" }}
 {{- $name := printf "config-%s" $process }}
 ---
@@ -26,6 +41,9 @@ spec:
       labels:
         app: {{ $name }}
         {{- $labels | nindent 8 }}
+      {{- if ne $process "worker" }}
+      {{- with include "f2.trustAnnotations" $ }}{{ . | nindent 6 }}{{ end }}
+      {{- end }}
     spec:
       serviceAccountName: {{ $name }}
       # Only the worker uses the Kubernetes API.

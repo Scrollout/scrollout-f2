@@ -219,12 +219,29 @@ https://{{ required "Set hosts.login" .Values.hosts.login }}/realms/f2
   hostnames: {{ prepend (compact (list .Values.hosts.login)) .Values.hosts.api | toJson }}
 {{- end }}
 
-{{/* The certificate of the test CA, without its key. Programs in Go add each file of SSL_CERT_DIR to the public CAs. */}}
+{{/*
+The certificate of the test CA, without its key, and the one of the CA of the company, if the values have it.
+Programs in Go add each file of SSL_CERT_DIR to the public CAs.
+*/}}
 {{- define "f2.trustedCertificates" -}}
 name: trusted-certificates
+{{- if .Values.identityProvider.certificateAuthority }}
+projected:
+  sources:
+    - secret: { name: test-ca, items: [{ key: tls.crt, path: test-ca.crt }] }
+    - configMap: { name: identity-provider-ca }
+{{- else }}
 secret:
   secretName: test-ca
   items: [{ key: tls.crt, path: test-ca.crt }]
+{{- end }}
+{{- end }}
+
+{{/* Annotations of a pod with these certificates. The programs read them only at their start, so a new one replaces the pod. */}}
+{{- define "f2.trustAnnotations" -}}
+{{- with .Values.identityProvider.certificateAuthority -}}
+annotations: { checksum/identity-provider-ca: {{ sha256sum . }} }
+{{- end }}
 {{- end }}
 
 {{/*

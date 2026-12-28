@@ -1,18 +1,24 @@
 package api_test
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
 
 	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
+	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
@@ -233,6 +239,130 @@ func TestProviderIsAway(t *testing.T) {
 	expect(t, "the provider is back", s.as(t, get("/domains")), http.StatusOK, "")
 	s.provider.away.Store(true)
 	expect(t, "known keys", s.as(t, get("/domains")), http.StatusOK, "")
+}
+
+// events gives the text of each log entry to a test that waits for one.
+type events chan string
+
+func (e events) Write(line []byte) (int, error) {
+	var entry struct {
+		Text string `json:"msg"`
+	}
+	err := json.Unmarshal(line, &entry)
+	e <- entry.Text
+	return len(line), err
+}
+
+func (e events) wait(t *testing.T, want string) {
+	t.Helper()
+	limit := time.After(10 * time.Second)
+	for {
+		select {
+		case got := <-e:
+			if got == want {
+				return
+			}
+		case <-limit:
+			t.Fatalf("the log has no entry %q", want)
+		}
+	}
+}
+
+// start plays the start of the service, and gives its log. The end of the test stops the service.
+func (s *system) start(t *testing.T) events {
+	t.Helper()
+	log := make(events, 100)
+	// The context of the test ends before its cleanup.
+	ctx, stop := context.WithCancel(context.WithoutCancel(t.Context()))
+	ended := make(chan error, 1)
+	go func() { ended <- s.tokens.Load(ctx, platform.NewLogger(log, "test", slog.LevelInfo)) }()
+	t.Cleanup(func() {
+		// The service stops when one of its tasks ends.
+		select {
+		case err := <-ended:
+			t.Errorf("the task ended before the service: %v", err)
+		default:
+			stop()
+			noError(t, <-ended)
+		}
+	})
+	return log
+}
+
+// A restart of the service must not end the work in an open session.
+func TestProviderGoesAwayBeforeTheFirstRequest(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.start(t).wait(t, "keys of the identity provider loaded")
+	s.provider.away.Store(true)
+	expect(t, "first request", s.as(t, get("/domains")), http.StatusOK, "")
+}
+
+func TestProviderIsAwayAtTheStart(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.away.Store(true)
+	log := s.start(t)
+	log.wait(t, "the keys of the identity provider are absent, so each token gets 503")
+	s.provider.away.Store(false)
+	log.wait(t, "keys of the identity provider loaded")
+	s.provider.away.Store(true)
+	expect(t, "first request", s.as(t, get("/domains")), http.StatusOK, "")
+}
+
+// The provider can start after this service. Its tries until then must not delay the first request after the return.
+func TestTheTriesAtTheStartDoNotStopARequest(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.away.Store(true)
+	_ = s.start(t)
+	// Five failures in a row open a circuit breaker.
+	for end := time.Now().Add(20 * time.Second); s.provider.calls.Load() < 5; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the service does not try again")
+		}
+	}
+	// The request must not share the end of the fifth try.
+	time.Sleep(100 * time.Millisecond)
+	s.provider.away.Store(false)
+	expect(t, "first request", s.as(t, get("/domains")), http.StatusOK, "")
+}
+
+// The provider takes each connection and does not answer. The time limit of one call is 5 seconds.
+func TestAllRequestsShareOneAttempt(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.silent.Store(true)
+	sent := get("/domains")
+	sent.header = map[string]string{"Authorization": "Bearer " + s.provider.token(t, nil)}
+	began := time.Now()
+	var requests sync.WaitGroup
+	for range 12 {
+		requests.Go(func() {
+			expect(t, "no answer", s.settings.send(t, sent), http.StatusServiceUnavailable, "unavailable")
+		})
+	}
+	requests.Wait()
+	if duration := time.Since(began); duration > 8*time.Second {
+		t.Errorf("the requests took %s", duration)
+	}
+	equal(t, "calls of the provider", s.provider.calls.Load(), int32(1))
+}
+
+// A caller that goes away does not end the attempt for the other ones.
+func TestACallerThatGoesAwayDoesNotWait(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.silent.Store(true)
+	ctx, leave := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer leave()
+	request := httptest.NewRequestWithContext(ctx, http.MethodGet, "/domains", http.NoBody)
+	request.Header.Set("Authorization", "Bearer "+s.provider.token(t, nil))
+	began := time.Now()
+	s.settings.read.ServeHTTP(httptest.NewRecorder(), request)
+	if duration := time.Since(began); duration > 3*time.Second {
+		t.Errorf("the request took %s", duration)
+	}
 }
 
 // A valid token needs no call of the provider. So the first wrong token after a fault must not get the answer for this fault.

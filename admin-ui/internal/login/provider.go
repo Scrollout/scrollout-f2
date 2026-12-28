@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -102,14 +103,14 @@ func (p *Provider) endpoints(ctx context.Context) (*endpoints, error) {
 		return nil, fmt.Errorf("%w: %w", errAway, err)
 	}
 	var more struct {
-		Logout string `json:"end_session_endpoint"`
+		Logout  string   `json:"end_session_endpoint"`
+		Methods []string `json:"token_endpoint_auth_methods_supported"`
 	}
 	if err := found.Claims(&more); err != nil {
 		return nil, fmt.Errorf("read the addresses of the provider: %w", err)
 	}
 	endpoint := found.Endpoint()
-	// The default of OpenID Connect. Without it, the library tries each call twice.
-	endpoint.AuthStyle = oauth2.AuthStyleInHeader
+	endpoint.AuthStyle = secretStyle(more.Methods)
 	p.known = &endpoints{
 		oauth: oauth2.Config{
 			ClientID: p.settings.ClientID, ClientSecret: p.settings.ClientSecret, Endpoint: endpoint,
@@ -119,6 +120,15 @@ func (p *Provider) endpoints(ctx context.Context) (*endpoints, error) {
 		logout:   more.Logout,
 	}
 	return p.known, nil
+}
+
+// secretStyle says how to send the client secret. Without this choice, the library tries each call twice.
+// "client_secret_basic" is the default of OpenID Connect Discovery 1.0, section 3.
+func secretStyle(methods []string) oauth2.AuthStyle {
+	if slices.Contains(methods, "client_secret_post") && !slices.Contains(methods, "client_secret_basic") {
+		return oauth2.AuthStyleInParams
+	}
+	return oauth2.AuthStyleInHeader
 }
 
 // loginAddress is the page of the provider for one login attempt.

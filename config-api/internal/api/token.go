@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,12 +10,12 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/sony/gobreaker/v2"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
@@ -47,29 +48,42 @@ type caller struct {
 
 // Tokens checks access tokens with the keys of the identity provider.
 type Tokens struct {
-	rules    TokenRules
-	client   *http.Client
-	watch    *providerWatch
-	mutex    sync.Mutex
-	verifier *oidc.IDTokenVerifier
+	rules TokenRules
+	// The calls for a request, and the tries at the start. Each of them has its own circuit breaker.
+	// So the tries at the start do not stop a request when the provider is back.
+	forRequest, atStart *http.Client
+	seen                *answers
+
+	loading  singleflight.Group
+	verifier atomic.Pointer[oidc.IDTokenVerifier]
 }
 
-// NewTokens does not call the provider yet, so the service can start before it.
+// NewTokens does not call the provider yet, so the service can start before it. Load does this.
 func NewTokens(rules TokenRules) *Tokens {
-	watch := &providerWatch{next: newBreaker()}
-	return &Tokens{rules: rules, watch: watch, client: &http.Client{Transport: watch, Timeout: 5 * time.Second}}
+	seen := &answers{}
+	client := func() *http.Client {
+		return &http.Client{Transport: &providerWatch{next: newBreaker(), seen: seen}, Timeout: 5 * time.Second}
+	}
+	return &Tokens{rules: rules, forRequest: client(), atStart: client(), seen: seen}
 }
 
-// providerWatch counts the failed calls to the provider. The OIDC library does not tell this apart from a wrong token.
+// answers counts the calls to the provider that failed, and those with a complete answer.
+// The OIDC library does not tell a failed call apart from a wrong token.
+type answers struct {
+	failed, complete atomic.Int64
+}
+
 type providerWatch struct {
-	next   http.RoundTripper
-	failed atomic.Int64
+	next http.RoundTripper
+	seen *answers
 }
 
 func (p *providerWatch) RoundTrip(r *http.Request) (*http.Response, error) {
 	response, err := p.next.RoundTrip(r)
 	if err != nil || response.StatusCode >= http.StatusInternalServerError {
-		_ = p.failed.Add(1)
+		_ = p.seen.failed.Add(1)
+	} else if response.StatusCode == http.StatusOK {
+		_ = p.seen.complete.Add(1)
 	}
 	return response, err
 }
@@ -105,20 +119,79 @@ func (b *breaker) RoundTrip(r *http.Request) (*http.Response, error) {
 	return response, err
 }
 
-// keys loads the address of the keys at the first use. The library then loads and renews the keys itself.
-func (t *Tokens) keys(ctx context.Context) (*oidc.IDTokenVerifier, error) {
-	t.mutex.Lock()
-	defer t.mutex.Unlock()
-	if t.verifier != nil {
-		return t.verifier, nil
+// Load gets the keys at the start of the service. So a session that is already open can go on if the provider then goes away.
+// It ends only with the service, because the service stops when one of its tasks ends.
+func (t *Tokens) Load(ctx context.Context, logger *slog.Logger) error {
+	backoff := platform.Backoff{First: time.Second, Max: 5 * time.Second}
+	for isFirst := true; ; isFirst = false {
+		_, err := t.keys(ctx, t.atStart)
+		if err == nil {
+			break
+		}
+		if isFirst && ctx.Err() == nil {
+			logger.WarnContext(ctx, "the keys of the identity provider are absent, so each token gets 503", slog.Any("error", err))
+		}
+		if platform.Wait(ctx, backoff.Next()) != nil {
+			return nil
+		}
 	}
-	// The library keeps this context for later calls, so it must not end with the request.
-	provider, err := oidc.NewProvider(oidc.ClientContext(context.WithoutCancel(ctx), t.client), t.rules.Issuer)
+	logger.InfoContext(ctx, "keys of the identity provider loaded")
+	<-ctx.Done()
+	return nil
+}
+
+// keys gives the verifier with the keys. Without one, all requests wait for the same attempt to load them.
+func (t *Tokens) keys(ctx context.Context, client *http.Client) (*oidc.IDTokenVerifier, error) {
+	if known := t.verifier.Load(); known != nil {
+		return known, nil
+	}
+	// The attempt goes on if this request ends, because other ones wait for it too.
+	attempt := t.loading.DoChan("", func() (any, error) { return nil, t.load(context.WithoutCancel(ctx), client) })
+	select {
+	case result := <-attempt:
+		if result.Err != nil {
+			return nil, fmt.Errorf("%w: %w", errProviderIsAway, result.Err)
+		}
+		return t.verifier.Load(), nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("%w: %w", errProviderIsAway, ctx.Err())
+	}
+}
+
+// load asks the provider for the address of its keys, and then for the keys. The library renews them later.
+func (t *Tokens) load(ctx context.Context, client *http.Client) error {
+	if t.verifier.Load() != nil {
+		// Another attempt ended a moment ago.
+		return nil
+	}
+	provider, err := oidc.NewProvider(oidc.ClientContext(ctx, client), t.rules.Issuer)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errProviderIsAway, err)
+		return err
 	}
-	t.verifier = provider.Verifier(&oidc.Config{ClientID: t.rules.Audience})
-	return t.verifier, nil
+	var published struct {
+		Keys       string   `json:"jwks_uri"`
+		Algorithms []string `json:"id_token_signing_alg_values_supported"`
+	}
+	if err = provider.Claims(&published); err != nil {
+		return fmt.Errorf("read the settings of the provider: %w", err)
+	}
+	// The library keeps this context for each later load of the keys. So it is new, without the trace of this request.
+	keys := oidc.NewRemoteKeySet(oidc.ClientContext(context.Background(), client), published.Keys)
+	// The library loads the keys only to check a signature. This one is always wrong.
+	unsigned := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256"}`)) + ".e30.AA"
+	before := t.seen.complete.Load()
+	if _, err = keys.VerifySignature(ctx, unsigned); t.seen.complete.Load() == before {
+		return fmt.Errorf("load the keys: %w", err)
+	}
+	t.verifier.Store(oidc.NewVerifier(t.rules.Issuer, keys, &oidc.Config{
+		ClientID: t.rules.Audience, SupportedSigningAlgs: withPublicKey(published.Algorithms),
+	}))
+	return nil
+}
+
+// withPublicKey leaves out "none" and the algorithms with a shared secret. An empty list means RS256, the default of the library.
+func withPublicKey(algorithms []string) []string {
+	return slices.DeleteFunc(algorithms, func(name string) bool { return name == "none" || strings.HasPrefix(name, "HS") })
 }
 
 // check verifies signature, issuer, audience and time, then reads the role.
@@ -127,15 +200,15 @@ func (t *Tokens) check(ctx context.Context, header string) (caller, error) {
 	if !found || !strings.EqualFold(scheme, "Bearer") || text == "" {
 		return caller{}, errNoToken
 	}
-	verifier, err := t.keys(ctx)
+	verifier, err := t.keys(ctx, t.forRequest)
 	if err != nil {
 		return caller{}, err
 	}
 	// Only a call during this check says something about this token. An older fault can be over.
-	before := t.watch.failed.Load()
+	before := t.seen.failed.Load()
 	token, err := verifier.Verify(ctx, text)
 	if err != nil {
-		if _, expired := errors.AsType[*oidc.TokenExpiredError](err); !expired && t.watch.failed.Load() != before {
+		if _, expired := errors.AsType[*oidc.TokenExpiredError](err); !expired && t.seen.failed.Load() != before {
 			return caller{}, fmt.Errorf("%w: %w", errProviderIsAway, err)
 		}
 		return caller{}, err

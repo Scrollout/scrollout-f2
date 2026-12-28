@@ -251,6 +251,35 @@ func TestAProviderThatDoesNotNameTheEndOfItsTokens(t *testing.T) {
 	}
 }
 
+// OpenID Connect Discovery 1.0, section 3: without the field, "client_secret_basic" is the default.
+func TestTheMethodForTheClientSecret(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		methods []string
+		isBasic bool
+	}{
+		"only client_secret_basic": {[]string{"client_secret_basic"}, true},
+		"only client_secret_post":  {[]string{"client_secret_post"}, false},
+		"both":                     {[]string{"client_secret_post", "client_secret_basic"}, true},
+		"post and another one":     {[]string{"private_key_jwt", "client_secret_post"}, false},
+		"no field":                 {nil, true},
+	}
+	for name, test := range tests {
+		_ = t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSystem(t)
+			s.provider.Methods = test.methods
+			_ = s.logIn(t)
+			equal(t, "HTTP Basic at the login", s.provider.Header("/token", "Authorization") != "", test.isBasic)
+			calls := s.provider.Calls()
+			_, err := s.client.Refresh(t.Context(), store.Account{Subject: "7"}, session.Tokens{Refresh: "refresh"})
+			noError(t, err)
+			equal(t, "HTTP Basic at the renewal", s.provider.Header("/token", "Authorization") != "", test.isBasic)
+			equal(t, "calls for one renewal", s.provider.Calls()-calls, 1)
+		})
+	}
+}
+
 func TestTheNameOfAnAccount(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)

@@ -37,6 +37,8 @@ type provider struct {
 	server *httptest.Server
 	key    *rsa.PrivateKey
 	away   atomic.Bool
+	// silent lets each request wait until the caller gives up, as a frozen server does.
+	silent atomic.Bool
 	calls  atomic.Int32
 	// The headers of the last request for each path.
 	headers sync.Map
@@ -48,22 +50,26 @@ func newProvider(t *testing.T) *provider {
 	noError(t, err)
 	p := &provider{key: key}
 	mux := http.NewServeMux()
-	write := func(w http.ResponseWriter, body any) {
+	write := func(w http.ResponseWriter, r *http.Request, body any) {
 		_ = p.calls.Add(1)
+		if p.silent.Load() {
+			<-r.Context().Done()
+			return
+		}
 		if p.away.Load() {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(body)
 	}
-	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
-		write(w, map[string]any{
+	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		write(w, r, map[string]any{
 			"issuer": p.server.URL, "jwks_uri": p.server.URL + "/keys", "authorization_endpoint": p.server.URL,
-			"token_endpoint": p.server.URL, "id_token_signing_alg_values_supported": []string{"RS256"},
+			"token_endpoint": p.server.URL, "id_token_signing_alg_values_supported": []string{"none", "HS256", "RS256"},
 		})
 	})
-	mux.HandleFunc("GET /keys", func(w http.ResponseWriter, _ *http.Request) {
-		write(w, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: key.Public(), KeyID: "1", Algorithm: "RS256", Use: "sig"}}})
+	mux.HandleFunc("GET /keys", func(w http.ResponseWriter, r *http.Request) {
+		write(w, r, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: key.Public(), KeyID: "1", Algorithm: "RS256", Use: "sig"}}})
 	})
 	p.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p.headers.Store(r.URL.Path, r.Header.Clone())
@@ -125,6 +131,7 @@ func noError(t *testing.T, err error) {
 // system runs all handlers of config-api and checks each answer against its contract.
 type system struct {
 	provider  *provider
+	tokens    *api.Tokens
 	database  *storetest.Database
 	worker    *store.Store
 	writer    *store.Store
@@ -157,6 +164,7 @@ func newSystem(t *testing.T) *system {
 	s.worker = s.database.Open(t, storetest.Worker)
 	logger := platform.NewLogger(s.log, "test", slog.LevelInfo)
 	tokens := api.NewTokens(api.TokenRules{Issuer: s.provider.server.URL, Audience: "config-api", RoleClaim: "roles", Role: "Administrator"})
+	s.tokens = tokens
 	gateway := domain.Gateway{Names: []string{"mx.gateway.example"}, Networks: []netip.Prefix{netip.MustParsePrefix("10.42.0.0/16")}}
 	reader := api.New(logger, s.database.Open(t, storetest.Reader), tokens, gateway)
 	s.writer = s.database.Open(t, storetest.Writer)

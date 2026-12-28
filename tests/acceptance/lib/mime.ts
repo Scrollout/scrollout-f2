@@ -55,6 +55,100 @@ export function secondPartOfType(recipient: string, type: string, text: string):
   return multipart(recipient, [cleanText, `Content-Type: ${type}\r\n\r\n${text}\r\n`]);
 }
 
+/** A message whose only content is this part. The part has its own header. */
+export function partAlone(recipient: string, part: string): string {
+  return `${headers(recipient)}${part}\r\n`;
+}
+
+/** A clean text, and then these parts. */
+export function partAfterText(recipient: string, ...parts: readonly string[]): string {
+  return multipart(recipient, [cleanText, ...parts.map((part) => `${part}\r\n`)]);
+}
+
+type PartWith = (text: string) => string;
+
+function base64(content: string): string {
+  return `Content-Transfer-Encoding: base64\r\n\r\n${Buffer.from(content, "latin1").toString("base64").replaceAll(/.{76}/gu, "$&\r\n")}`;
+}
+
+/** Rspamd takes these six bytes for the start of a ZIP file. */
+const zipStart = "PK\u0003\u0004\u0014\u0000";
+
+function calendar(line: string): string {
+  return `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n${line}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
+}
+
+/** Text that Rspamd drops, but a mail program can show. */
+export const hiddenText: Record<string, PartWith> = {
+  "a forwarded mail without a header": (text) => `Content-Type: message/rfc822\r\n\r\n${text}\r\n\r\nMore text.`,
+  "a forwarded mail with lines after \"From\"": (text) => `Content-Type: message/rfc822\r\n\r\nFrom now on:\r\nFrom ${text}\r\n\r\nMore text.`,
+  "a forwarded mail that starts with a space": (text) => `Content-Type: message/rfc822\r\n\r\n \r\nNote: ${text}\r\n\r\nMore text.`,
+  "HTML that starts like a docx": (text) => `Content-Type: text/html\r\nContent-Disposition: inline; filename="a.docx"\r\n${base64(`${zipStart}${text}`)}`,
+  "a text that starts like a ZIP file": (text) => `Content-Type: text/plain\r\nContent-Disposition: inline; filename="a.pdf"\r\n${base64(`${zipStart}${text}`)}`,
+  // Without a colon, Rspamd reads the part as text.
+  "a calendar without its first line": (text) => `Content-Type: text/calendar\r\n\r\nNOTE:${text}`,
+  "a contact file without its first line": (text) => `Content-Type: text/vcard\r\n\r\nNOTE:${text}`,
+};
+
+/** In a message with one part, Postfix adds the blank line. So this is only for a later part. */
+export const withoutBlankLine: PartWith = (text) => `Content-Type: text/plain\r\n${text}\r\n\r\nMore text.`;
+
+/** Without a blank line after the text, Rspamd reads the text. */
+export const onlyTextInMail: PartWith = (text) => `Content-Type: message/rfc822\r\n\r\n${text}`;
+
+/** Text that Rspamd skips. The filter reads it with its own rule. */
+export const skippedText: Record<string, PartWith> = {
+  "a forwarded mail that starts with a blank line": (text) => `Content-Type: message/rfc822\r\n\r\n\r\nNote: ${text}\r\n\r\nMore text.`,
+  "a calendar": (text) => `Content-Type: text/calendar; method=REQUEST\r\n\r\n${calendar(`DESCRIPTION:${text}`)}`,
+  "a calendar with a long line": (text) => `Content-Type: text/calendar\r\n\r\n${calendar(`DESCRIPTION:${text.slice(0, 20)}\r\n ${text.slice(20)}`)}`,
+  "text after the first line of a calendar": (text) => `Content-Type: text/calendar\r\n\r\nBEGIN:VCALENDAR\r\nPlease read:\r\n${text}`,
+  "a contact file": (text) => `Content-Type: text/vcard\r\n\r\nBEGIN:VCARD\r\nVERSION:3.0\r\nNOTE:${text}\r\nEND:VCARD`,
+  "csv": (text) => `Content-Type: text/csv\r\n\r\na,b,c\r\n1,2,3\r\n4,${text},6`,
+  "xml": (text) => `Content-Type: text/xml\r\n\r\n<?xml version="1.0" encoding="UTF-8"?>\r\n<Invoice><Note>${text}</Note></Invoice>`,
+};
+
+function attachment(type: string, name: string, content: string): string {
+  return `Content-Type: ${type}\r\nContent-Disposition: attachment; filename="${name}"\r\n${content}`;
+}
+
+/** A ZIP file with the two parts that each docx has. */
+const docx =
+  "UEsDBBQAAAAAAAAAIQDHHBc8CAAAAAgAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDxUeXBlcy8+" +
+  "UEsDBBQAAAAAAAAAIQAWw3oZBAAAAAQAAAARAAAAd29yZC9kb2N1bWVudC54bWw8dy8+UEsBAhQD" +
+  "FAAAAAAAAAAhAMccFzwIAAAACAAAABMAAAAAAAAAAAAAAIABAAAAAFtDb250ZW50X1R5cGVzXS54" +
+  "bWxQSwECFAMUAAAAAAAAACEAFsN6GQQAAAAEAAAAEQAAAAAAAAAAAAAAgAE5AAAAd29yZC9kb2N1" +
+  "bWVudC54bWxQSwUGAAAAAAIAAgCAAAAAbAAAAAAA";
+
+const innerHeader = [
+  "Return-Path: <a@outside.example>",
+  "Received: from a.example (a.example [192.0.2.1])",
+  "\tby b.example with ESMTP id 1;",
+  "\tMon, 28 Dec 2026 10:00:00 +0000",
+  "From: A <a@outside.example>",
+  "Subject: a long subject",
+  " that goes on",
+  "X-Empty:",
+  "",
+].join("\r\n");
+
+const innerMail = `${innerHeader}\r\n${cleanLine}`;
+
+/** Parts of normal mail that are like the ones above. */
+export const normalParts: Record<string, readonly string[]> = {
+  "an invitation": [`Content-Type: text/calendar; method=REQUEST; charset=utf-8\r\n${base64(calendar("SUMMARY:Weekly meeting"))}`],
+  "a bounce": [
+    "Content-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; b.example\r\n\r\nFinal-Recipient: rfc822; c@b.example\r\nAction: failed\r\nStatus: 5.1.1\r\n",
+    `Content-Type: message/rfc822\r\n\r\n${innerMail}`,
+  ],
+  "a bounce with only the header": [`Content-Type: message/rfc822\r\n\r\n${innerHeader}`],
+  "a forwarded mail": [`Content-Type: message/rfc822\r\n\r\n${innerMail}`],
+  "a forwarded mail from a mail file": [`Content-Type: message/rfc822\r\n\r\nFrom a@outside.example Mon Dec 28 10:00:00 2026\r\n${innerMail}`],
+  "docx": [attachment("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "a.docx", `Content-Transfer-Encoding: base64\r\n\r\n${docx}`)],
+  "csv and txt": [attachment("text/csv", "a.csv", "\r\na,b,c\r\n1,2,3"), attachment("text/plain", "a.txt", `\r\n${cleanLine}`)],
+  "an invoice as xml": [attachment("text/xml", "invoice.xml", base64('<?xml version="1.0" encoding="UTF-8"?>\r\n<Invoice><ID>1</ID></Invoice>'))],
+  "a contact file": [attachment("text/vcard", "a.vcf", "\r\nBEGIN:VCARD\r\nVERSION:3.0\r\nFN:A\r\nEND:VCARD")],
+};
+
 /** Rspamd itself does not look for GTUBE in a text over 8 KiB. */
 export function gtubeInLongText(recipient: string): string {
   const lines = "The meeting starts at ten, and each person brings one page of notes.\r\n".repeat(150);

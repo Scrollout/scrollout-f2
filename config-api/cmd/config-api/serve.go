@@ -58,6 +58,7 @@ func serve(ctx context.Context, process string, config *platform.Config, logger 
 	if err = config.Err(); err != nil {
 		return err
 	}
+	service.Go(func(ctx context.Context) error { return tokens.Load(ctx, logger) })
 	handlers := api.New(logger, settings, tokens, gateway)
 	if process == "write" {
 		service.Serve(settingsAddress, handlers.Write())

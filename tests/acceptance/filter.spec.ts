@@ -13,7 +13,7 @@ import {
 } from "./lib/admin-ui.ts";
 import { expectDelivery, expectReceived } from "./lib/clean-mail.ts";
 import { textLines } from "./lib/logs.ts";
-import { receivedMails, removeLargeMail, sendMail, type Mail } from "./lib/mail.ts";
+import { receivedMails, removeLargeMail, sendMail, sendMails, type Mail } from "./lib/mail.ts";
 import { messageNames, testMessage, type MessageName, type TestMessage } from "./lib/messages.ts";
 import {
   cleanLine,
@@ -21,10 +21,17 @@ import {
   gtubeAsOnlyText,
   gtubeInLongText,
   gtubeLine,
+  hiddenText,
   manyLinks,
   messageAtLimit,
+  normalParts,
+  onlyTextInMail,
+  partAfterText,
+  partAlone,
   secondPartOfType,
+  skippedText,
   textOfType,
+  withoutBlankLine,
 } from "./lib/mime.ts";
 import { accepted, gtube, spam, tooComplex } from "./lib/replies.ts";
 import { administratorApi, type DomainSettings, type SettingsApi } from "./lib/settings-api.ts";
@@ -167,12 +174,78 @@ for (const level of levels) {
   });
 }
 
+/** The replies to these messages, by name. At most 20 of them are on their way at the same time. */
+async function repliesTo(domain: string, messages: ReadonlyMap<string, string>): Promise<Record<string, string | undefined>> {
+  const all = [...messages];
+  const replies: Record<string, string | undefined> = {};
+  for (let start = 0; start < all.length; start += 20) {
+    const some = all.slice(start, start + 20);
+    // oxlint-disable-next-line no-await-in-loop -- the gateway permits 50 connections from one client.
+    const results = await sendMails(some.map(([, message]) => ({ from: "sender@outside.example", recipients: [`user@${domain}`], message })));
+    for (const [index, [name]] of some.entries()) {
+      replies[name] = results[index]?.data;
+    }
+  }
+  expect(Object.keys(replies)).toHaveLength(messages.size);
+  return replies;
+}
+
+const phishing = `Verify your account now: ${spamLink}`;
+
+for (const level of levels) {
+  test(`level ${level} rejects text that the filter drops, but a mail program can show (FR-035, FR-036, FR-042, edge case)`, async () => {
+    const domain = domains[level];
+    const recipient = `user@${domain}`;
+    const messages = new Map<string, string>();
+    for (const text of [gtubeLine, phishing, cleanLine]) {
+      for (const [name, part] of Object.entries(hiddenText)) {
+        messages.set(`${name}, alone, ${text}`, partAlone(recipient, part(text)));
+        messages.set(`${name}, after a text, ${text}`, partAfterText(recipient, part(text)));
+      }
+      messages.set(`a part without the blank line, ${text}`, partAfterText(recipient, withoutBlankLine(text)));
+    }
+    const replies = await repliesTo(domain, messages);
+    expect(replies).toEqual(Object.fromEntries([...messages.keys()].map((name) => [name, tooComplex])));
+  });
+
+  test(`level ${level} reads text that Rspamd skips (FR-035, FR-036, edge case)`, async () => {
+    const domain = domains[level];
+    const recipient = `user@${domain}`;
+    // The link has 6 points, so only level 1 refuses it.
+    const texts: [string, unknown][] = [[gtubeLine, gtube], [cleanLine, expect.stringMatching(accepted)], ...(level === 1 ? [[phishing, spam] as [string, unknown]] : [])];
+    const messages = new Map<string, string>();
+    const wanted: Record<string, unknown> = {};
+    for (const [text, reply] of texts) {
+      for (const [name, part] of Object.entries(skippedText)) {
+        messages.set(`${name}, alone, ${text}`, partAlone(recipient, part(text)));
+        wanted[`${name}, alone, ${text}`] = reply;
+        messages.set(`${name}, after a text, ${text}`, partAfterText(recipient, part(text)));
+        wanted[`${name}, after a text, ${text}`] = reply;
+      }
+      messages.set(`a mail with only text, alone, ${text}`, partAlone(recipient, onlyTextInMail(text)));
+      wanted[`a mail with only text, alone, ${text}`] = reply;
+      messages.set(`a mail with only text, after a text, ${text}`, partAfterText(recipient, onlyTextInMail(text)));
+      wanted[`a mail with only text, after a text, ${text}`] = reply;
+    }
+    expect(await repliesTo(domain, messages)).toEqual(wanted);
+  });
+
+  test(`level ${level} delivers invitations, bounces, forwarded mail and attachments (FR-033)`, async () => {
+    const domain = domains[level];
+    const recipient = `user@${domain}`;
+    const messages = new Map(Object.entries(normalParts).map(([name, parts]) => [name, partAfterText(recipient, ...parts)]));
+    const replies = await repliesTo(domain, messages);
+    expect(replies).toEqual(Object.fromEntries([...messages.keys()].map((name) => [name, expect.stringMatching(accepted)])));
+  });
+}
+
 test("a clean text of another type is delivered (FR-033, FR-042)", async () => {
   const domain = domains[1];
   const types = [undefined, "", "text", "text/plain charset=utf-8", "text/plain;", "foo/bar", "application/octet-stream", "message/rfc822"];
   for (const type of types) {
+    const text = type === "message/rfc822" ? `Subject: notes\r\n\r\n${cleanLine}` : cleanLine;
     // oxlint-disable-next-line no-await-in-loop -- one message after the other.
-    const { result } = await sendTo(domain, "clean", { message: textOfType(`user@${domain}`, type, cleanLine) });
+    const { result } = await sendTo(domain, "clean", { message: textOfType(`user@${domain}`, type, text) });
     expect.soft(result.data, type ?? "no type").toMatch(accepted);
   }
 });

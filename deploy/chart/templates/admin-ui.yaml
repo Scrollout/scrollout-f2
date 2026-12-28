@@ -33,6 +33,7 @@ spec:
       labels:
         app: admin-ui
         {{- $labels | nindent 8 }}
+      {{- with include "f2.trustAnnotations" . }}{{ . | nindent 6 }}{{ end }}
     spec:
       serviceAccountName: admin-ui
       automountServiceAccountToken: false

@@ -23,7 +23,7 @@ render() {
 
 # document <file> <kind> <name>: one object of the output.
 document() {
-  awk -v kind="kind: $2" -v name="  name: $3" 'BEGIN { RS = "---\n"; FS = "\n" } {
+  awk -v kind="kind: $2" -v name="  name: $3" 'BEGIN { RS = "\n---\n"; FS = "\n" } {
     found = 0
     for (i = 1; i <= NF; i++) if ($i == kind || $i == name) found++
     if (found == 2) print
@@ -55,6 +55,37 @@ if render "${work}/none" "${own[@]}"; then
   fail "own provider without its networks: the chart does not refuse it"
 elif ! grep -q 'Set identityProvider.networks' "${work}/error"; then
   fail "own provider without its networks: another error: $(<"${work}/error")"
+fi
+
+# A provider whose certificate comes from the CA of the company.
+company_ca='-----BEGIN CERTIFICATE-----
+MIIBcompanyCA+/=
+-----END CERTIFICATE-----'
+other_ca=${company_ca/company/another}
+write_ca() { printf 'identityProvider:\n  certificateAuthority: |\n%s\n' "    ${2//$'\n'/$'\n    '}" >"$1"; }
+write_ca "${work}/ca.yaml" "${company_ca}"
+write_ca "${work}/other-ca.yaml" "${other_ca}"
+if render "${work}/ca" "${own[@]}" "${networks[@]}" --values "${work}/ca.yaml" &&
+  render "${work}/other-ca" "${own[@]}" "${networks[@]}" --values "${work}/other-ca.yaml"; then
+  [[ $(document "${work}/ca" ConfigMap identity-provider-ca | sed 's/^ *//') == *"${company_ca}"* ]] || fail "own CA: no ConfigMap has the certificate"
+  for part in admin-ui config-read config-write; do
+    text=$(document "${work}/ca" Deployment "${part}")
+    volume=$(sed -n '/^          name: trusted-certificates$/,/^        -/p' <<<"${text}")
+    for wanted in "secret: { name: test-ca, items: [{ key: tls.crt, path: test-ca.crt }] }" "configMap: { name: identity-provider-ca }"; do
+      [[ ${volume} == *"${wanted}"* ]] || fail "own CA: the folder of ${part} does not have: ${wanted}"
+    done
+    # Kubernetes replaces the pods only if their template changes. The programs read the folder only at their start.
+    [[ ${text} != "$(document "${work}/other-ca" Deployment "${part}")" ]] || fail "own CA: a new certificate does not restart ${part}"
+  done
+  [[ $(document "${work}/ca" Deployment config-worker) == "$(document "${work}/own" Deployment config-worker)" ]] || fail "own CA: it changes config-worker"
+else
+  fail "own CA: $(<"${work}/error")"
+fi
+if grep -n 'identity-provider-ca' "${work}/own"; then fail "public CA: the chart has a ConfigMap for another one"; fi
+if render "${work}/no-ca" "${own[@]}" "${networks[@]}" --set identityProvider.certificateAuthority=/etc/ssl/ca.crt; then
+  fail "own CA: the chart does not refuse a value that is no certificate"
+elif ! grep -q 'Set identityProvider.certificateAuthority' "${work}/error"; then
+  fail "own CA, no certificate: another error: $(<"${work}/error")"
 fi
 
 # No part needs a volume provider: each volume is a folder on a server that the values name.

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -41,6 +42,9 @@ type Provider struct {
 	NoLogout atomic.Bool
 	// NoLifetime and NoRefresh leave out "expires_in" and the refresh token. RFC 6749, section 5.1, permits both.
 	NoLifetime, NoRefresh atomic.Bool
+	// Methods are the published ways to send the client secret, and the provider accepts no other one. Without them, it publishes no
+	// list and accepts HTTP Basic, the default of OpenID Connect Discovery 1.0. Set them before the first request.
+	Methods []string
 
 	key    *rsa.PrivateKey
 	mutex  sync.Mutex
@@ -69,6 +73,9 @@ func New(t *testing.T) *Provider {
 		found := map[string]any{
 			"issuer": p.Issuer, "jwks_uri": p.Issuer + "/keys", "authorization_endpoint": p.Issuer + "/auth",
 			"token_endpoint": p.Issuer + "/token", "id_token_signing_alg_values_supported": []string{"RS256"},
+		}
+		if p.Methods != nil {
+			found["token_endpoint_auth_methods_supported"] = p.Methods
 		}
 		if !p.NoLogout.Load() {
 			found["end_session_endpoint"] = p.Issuer + "/logout"
@@ -144,8 +151,7 @@ func (p *Provider) Approve(t *testing.T, address string) url.Values {
 
 func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	_ = p.calls.Add(1)
-	name, secret, _ := r.BasicAuth()
-	if name != url.QueryEscape(ClientID) || secret != url.QueryEscape(ClientSecret) {
+	if !p.knowsClient(r) {
 		refuse(w, http.StatusUnauthorized, "invalid_client")
 		return
 	}
@@ -167,6 +173,22 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		answer["expires_in"] = 300
 	}
 	write(w, http.StatusOK, answer)
+}
+
+// knowsClient checks the secret of the client. RFC 6749, section 2.3, permits only one method in a request.
+func (p *Provider) knowsClient(r *http.Request) bool {
+	name, secret, isBasic := r.BasicAuth()
+	isPost := r.PostFormValue("client_secret") != ""
+	switch {
+	case isBasic == isPost:
+		return false
+	case isPost:
+		return slices.Contains(p.Methods, "client_secret_post") &&
+			r.PostFormValue("client_id") == ClientID && r.PostFormValue("client_secret") == ClientSecret
+	default:
+		return (p.Methods == nil || slices.Contains(p.Methods, "client_secret_basic")) &&
+			name == url.QueryEscape(ClientID) && secret == url.QueryEscape(ClientSecret)
+	}
 }
 
 // checkGrant gives the nonce for the ID token. A refresh has none.
