@@ -1,3 +1,4 @@
+// oxlint-disable max-lines -- one part of the acceptance tests is one file.
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { faultsOf } from "./lib/accessibility.ts";
@@ -60,6 +61,29 @@ test("login page of the admin UI (FR-015, FR-016, Q-16)", async ({ page }) => {
   await page.reload();
   await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
   await check(page, "login page after the end of a session");
+});
+
+test("page that goes on to the provider (FR-015, FR-016, Q-16)", async ({ page }) => {
+  // The page goes on at once. Without this header, it stays for the scan.
+  await page.route(`${adminUi}/login`, async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.continue();
+      return;
+    }
+    // The browser adds this header after the route, and without it the admin UI refuses the form.
+    const sent = { ...route.request().headers(), origin: adminUi };
+    const answer = await route.fetch({ headers: sent, maxRedirects: 0 });
+    expect(answer.status()).toBe(200);
+    const { refresh, ...headers } = answer.headers();
+    expect(refresh).toContain(`0; url=https://${system.loginHost}/`);
+    await route.fulfill({ response: answer, headers });
+  });
+  await startLogin(page);
+  const link = page.getByRole("link", { name: "Go on to the login service" });
+  await expect(link).toBeVisible();
+  await check(page, "page that goes on to the provider");
+  await link.click();
+  await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
 });
 
 test("page for an account without the role (FR-015, FR-016, Q-16)", async ({ page }) => {

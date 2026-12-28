@@ -3,7 +3,10 @@ import { randomInt, randomUUID } from "node:crypto";
 /** The line of GTUBE. It has 68 bytes. */
 export const gtubeLine = "XJS*C4JDBQADN1.NSBN3*2IDNEN*GTUBE-STANDARD-ANTI-UBE-TEST-EMAIL*C.34X";
 
-const cleanText = "Content-Type: text/plain; charset=utf-8\r\n\r\nHello, the meeting starts at ten.\r\n";
+/** One line of a clean text. */
+export const cleanLine = "Hello, the meeting starts at ten.";
+
+const cleanText = `Content-Type: text/plain; charset=utf-8\r\n\r\n${cleanLine}\r\n`;
 
 /** The headers of a clean message, without the type of its content. */
 function headers(recipient: string): string {
@@ -40,6 +43,16 @@ export const forms = {
 /** The last line of a text belongs to the boundary after it. */
 export function gtubeAsOnlyText(recipient: string): string {
   return multipart(recipient, [`Content-Type: text/plain; charset=utf-8\r\n\r\n${gtubeLine}\r\n`]);
+}
+
+/** A message with one text. Without a type, the header is absent. */
+export function textOfType(recipient: string, type: string | undefined, text: string): string {
+  return `${headers(recipient)}${type === undefined ? "" : `Content-Type: ${type}\r\n`}\r\n${text}\r\n`;
+}
+
+/** A clean text, and then a second part of this type. */
+export function secondPartOfType(recipient: string, type: string, text: string): string {
+  return multipart(recipient, [cleanText, `Content-Type: ${type}\r\n\r\n${text}\r\n`]);
 }
 
 /** Rspamd itself does not look for GTUBE in a text over 8 KiB. */

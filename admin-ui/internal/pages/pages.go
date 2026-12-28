@@ -21,8 +21,6 @@ type Parts struct {
 	Sessions *session.Sessions
 	Login    *login.Login
 	API      *apiclient.Client
-	// Issuer is the address of the identity provider. The forms for login and logout go there.
-	Issuer string
 }
 
 // Pages has all pages of the admin UI.
@@ -47,9 +45,9 @@ func New(parts Parts) (http.Handler, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { redirect(w, r, "/domains") })
 	mux.HandleFunc("GET /login", p.loginPage)
-	mux.HandleFunc("POST /login", parts.Login.Start)
+	mux.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) { parts.Login.Start(w, r, p.forward) })
 	mux.HandleFunc("GET /login/callback", parts.Login.Callback)
-	mux.HandleFunc("POST /logout", parts.Login.Logout)
+	mux.HandleFunc("POST /logout", func(w http.ResponseWriter, r *http.Request) { parts.Login.Logout(w, r, p.forward) })
 	mux.HandleFunc("GET /domains", p.open(session.Use, p.list))
 	mux.HandleFunc("GET /domains/new", p.open(session.Use, p.newForm))
 	mux.HandleFunc("POST /domains/new", p.openOr(session.Use, p.keepForm, p.add))
@@ -69,7 +67,7 @@ func New(parts Parts) (http.Handler, error) {
 	refuse := func(w http.ResponseWriter, r *http.Request, account store.Account) {
 		p.showMessage(w, r, http.StatusForbidden, account.Name, textKey("wrongOrigin.title"), textKey("wrongOrigin.text"))
 	}
-	return protect(parts.Logger, parts.Issuer, p.accountOf, refuse, mux), nil
+	return protect(parts.Logger, p.accountOf, refuse, mux), nil
 }
 
 // staticFile sends a file of the program. A new version of the program can change it, so the browser asks each time.
@@ -91,6 +89,13 @@ func (p *Pages) loginPage(w http.ResponseWriter, r *http.Request) {
 	reason := loginReasons[login.Reason(r.URL.Query().Get("reason"))]
 	p.show(w, r, http.StatusOK, "login", view{
 		Title: textKey("login.title"), Account: p.accountOf(r).Name, Body: struct{ Reason textKey }{reason},
+	})
+}
+
+// forward shows a link to the identity provider. The browser goes on at once, so a person sees this page only if that fails.
+func (p *Pages) forward(w http.ResponseWriter, r *http.Request, target string) {
+	p.show(w, r, http.StatusOK, "forward", view{
+		Title: textKey("forward.title"), Account: p.accountOf(r).Name, Body: struct{ Address string }{target},
 	})
 }
 

@@ -49,10 +49,17 @@ type DomainListItem struct {
 	LastChange LastChange `json:"lastChange"`
 }
 
+// Actor is the person who made a change. Issuer and subject together identify the person.
+type Actor struct {
+	Issuer  string `json:"issuer"`
+	Subject string `json:"subject"`
+}
+
 // Change is the record of one change. The admin UI needs only these fields.
 type Change struct {
 	Revision  int64        `json:"revision"`
 	ChangedAt time.Time    `json:"changedAt"`
+	Actor     Actor        `json:"actor"`
 	Domain    string       `json:"domain"`
 	NewValues DomainValues `json:"newValues"`
 	Result    Result       `json:"result"`

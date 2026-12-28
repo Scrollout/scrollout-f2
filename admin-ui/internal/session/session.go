@@ -48,6 +48,7 @@ const (
 const (
 	reasonTimeLimit  = "time limit"
 	reasonUnreadable = "tokens not readable"
+	reasonNoRefresh  = "the access token has ended, and there is no refresh token"
 )
 
 // Tokens belong to one login.
@@ -69,7 +70,7 @@ type Session struct {
 // TimeLeft says when a session ends if nobody uses it.
 type TimeLeft struct {
 	Time time.Duration
-	// CanExtend is false if the limit of 24 hours comes first.
+	// CanExtend is false if the limit of 24 hours comes first, or the end of an access token that nothing can renew.
 	CanExtend bool
 }
 
@@ -167,9 +168,9 @@ func (s *Sessions) Open(ctx context.Context, id string, purpose Purpose) (Sessio
 func isValid(tokens Tokens) bool { return time.Until(tokens.Expires) > renewBefore }
 
 // needsRenewal is also true for a use with a valid token that is not new: otherwise, the session of the provider could end
-// while the person works.
+// while the person works. Without a refresh token, the access token works until its end.
 func needsRenewal(tokens Tokens, purpose Purpose) bool {
-	return !isValid(tokens) || (purpose == Use && time.Since(tokens.Received) >= providerDelay)
+	return !isValid(tokens) || (purpose == Use && tokens.Refresh != "" && time.Since(tokens.Received) >= providerDelay)
 }
 
 // read gives the stored session. An action of the person with a valid token extends it at once.
@@ -212,6 +213,10 @@ func (s *Sessions) renew(ctx context.Context, id string, account store.Account, 
 		change := store.Change{Used: purpose == Use}
 		// Another request can have done it since the first look.
 		if needsRenewal(tokens, purpose) {
+			if tokens.Refresh == "" {
+				ended = reasonNoRefresh
+				return store.Change{Remove: true}, nil
+			}
 			tokens, change.Tokens, err = s.askProvider(ctx, found, tokens)
 		}
 		if errors.Is(err, ErrRefused) {
@@ -261,8 +266,16 @@ func (s *Sessions) Left(ctx context.Context, id string) (TimeLeft, error) {
 		if found.Expired {
 			return store.Change{}, ErrEnded
 		}
-		end := min(found.LeftInTotal, found.LeftWithoutActivity) - providerDelay
-		left = TimeLeft{Time: max(0, end), CanExtend: found.LeftInTotal > found.LeftWithoutActivity}
+		tokens, err := s.unseal(found.ID, found.Tokens)
+		if err != nil {
+			// Nothing can use this session. The next request that opens it logs its end.
+			return store.Change{}, fmt.Errorf("%w: %w", ErrEnded, err)
+		}
+		withoutActivity, limit := found.LeftWithoutActivity-providerDelay, found.LeftInTotal-providerDelay
+		if tokens.Refresh == "" {
+			limit = min(limit, time.Until(tokens.Expires)-renewBefore)
+		}
+		left = TimeLeft{Time: max(0, min(withoutActivity, limit)), CanExtend: limit > withoutActivity}
 		return store.Change{}, nil
 	})
 	if errors.Is(err, store.ErrNotFound) {

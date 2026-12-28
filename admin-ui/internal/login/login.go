@@ -64,8 +64,11 @@ func New(logger *slog.Logger, attempts *store.Store, sessions *session.Sessions,
 	return &Login{logger: logger, store: attempts, sessions: sessions, provider: provider}
 }
 
+// ShowLink sends a page with a link to this address.
+type ShowLink func(w http.ResponseWriter, r *http.Request, target string)
+
 // Start sends the browser to the identity provider.
-func (l *Login) Start(w http.ResponseWriter, r *http.Request) {
+func (l *Login) Start(w http.ResponseWriter, r *http.Request, show ShowLink) {
 	state := randomText()
 	attempt := store.LoginAttempt{Nonce: randomText(), CodeVerifier: oauth2.GenerateVerifier()}
 	target, err := l.provider.loginAddress(r.Context(), state, attempt)
@@ -80,7 +83,7 @@ func (l *Login) Start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, session.NewCookie(cookieName, state, attemptSeconds))
-	redirect(w, r, target)
+	goOn(w, r, target, show)
 }
 
 // Callback takes the answer of the provider through the browser.
@@ -168,7 +171,7 @@ func (l *Login) endOld(r *http.Request) {
 }
 
 // Logout ends the session here first, then at the provider.
-func (l *Login) Logout(w http.ResponseWriter, r *http.Request) {
+func (l *Login) Logout(w http.ResponseWriter, r *http.Request, show ShowLink) {
 	ended, err := l.sessions.End(r.Context(), session.IDOf(r))
 	if errors.Is(err, session.ErrEnded) {
 		session.DeleteCookie(w)
@@ -189,9 +192,10 @@ func (l *Login) Logout(w http.ResponseWriter, r *http.Request) {
 		l.logger.WarnContext(r.Context(), "no logout at the identity provider", slog.Any("error", err))
 	}
 	if target == "" {
-		target = Address(ReasonOnlyHere)
+		redirect(w, r, Address(ReasonOnlyHere))
+		return
 	}
-	redirect(w, r, target)
+	goOn(w, r, target, show)
 }
 
 func (l *Login) logEvent(r *http.Request, level slog.Level, event platform.Event, account store.Account, result, reason string) {
@@ -211,6 +215,13 @@ func reasonOf(err error) Reason {
 
 func redirect(w http.ResponseWriter, r *http.Request, target string) {
 	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+// goOn sends a page that goes on to the identity provider at once. The browser checks each redirect after a form against the
+// Content Security Policy, and F2 does not know all hosts of a provider.
+func goOn(w http.ResponseWriter, r *http.Request, target string, show ShowLink) {
+	w.Header().Set("Refresh", "0; url="+target)
+	show(w, r, target)
 }
 
 // randomText has 256 bits.

@@ -1,6 +1,6 @@
 // oxlint-disable max-lines -- one part of the acceptance tests is one file.
 import { randomUUID } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { accountId, createAccount } from "./lib/accounts.ts";
 import {
   adminUi,
@@ -144,6 +144,43 @@ test("a domain that exists in other case is refused, with a link to it (FR-013, 
   await expect(field(page, "Domain")).toHaveValue(domain.toUpperCase());
   await expect(field(page, "Next hop")).toHaveValue(nextHop2);
   expect(await api.changes(domain)).toHaveLength(1);
+});
+
+/** Sends the open form in the background, as the first click of a double click does. */
+async function saveFirst(page: Page): Promise<void> {
+  const button = page.getByRole("button", { name: "Save" });
+  const status = await button.evaluate(async (element: HTMLButtonElement) => {
+    const { form } = element;
+    if (form === null) {
+      throw new Error("the button has no form");
+    }
+    const values = [...new FormData(form)].map(([name, value]) => [name, typeof value === "string" ? value : ""]);
+    const answer = await fetch(form.action, { method: "POST", body: new URLSearchParams(values) });
+    return answer.status;
+  });
+  expect(status, "the first save").toBe(200);
+}
+
+test("two saves of the same form store one change, and the page shows its result (FR-022, FR-027)", async ({ page }) => {
+  const domain = newDomain();
+  await logInNewAdministrator(page);
+  await openNewDomain(page, domain, nextHop1);
+  await saveFirst(page);
+  await save(page);
+  await expect(page).toHaveURL((url) => url.href.startsWith(`${adminUi}/domains/${domain}/changes/`));
+  await expect(resultOf(page)).toContainText("applied");
+  expect(await api.changes(domain)).toHaveLength(1);
+
+  await openDomain(page, domain);
+  // The API stores the next hop in lower case.
+  await field(page, "Next hop").fill(nextHop2.toUpperCase());
+  await saveFirst(page);
+  await save(page);
+  await expect(page).toHaveURL((url) => url.href.startsWith(`${adminUi}/domains/${domain}/changes/`));
+  await expect(resultOf(page)).toContainText("applied");
+  const changes = await api.changes(domain);
+  expect(changes).toHaveLength(2);
+  expect(changes[0]).toMatchObject({ action: "change", newValues: { nextHop: nextHop2 } });
 });
 
 test("the second of two administrators sees the change of the first (1.5, FR-022, Q-43)", async ({ browser }) => {

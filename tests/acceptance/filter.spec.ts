@@ -15,7 +15,17 @@ import { expectDelivery, expectReceived } from "./lib/clean-mail.ts";
 import { textLines } from "./lib/logs.ts";
 import { receivedMails, removeLargeMail, sendMail, type Mail } from "./lib/mail.ts";
 import { messageNames, testMessage, type MessageName, type TestMessage } from "./lib/messages.ts";
-import { forms, gtubeAsOnlyText, gtubeInLongText, manyLinks, messageAtLimit } from "./lib/mime.ts";
+import {
+  cleanLine,
+  forms,
+  gtubeAsOnlyText,
+  gtubeInLongText,
+  gtubeLine,
+  manyLinks,
+  messageAtLimit,
+  secondPartOfType,
+  textOfType,
+} from "./lib/mime.ts";
 import { accepted, gtube, spam, tooComplex } from "./lib/replies.ts";
 import { administratorApi, type DomainSettings, type SettingsApi } from "./lib/settings-api.ts";
 import type { SmtpResult } from "./lib/smtp-client.ts";
@@ -131,11 +141,46 @@ test("a message that the filter cannot read completely is rejected (FR-042, edge
   });
 });
 
+const spamLink = "http://admin:secret@203.0.113.7:8443/login";
+
+/** Rspamd reads no text of such a part, but a mail program can show it (RFC 2045, section 5.2). */
+const typesNotRead = ["foo", "plain", '"text/plain"', "multipart/mixed", "multipart/mixed; boundary=zz"] as const;
+
+for (const level of levels) {
+  test(`level ${level} rejects a part that the filter does not read as text (FR-035, FR-036, FR-042, edge case)`, async () => {
+    test.setTimeout(90_000);
+    const domain = domains[level];
+    const recipient = `user@${domain}`;
+    const texts = [gtubeLine, cleanLine, ...(level === 1 ? [`Verify your account now:\r\n${spamLink}`] : [])];
+    const replies: Record<string, string | undefined> = {};
+    for (const type of typesNotRead) {
+      for (const text of texts) {
+        for (const build of [textOfType, secondPartOfType]) {
+          // oxlint-disable-next-line no-await-in-loop -- one message after the other.
+          const { result } = await sendTo(domain, "clean", { message: build(recipient, type, text) });
+          replies[`${build.name}, ${type}, ${text}`] = result.data;
+        }
+      }
+    }
+    expect(Object.keys(replies)).toHaveLength(typesNotRead.length * texts.length * 2);
+    expect(replies).toEqual(Object.fromEntries(Object.keys(replies).map((name) => [name, tooComplex])));
+  });
+}
+
+test("a clean text of another type is delivered (FR-033, FR-042)", async () => {
+  const domain = domains[1];
+  const types = [undefined, "", "text", "text/plain charset=utf-8", "text/plain;", "foo/bar", "application/octet-stream", "message/rfc822"];
+  for (const type of types) {
+    // oxlint-disable-next-line no-await-in-loop -- one message after the other.
+    const { result } = await sendTo(domain, "clean", { message: textOfType(`user@${domain}`, type, cleanLine) });
+    expect.soft(result.data, type ?? "no type").toMatch(accepted);
+  }
+});
+
 test("the filter checks each link of a message, or rejects the message (FR-042, edge case)", async () => {
   test.setTimeout(240_000);
   const domain = domains[1];
   const recipient = `user@${domain}`;
-  const spamLink = "http://admin:secret@203.0.113.7:8443/login";
   // With too many links, the filter takes a sample, and each start gives another one.
   for (const start of [1, 2, 3]) {
     // oxlint-disable no-await-in-loop -- one start after the other.

@@ -38,7 +38,7 @@ func loadTemplates(known texts) (templateSet, error) {
 		return nil, fmt.Errorf("read the templates: %w", err)
 	}
 	set := templateSet{"result": shared}
-	for _, name := range []string{"login", "message", "list", "form"} {
+	for _, name := range []string{"login", "forward", "message", "list", "form"} {
 		page, err := shared.Clone()
 		if err != nil {
 			return nil, fmt.Errorf("copy the shared templates: %w", err)

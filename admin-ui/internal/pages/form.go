@@ -3,8 +3,11 @@ package pages
 import (
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
+	"strings"
 
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/apiclient"
 )
@@ -184,7 +187,14 @@ func (p *Pages) afterSave(v visit, form formView, change apiclient.Change, err e
 		redirect(v.w, v.r, changeAddress(change.Domain, change.Revision))
 		return
 	}
-	switch problemType(err) {
+	kind := problemType(err)
+	if kind == apiclient.TypeDomainChanged || kind == apiclient.TypeDomainExists {
+		if own, found := p.ownChange(v, form); found {
+			redirect(v.w, v.r, changeAddress(own.Domain, own.Revision))
+			return
+		}
+	}
+	switch kind {
 	case apiclient.TypeInvalidValues:
 		form.addFaults(err)
 		p.showForm(v, http.StatusUnprocessableEntity, form)
@@ -199,6 +209,32 @@ func (p *Pages) afterSave(v visit, form formView, change apiclient.Change, err e
 	default:
 		p.notSaved(v, form, err)
 	}
+}
+
+// ownChange finds the last change of the domain, if the same person made it with the same values, e.g. with the first click
+// of a double click.
+func (p *Pages) ownChange(v visit, form formView) (apiclient.Change, bool) {
+	last, err := p.api.LastChange(v.r.Context(), v.token, form.Domain)
+	if err != nil {
+		p.logger.WarnContext(v.r.Context(), "the last change is not known", slog.Any("error", err))
+		return apiclient.Change{}, false
+	}
+	entered := form.values()
+	return last, last.Actor == apiclient.Actor{Issuer: v.account.Issuer, Subject: v.account.Subject} &&
+		last.NewValues.SpamLevel == entered.SpamLevel && storedForm(last.NewValues.NextHop) == storedForm(entered.NextHop)
+}
+
+// storedForm writes a next hop as the settings API stores it, but always with its port. It checks nothing.
+func storedForm(nextHop string) string {
+	host, port, err := net.SplitHostPort(nextHop)
+	if err != nil {
+		// A name without a port, or an IPv6 address, whose brackets are optional.
+		host, port = strings.Trim(nextHop, "[]"), "25"
+	}
+	if address, err := netip.ParseAddr(host); err == nil {
+		host = address.Unmap().String()
+	}
+	return net.JoinHostPort(strings.ToLower(strings.TrimSuffix(host, ".")), strings.TrimLeft(port, "0"))
 }
 
 // showConflict shows the values in use next to the entered ones. The next save is based on the version in use (FR-022).

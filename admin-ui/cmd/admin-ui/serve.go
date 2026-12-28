@@ -54,7 +54,7 @@ func serve(ctx context.Context, config *platform.Config, logger *slog.Logger) er
 	}
 	handler, err := pages.New(pages.Parts{
 		Logger: logger, Sessions: sessions, Login: login.New(logger, data, sessions, provider),
-		API: apiclient.New(settingsAPI), Issuer: settings.Issuer,
+		API: apiclient.New(settingsAPI),
 	})
 	if err != nil {
 		return err

@@ -37,7 +37,7 @@ func TestOnlyTheAdminUIChangesSomething(t *testing.T) {
 			t.Parallel()
 			var log bytes.Buffer
 			called := false
-			handler := protect(platform.NewLogger(&log, "admin-ui", slog.LevelInfo), "https://login.example/realms/f2",
+			handler := protect(platform.NewLogger(&log, "admin-ui", slog.LevelInfo),
 				func(*http.Request) store.Account { return store.Account{Subject: "7"} },
 				func(w http.ResponseWriter, _ *http.Request, _ store.Account) { w.WriteHeader(http.StatusForbidden) },
 				http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
@@ -69,7 +69,7 @@ func checkHeaders(t *testing.T, header http.Header) {
 		"Referrer-Policy":           "no-referrer",
 		"Cache-Control":             "no-store",
 		"Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
-			"form-action 'self' https://login.example; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+			"form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
 	} {
 		if got := header.Get(name); got != want {
 			t.Errorf("got %s: %q, want %q", name, got, want)

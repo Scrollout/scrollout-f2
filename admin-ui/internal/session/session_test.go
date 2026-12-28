@@ -175,7 +175,9 @@ func TestTokensOfAnotherSessionDoNotWork(t *testing.T) {
 	noError(t, s.store.UseSession(t.Context(), session.HashOf(second), func(store.Session) (store.Change, error) {
 		return store.Change{Tokens: stolen}, nil
 	}))
-	_, err := s.sessions.Open(t.Context(), second, session.Use)
+	_, err := s.sessions.Left(t.Context(), second)
+	isError(t, "time of moved tokens", err, session.ErrEnded)
+	_, err = s.sessions.Open(t.Context(), second, session.Use)
 	isError(t, "moved tokens", err, session.ErrEnded)
 }
 
@@ -258,6 +260,46 @@ func TestAUseExtendsTheSessionOfTheProvider(t *testing.T) {
 	fresh.Received = time.Now().Add(-30 * time.Second)
 	equal(t, "use after 30 seconds", open(fresh, session.Use), "access b")
 	equal(t, "calls of the provider", s.provider.calls.Load(), int32(1))
+}
+
+// RFC 6749, section 5.1: the refresh token is optional.
+func TestASessionWithoutARefreshToken(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	start := func(lifetime time.Duration) string {
+		given := tokens("a", lifetime)
+		given.Refresh, given.Received = "", time.Now().Add(-61*time.Second)
+		return s.start(t, given)
+	}
+	id := start(30 * time.Minute)
+	for _, purpose := range []session.Purpose{session.Use, session.Watch} {
+		got, err := s.sessions.Open(t.Context(), id, purpose)
+		noError(t, err)
+		equal(t, "access token", got.Tokens.Access, "access a")
+	}
+	left := func(what, id string, want time.Duration, canExtend bool) {
+		t.Helper()
+		got, err := s.sessions.Left(t.Context(), id)
+		noError(t, err)
+		if got.Time > want || got.Time < want-10*time.Second || got.CanExtend != canExtend {
+			t.Errorf("%s: %+v, want %s and %t", what, got, want, canExtend)
+		}
+	}
+	// A token must not end on its way to the settings API, so the last 10 seconds do not count.
+	left("the access token ends first", id, 30*time.Minute-10*time.Second, false)
+	left("the hour without activity ends first", start(3*time.Hour), 59*time.Minute, true)
+	old := start(48 * time.Hour)
+	s.database.Age(t, 23*time.Hour+30*time.Minute, 0)
+	left("the 24 hours end first", old, 29*time.Minute, false)
+
+	id = start(5 * time.Second)
+	left("the last seconds", id, 0, false)
+	_, err := s.sessions.Open(t.Context(), id, session.Use)
+	isError(t, "after the end of the access token", err, session.ErrEnded)
+	s.event(t, "sessionEnded", "the access token has ended, and there is no refresh token")
+	_, err = s.sessions.Open(t.Context(), id, session.Use)
+	isError(t, "ended session", err, session.ErrEnded)
+	equal(t, "calls of the provider", s.provider.calls.Load(), int32(0))
 }
 
 func TestALoginLogsTheEndOfOldSessions(t *testing.T) {

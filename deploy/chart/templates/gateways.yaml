@@ -133,7 +133,9 @@ spec:
             {{- $errors := list
               (dict "from" 431 "to" 431 "type" "too-large" "title" "The headers are too large")
               (dict "from" 404 "to" 404 "type" "not-found" "title" "This host does not exist")
-              (dict "from" 400 "to" 499 "type" "malformed" "title" "The request is not correct") }}
+              (dict "from" 400 "to" 499 "type" "malformed" "title" "The request is not correct")
+              (dict "from" 501 "to" 501 "type" "malformed" "title" "The request is not correct")
+              (dict "from" 500 "to" 599 "type" "unavailable" "title" "Try again later") }}
             {{- range $errors }}
             - filter:
                 and_filter:

@@ -235,6 +235,38 @@ func TestProviderIsAway(t *testing.T) {
 	expect(t, "known keys", s.as(t, get("/domains")), http.StatusOK, "")
 }
 
+// A valid token needs no call of the provider. So the first wrong token after a fault must not get the answer for this fault.
+func TestAWrongTokenAfterAFaultOfTheProvider(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	expect(t, "first contact", s.as(t, get("/domains")), http.StatusOK, "")
+	other, err := rsa.GenerateKey(rand.Reader, 2048)
+	noError(t, err)
+	unknownKey := sign(t, jose.RS256, other, s.provider.claims(nil))
+	wrong := map[string]string{"no token": "abc", "other audience": s.provider.token(t, map[string]any{"aud": "admin-ui"})}
+	ask := func(what, token string, status int, problem string) {
+		t.Helper()
+		sent := get("/domains")
+		sent.header = map[string]string{"Authorization": "Bearer " + token}
+		expect(t, what, s.settings.send(t, sent), status, problem)
+	}
+	refusals := func() int { return strings.Count(s.log.String(), `"msg":"requestRefused"`) }
+
+	s.provider.away.Store(true)
+	ask("unknown key, the provider is away", unknownKey, http.StatusServiceUnavailable, "unavailable")
+	equal(t, "refusals after the fault", refusals(), 0)
+	for what, token := range wrong {
+		ask(what+", the provider is away", token, http.StatusUnauthorized, "unauthenticated")
+	}
+	ask("unknown key again, the provider is away", unknownKey, http.StatusServiceUnavailable, "unavailable")
+	s.provider.away.Store(false)
+	for what, token := range wrong {
+		ask(what+", the provider is back", token, http.StatusUnauthorized, "unauthenticated")
+	}
+	equal(t, "refusals", refusals(), 2*len(wrong))
+	ask("unknown key, the provider is back", unknownKey, http.StatusUnauthorized, "unauthenticated")
+}
+
 func TestCallsOfTheProviderCarryTheTrace(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)

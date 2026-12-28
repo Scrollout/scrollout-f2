@@ -199,6 +199,12 @@ test("a request that is no correct HTTP gets the error format of the settings AP
   await expectEarlyProblem(await sendRaw(system.apiHost, "GARBAGE\r\n\r\n"), 400, "malformed");
   // HTTP/1.1 needs the header Host. The client cannot choose the ID.
   await expectEarlyProblem(await sendRaw(system.apiHost, "GET /domains HTTP/1.1\r\nX-Request-Id: 1\r\n\r\n"), 400, "malformed");
+  // RFC 9112, section 6.1: a server that does not know a transfer coding answers with 501.
+  for (const coding of ["gzip", "other"]) {
+    const lines = ["PUT /domains/a.example HTTP/1.1", `Host: ${system.apiHost}`, `Transfer-Encoding: ${coding}`];
+    // oxlint-disable-next-line no-await-in-loop -- one check after the other gives one clear message.
+    await expectEarlyProblem(await sendRaw(system.apiHost, `${lines.join("\r\n")}\r\n\r\n`), 501, "malformed");
+  }
 });
 
 /** Sends a path as it is. `fetch` would correct it. */

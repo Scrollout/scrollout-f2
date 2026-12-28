@@ -60,15 +60,17 @@ func NewTokens(rules TokenRules) *Tokens {
 	return &Tokens{rules: rules, watch: watch, client: &http.Client{Transport: watch, Timeout: 5 * time.Second}}
 }
 
-// providerWatch remembers if the last call to the provider failed. The OIDC library does not tell this apart from a wrong token.
+// providerWatch counts the failed calls to the provider. The OIDC library does not tell this apart from a wrong token.
 type providerWatch struct {
-	next http.RoundTripper
-	away atomic.Bool
+	next   http.RoundTripper
+	failed atomic.Int64
 }
 
 func (p *providerWatch) RoundTrip(r *http.Request) (*http.Response, error) {
 	response, err := p.next.RoundTrip(r)
-	p.away.Store(err != nil || response.StatusCode >= http.StatusInternalServerError)
+	if err != nil || response.StatusCode >= http.StatusInternalServerError {
+		_ = p.failed.Add(1)
+	}
 	return response, err
 }
 
@@ -129,9 +131,11 @@ func (t *Tokens) check(ctx context.Context, header string) (caller, error) {
 	if err != nil {
 		return caller{}, err
 	}
+	// Only a call during this check says something about this token. An older fault can be over.
+	before := t.watch.failed.Load()
 	token, err := verifier.Verify(ctx, text)
 	if err != nil {
-		if _, expired := errors.AsType[*oidc.TokenExpiredError](err); !expired && t.watch.away.Load() {
+		if _, expired := errors.AsType[*oidc.TokenExpiredError](err); !expired && t.watch.failed.Load() != before {
 			return caller{}, fmt.Errorf("%w: %w", errProviderIsAway, err)
 		}
 		return caller{}, err

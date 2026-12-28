@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -114,7 +115,7 @@ func newSystem(t *testing.T) *system {
 	s.sessions = sessions
 	handler, err := pages.New(pages.Parts{
 		Logger: logger, Sessions: sessions, Login: login.New(logger, data, sessions, provider),
-		API: apiclient.New(server.URL), Issuer: s.provider.Issuer,
+		API: apiclient.New(server.URL),
 	})
 	noError(t, err)
 	s.handler = platform.Observe(logger, handler)
@@ -256,9 +257,31 @@ func TestLoginPage(t *testing.T) {
 		s.get(login.Address(reason)).has(t, string(reason), http.StatusOK, text)
 	}
 	s.get("/login?reason=%3Cb%3Ex").has(t, "unknown reason", http.StatusOK, "!<b>x", "!&lt;b")
-	if target := s.post("/login", nil).location; !strings.HasPrefix(target, s.provider.Issuer+"/auth?") {
-		t.Errorf("the login goes to %q", target)
+}
+
+// The login page of a provider can be on another host than its issuer. A redirect after a form would then do nothing.
+func TestTheLoginAndTheLogoutGoOnToTheProvider(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	check := func(what string, got page, address string) {
+		t.Helper()
+		target, atOnce := strings.CutPrefix(got.header.Get("Refresh"), "0; url=")
+		equal(t, what+", at once", atOnce, true)
+		equal(t, what+", redirect", got.location, "")
+		if !strings.HasPrefix(target, address) || !strings.Contains(target, "&") {
+			t.Errorf("%s goes to %q", what, target)
+		}
+		// The page escapes the address, so it has the text of the header nowhere.
+		got.has(t, what, http.StatusOK, `<html lang="en">`, "<title>Login service", "!"+target)
+		_, rest, _ := strings.Cut(got.body, `<p><a href="`)
+		link, _, _ := strings.Cut(rest, `"`)
+		equal(t, what+", link", html.UnescapeString(link), target)
 	}
+	check("login with a session", s.post("/login", nil), s.provider.Issuer+"/auth?")
+	check("logout", s.post("/logout", nil), s.provider.Issuer+"/logout?")
+	equal(t, "logout without a session", s.post("/logout", nil).location, "/login")
+	s.id = ""
+	check("login", s.post("/login", nil), s.provider.Issuer+"/auth?")
 }
 
 // Each page with a session names the account (contract, "Each page").
@@ -628,6 +651,56 @@ func TestAnotherPersonChangedTheDomain(t *testing.T) {
 		"The change was not saved. Try again.", `value="entered.a.example"`, `name="etag" value="&#34;5&#34;"`, "!next-hop-current")
 	s.api.set("GET /domains/a.example", http.StatusUnauthorized, problem("unauthenticated", 401))
 	equal(t, "ended session", s.post("/domains/a.example", values).location, "/login?reason=session-ended")
+}
+
+// The second click of a double click finds the change of the first one (contract, table "Form").
+func TestASecondSaveOfTheSameValues(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	const ownPage = "/domains/a.example/changes/7"
+	record := func(issuer, subject, nextHop string, level int) string {
+		return fmt.Sprintf(`{"changes":[{"revision":7,"actor":{"issuer":%q,"subject":%q,"name":"A Person"},"domain":"a.example",`+
+			`"newValues":{"nextHop":%q,"spamLevel":%d},"result":"waiting"}]}`, issuer, subject, nextHop, level)
+	}
+	own := s.provider.Issuer
+	s.api.set("GET /domains/a.example", http.StatusOK, oneDomain)
+	tests := map[string]struct {
+		entered, answer string
+		status          int
+		found           bool
+	}{
+		"same values":                 {"new.a.example", record(own, "7", "new.a.example", 5), 200, true},
+		"other case, final dot":       {"New.A.Example.", record(own, "7", "new.a.example", 5), 200, true},
+		"entered port 25":             {"new.a.example:25", record(own, "7", "new.a.example", 5), 200, true},
+		"same port":                   {"new.a.example:2525", record(own, "7", "new.a.example:2525", 5), 200, true},
+		"IPv6 with brackets":          {"[2001:DB8:0::25]:25", record(own, "7", "2001:db8::25", 5), 200, true},
+		"IPv6 without brackets":       {"2001:db8::25", record(own, "7", "2001:db8::", 5), 200, false},
+		"another port":                {"new.a.example:26", record(own, "7", "new.a.example", 5), 200, false},
+		"another next hop":            {"new.a.example", record(own, "7", "other.a.example", 5), 200, false},
+		"another level":               {"new.a.example", record(own, "7", "new.a.example", 10), 200, false},
+		"another account":             {"new.a.example", record(own, "8", "new.a.example", 5), 200, false},
+		"another provider":            {"new.a.example", record("https://other.example", "7", "new.a.example", 5), 200, false},
+		"no answer about the change":  {"new.a.example", problem("unavailable", 503), 503, false},
+		"no change of this domain":    {"new.a.example", `{"changes":[]}`, 200, false},
+		"an answer without an author": {"new.a.example", `{"changes":[` + fmt.Sprintf(change, "waiting") + `]}`, 200, false},
+	}
+	for name, test := range tests {
+		s.api.set("GET /changes", test.status, test.answer)
+		for kind, message := range map[string]string{"domain-changed": "Another person changed this domain.", "domain-exists": "This domain exists already."} {
+			path, etag := "/domains/a.example", `"5"`
+			if kind == "domain-exists" {
+				path, etag = "/domains/new", ""
+			}
+			s.api.set("PUT /domains/a.example", http.StatusPreconditionFailed, problem(kind, 412))
+			got := s.post(path, form("a.example", test.entered, "5", etag))
+			if test.found {
+				equal(t, name+", "+kind+", status", got.status, http.StatusSeeOther)
+				equal(t, name+", "+kind+", address", got.location, ownPage)
+			} else {
+				got.has(t, name+", "+kind, http.StatusConflict, message)
+			}
+		}
+	}
 }
 
 // A person saves a domain that waits, but its addition has failed in the meantime. So the domain does not exist.

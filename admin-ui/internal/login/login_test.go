@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -106,11 +107,33 @@ func redirect(t *testing.T, answer *http.Response) string {
 	return answer.Header.Get("Location")
 }
 
+// showLink plays the page of the package pages.
+func showLink(w http.ResponseWriter, _ *http.Request, target string) {
+	_, _ = io.WriteString(w, target)
+}
+
+func (s *system) startPage(w http.ResponseWriter, r *http.Request)  { s.login.Start(w, r, showLink) }
+func (s *system) logoutPage(w http.ResponseWriter, r *http.Request) { s.login.Logout(w, r, showLink) }
+
+// goesOn gives the address of the provider. The answer is a page, because the browser refuses a redirect after a form to a host
+// that the Content Security Policy does not name.
+func goesOn(t *testing.T, answer *http.Response) string {
+	t.Helper()
+	equal(t, "status", answer.StatusCode, http.StatusOK)
+	equal(t, "redirect", answer.Header.Get("Location"), "")
+	target, found := strings.CutPrefix(answer.Header.Get("Refresh"), "0; url=")
+	equal(t, "the page goes on at once", found, true)
+	link, err := io.ReadAll(answer.Body)
+	noError(t, err)
+	equal(t, "address of the link", string(link), target)
+	return target
+}
+
 // start begins a login. It gives the address of the provider and the cookie of this browser.
 func (s *system) start(t *testing.T) (string, *http.Cookie) {
 	t.Helper()
-	answer := send(s.login.Start, http.MethodPost, "/login")
-	target := redirect(t, answer)
+	answer := send(s.startPage, http.MethodPost, "/login")
+	target := goesOn(t, answer)
 	browser := cookie(t, answer, "__Host-login")
 	if browser == nil {
 		t.Fatal("no cookie for the login")
@@ -292,7 +315,7 @@ func TestALoginWithoutTheProvider(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	s.provider.Away.Store(true)
-	answer := send(s.login.Start, http.MethodPost, "/login")
+	answer := send(s.startPage, http.MethodPost, "/login")
 	equal(t, "address", redirect(t, answer), "/login?reason="+string(login.ReasonProviderAway))
 	s.failure(t, "the identity provider does not answer")
 	s.provider.Away.Store(false)
@@ -305,7 +328,7 @@ func TestALoginWithoutTheDatabase(t *testing.T) {
 	target, browser := s.start(t)
 	query := s.provider.Approve(t, target)
 	noError(t, s.database.Drop(t.Context()))
-	equal(t, "start", redirect(t, send(s.login.Start, http.MethodPost, "/login")), "/login?reason="+string(login.ReasonUnavailable))
+	equal(t, "start", redirect(t, send(s.startPage, http.MethodPost, "/login")), "/login?reason="+string(login.ReasonUnavailable))
 	s.failure(t, "the database does not answer")
 	s.log.Reset()
 	equal(t, "answer", redirect(t, s.callback(query, browser)), "/login?reason="+string(login.ReasonUnavailable))
@@ -318,8 +341,8 @@ func TestLogout(t *testing.T) {
 	browser := s.logIn(t)
 	opened, err := s.sessions.Open(t.Context(), browser.Value, session.Use)
 	noError(t, err)
-	answer := send(s.login.Logout, http.MethodPost, "/logout", browser)
-	target, err := url.Parse(redirect(t, answer))
+	answer := send(s.logoutPage, http.MethodPost, "/logout", browser)
+	target, err := url.Parse(goesOn(t, answer))
 	noError(t, err)
 	equal(t, "address", target.Scheme+"://"+target.Host+target.Path, s.provider.Issuer+"/logout")
 	equal(t, "query", target.Query(), url.Values{
@@ -333,8 +356,8 @@ func TestLogout(t *testing.T) {
 	if strings.Contains(s.log.String(), "eyJ") || strings.Contains(s.log.String(), browser.Value) {
 		t.Error("the log has a token or a cookie")
 	}
-	equal(t, "second logout", redirect(t, send(s.login.Logout, http.MethodPost, "/logout", browser)), "/login")
-	equal(t, "logout without a cookie", redirect(t, send(s.login.Logout, http.MethodPost, "/logout")), "/login")
+	equal(t, "second logout", redirect(t, send(s.logoutPage, http.MethodPost, "/logout", browser)), "/login")
+	equal(t, "logout without a cookie", redirect(t, send(s.logoutPage, http.MethodPost, "/logout")), "/login")
 }
 
 func TestALogoutThatTheProviderDoesNotOffer(t *testing.T) {
@@ -342,7 +365,7 @@ func TestALogoutThatTheProviderDoesNotOffer(t *testing.T) {
 	s := newSystem(t)
 	s.provider.NoLogout.Store(true)
 	browser := s.logIn(t)
-	equal(t, "address", redirect(t, send(s.login.Logout, http.MethodPost, "/logout", browser)), "/login?reason="+string(login.ReasonOnlyHere))
+	equal(t, "address", redirect(t, send(s.logoutPage, http.MethodPost, "/logout", browser)), "/login?reason="+string(login.ReasonOnlyHere))
 	equal(t, "session", s.isOpen(t, browser.Value), false)
 }
 
@@ -416,7 +439,7 @@ func TestAFaultOfTheLogoutNamesTheSender(t *testing.T) {
 	s.provider.Away.Store(true)
 	id, err := s.sessions.Start(t.Context(), store.Account{Issuer: s.provider.Issuer, Subject: "7"}, session.Tokens{})
 	noError(t, err)
-	answer := send(s.login.Logout, http.MethodPost, "/logout", session.NewCookie("__Host-session", id, 0))
+	answer := send(s.logoutPage, http.MethodPost, "/logout", session.NewCookie("__Host-session", id, 0))
 	equal(t, "address", redirect(t, answer), "/login?reason="+string(login.ReasonOnlyHere))
 	s.event(t, "no logout at the identity provider", map[string]string{"sourceAddress": "192.0.2.7", "account": "7"})
 }
