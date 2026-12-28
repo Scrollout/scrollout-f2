@@ -1,7 +1,9 @@
 # Changes a wrong RCPT command before Postfix reads it, so its sender gets a final reply. See regexp_table(5).
-if /^RCPT[[:space:]]+TO:/
+# Postfix ignores white space before the command, and takes the inner address of `<a <b>>`. It also reads a list or a group, e.g. `a@:;b`.
+# So only one address passes, and no `<` or `>` comes after it.
+if /^[[:space:]]*RCPT[[:space:]]+TO:/
 # `postmaster` without a domain: Postfix would accept it before all restrictions. This name is in no hosted domain.
-/^RCPT[[:space:]]+TO:[[:space:]]*<?[[:space:]]*(@[^:]*:)?"?\\?p\\?o\\?s\\?t\\?m\\?a\\?s\\?t\\?e\\?r"?[[:space:]]*>?([[:space:]].*)?$/ RCPT TO:<postmaster@without-a-domain.invalid>
+/^[[:space:]]*RCPT[[:space:]]+TO:[[:space:]]*<?[[:space:]]*(@[^()<>"\;:[:space:]]*:)?"?\\?p\\?o\\?s\\?t\\?m\\?a\\?s\\?t\\?e\\?r"?[[:space:]]*>?([[:space:]][^<>]*)?$/ RCPT TO:<postmaster@without-a-domain.invalid>
 # RFC 5321, section 4.1.2: a local part is a dot-string or a quoted string in ASCII. Postfix refuses the address "(".
-!;^RCPT[[:space:]]+TO:[[:space:]]*<?[[:space:]]*(@[^:]*:)?([a-z0-9!#$%&'*+/=?^_`{|}~-]+([.][a-z0-9!#$%&'*+/=?^_`{|}~-]+)*|"([] !#-[^-~]|\\[ -~])*")(@[^()<>"\,[:space:]]+)?[[:space:]]*>?([[:space:]].*)?$; RCPT TO:<(>
+!;^[[:space:]]*RCPT[[:space:]]+TO:[[:space:]]*<?[[:space:]]*(@[^()<>"\;:[:space:]]*:)?([a-z0-9!#$%&'*+/=?^_`{|}~-]+([.][a-z0-9!#$%&'*+/=?^_`{|}~-]+)*|"([] !#-[^-~]|\\[ -~])*")(@([[][^][()<>"\;,[:space:]]*[]]|[^][()<>"\;:,[:space:]]+))?[[:space:]]*>?([[:space:]][^<>]*)?$; RCPT TO:<(>
 endif

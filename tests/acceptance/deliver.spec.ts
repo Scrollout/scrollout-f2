@@ -111,15 +111,19 @@ const badSyntax = /^501 5\.1\.3 /u;
 const denied = /^550 5\.7\.1 .*Relay access denied$/u;
 const recipientAccepted = /^250 2\.1\.5 /u;
 
-/** Sends each `RCPT` command in its own session, and gives the reply for each one. */
-async function repliesTo(addresses: readonly string[]): Promise<Record<string, string | undefined>> {
-  const from = "sender@outside.example";
-  const results = await sendMails(addresses.map((address) => ({ from, recipients: [], recipientCommands: [`RCPT TO:${address}`] })));
-  return Object.fromEntries(addresses.map((address, index) => [address, results[index]?.recipients[0]]));
+function rcpt(address: string): string {
+  return `RCPT TO:${address}`;
 }
 
-function each(addresses: readonly string[], reply: RegExp): Record<string, unknown> {
-  return Object.fromEntries(addresses.map((address) => [address, expect.stringMatching(reply)]));
+/** Sends each `RCPT` command in its own session, and gives the reply for each one. */
+async function repliesTo(commands: readonly string[]): Promise<Record<string, string | undefined>> {
+  const from = "sender@outside.example";
+  const results = await sendMails(commands.map((command) => ({ from, recipients: [], recipientCommands: [command] })));
+  return Object.fromEntries(commands.map((command, index) => [command, results[index]?.recipients[0]]));
+}
+
+function each(commands: readonly string[], reply: RegExp): Record<string, unknown> {
+  return Object.fromEntries(commands.map((command) => [command, expect.stringMatching(reply)]));
 }
 
 test("postmaster without a domain is refused at once (1.3, FR-034, SC-005)", async () => {
@@ -132,18 +136,22 @@ test("postmaster without a domain is refused at once (1.3, FR-034, SC-005)", asy
     "< postmaster >",
     "<@x.example:postmaster>",
     `<@${domainA}:postmaster>`,
-  ];
-  expect(await repliesTo(forms)).toEqual(each(forms, denied));
+  ].map((form) => rcpt(form));
+  // Postfix ignores white space before a command.
+  forms.push(` ${rcpt("<postmaster>")}`, `\f${rcpt("<postmaster>")}`);
+  // Postfix takes the inner address, or an address of a group.
+  const nested = ["<foo <postmaster>>", '<foo <"postmaster">>', "<postmaster <postmaster>>", "postmaster@:;postmaster"].map((form) => rcpt(form));
+  expect(await repliesTo([...forms, ...nested])).toEqual({ ...each(forms, denied), ...each(nested, badSyntax) });
   // A hosted recipient next to it changes nothing.
-  const hosted = `RCPT TO:<user@${domainA}>`;
-  const commands = [hosted, ...forms.map((form) => `RCPT TO:${form}`), hosted];
-  const mixed = await sendMail({ from: "sender@outside.example", recipients: [], recipientCommands: commands });
+  const hosted = rcpt(`<user@${domainA}>`);
+  const mixed = await sendMail({ from: "sender@outside.example", recipients: [], recipientCommands: [hosted, ...forms, ...nested, hosted] });
   expect(mixed.recipients).toEqual([
     expect.stringMatching(recipientAccepted),
     ...forms.map((): unknown => expect.stringMatching(denied)),
+    ...nested.map((): unknown => expect.stringMatching(badSyntax)),
     expect.stringMatching(recipientAccepted),
   ]);
-  const usual = [`<postmaster@${domainA}>`, `<Postmaster@${domainA}>`];
+  const usual = [`<postmaster@${domainA}>`, `<Postmaster@${domainA}>`].map((address) => rcpt(address));
   expect(await repliesTo(usual)).toEqual(each(usual, recipientAccepted));
 });
 
@@ -161,9 +169,18 @@ test("a local part that breaks RFC 5321 gets a final reply (FR-033, edge case)",
     '"a\tb"',
     "a(comment)",
     "(comment)postmaster",
+    "user ",
+    "foo user",
     "",
-  ].map((localPart) => `<${localPart}@${domainA}>`);
-  wrong.push("<(comment)postmaster>", "<postmaster(comment)>", `<user@${domainA}(comment)>`);
+  ].map((localPart) => rcpt(`<${localPart}@${domainA}>`));
+  wrong.push(
+    rcpt("<(comment)postmaster>"),
+    rcpt("<postmaster(comment)>"),
+    rcpt(`<user@${domainA}(comment)>`),
+    rcpt(`<foo <user@${domainA}>>`),
+    rcpt(`<foo <first..last@${domainA}>>`),
+    `\f${rcpt(`<first..last@${domainA}>`)}`,
+  );
   expect(await repliesTo(wrong)).toEqual(each(wrong, badSyntax));
 });
 
@@ -174,7 +191,7 @@ test("a local part in quotes or with special characters reaches the next hop (FR
   const result = await sendMail({
     from: "sender@outside.example",
     recipients: [],
-    recipientCommands: commands.map((address) => `RCPT TO:${address}`),
+    recipientCommands: commands.map((address) => rcpt(address)),
     message: cleanMessage(`user@${domainA}`, subject),
   });
   expect(result.recipients).toEqual(commands.map((): unknown => expect.stringMatching(recipientAccepted)));
