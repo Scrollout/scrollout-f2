@@ -1,6 +1,7 @@
 {{- if .Values.keycloak.enabled }}
 {{- $labels := include "f2.labels" . }}
-{{- $database := printf "jdbc:postgresql://postgresql.%s.svc:5432/keycloak?sslmode=verify-full&sslrootcert=/certificates/ca.crt&sslcert=/certificates/tls.crt&sslkey=/certificates/tls.key" .Release.Namespace }}
+{{- $database := printf "jdbc:postgresql://postgresql.%s.svc:5432/keycloak?sslmode=verify-full&sslrootcert=/certificates/ca.crt&sslcert=/certificates/tls.crt&sslkey=/certificates/tls.key&pemKeyAlgorithm=EC" .Release.Namespace }}
+{{- /* Without pemKeyAlgorithm, the Java driver of PostgreSQL reads each key as RSA. */}}
 # The optional identity provider, for a site without an own one.
 apiVersion: v1
 kind: ServiceAccount

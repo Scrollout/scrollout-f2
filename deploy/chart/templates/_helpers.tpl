@@ -48,8 +48,15 @@ csi:
     csi.cert-manager.io/common-name: {{ .role | quote }}
     csi.cert-manager.io/duration: 24h
     csi.cert-manager.io/key-usages: digital signature,client auth
+    csi.cert-manager.io/key-algorithm: ECDSA
+    csi.cert-manager.io/key-size: "384"
     csi.cert-manager.io/key-encoding: PKCS8
     csi.cert-manager.io/fs-group: {{ .group | quote }}
+{{- end }}
+
+{{/* The key that each certificate of F2 has: ECDSA with P-384. A CertificateRequestPolicy with this rule refuses each other key. */}}
+{{- define "f2.certificateKeyRule" -}}
+privateKey: { algorithm: ECDSA, minSize: 384, maxSize: 384 }
 {{- end }}
 
 {{/* Security settings that each container of F2 has. */}}

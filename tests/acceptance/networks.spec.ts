@@ -1,7 +1,8 @@
+import { X509Certificate } from "node:crypto";
 import { connect, type ConnectionOptions } from "node:tls";
 import { expect, test } from "@playwright/test";
 import { sendMail, sendMails } from "./lib/mail.ts";
-import { kubectl, runIn, runInNetworkOf, system, type Proxy, type TestClient } from "./lib/system.ts";
+import { kubectl, readSecret, run, runIn, runInNetworkOf, system, type Proxy, type TestClient } from "./lib/system.ts";
 
 /** Changes the routes of a client, so only this file uses this client in the parallel parts. */
 const client: TestClient = "client-2";
@@ -19,6 +20,16 @@ async function route(action: "add" | "del", network: string): Promise<void> {
 interface Handshake {
   readonly protocol: string | null;
   readonly keyExchange: string;
+  readonly certificateKey: string;
+}
+
+/** Type and size of the key in a certificate, e.g. `ec secp384r1` or `rsa 2048`. */
+function keyOf(certificate: X509Certificate | undefined): string {
+  if (certificate === undefined) {
+    throw new Error("no certificate");
+  }
+  const { asymmetricKeyType, asymmetricKeyDetails } = certificate.publicKey;
+  return `${asymmetricKeyType} ${asymmetricKeyDetails?.namedCurve ?? asymmetricKeyDetails?.modulusLength}`;
 }
 
 /** Opens a TLS connection from the admin network, with a check of the certificate. */
@@ -26,11 +37,37 @@ async function handshake(host: string, options: ConnectionOptions = {}): Promise
   const { promise, resolve, reject } = Promise.withResolvers<Handshake>();
   const socket = connect({ host, port: 443, servername: host, ...options }, () => {
     const info = socket.getEphemeralKeyInfo();
-    resolve({ protocol: socket.getProtocol(), keyExchange: info !== null && "name" in info ? (info.name ?? "") : "" });
+    resolve({
+      protocol: socket.getProtocol(),
+      keyExchange: info !== null && "name" in info ? (info.name ?? "") : "",
+      certificateKey: keyOf(socket.getPeerX509Certificate()),
+    });
     socket.destroy();
   });
   socket.once("error", reject);
   return await promise;
+}
+
+/** What the client offers, and the key exchange that it gets. NSA: only the hybrid one and P-384 (ADR-044). */
+const permittedGroups = {
+  "X25519MLKEM768:P-384": "X25519MLKEM768",
+  "P-384": "secp384r1",
+  X25519: "refused",
+  "P-256": "refused",
+} as const;
+
+/** Tries each offer of `permittedGroups`. The function gives the key exchange, or throws the error of the connection. */
+async function keyExchanges(tryOffer: (groups: string) => Promise<string>): Promise<Record<string, string>> {
+  const results = await Promise.all(Object.keys(permittedGroups).map(async (groups) => {
+    try {
+      return [groups, await tryOffer(groups)] as const;
+    } catch (error) {
+      // Another error is no answer of the server to the offer.
+      expect(String(error)).toMatch(/handshake failure/iu);
+      return [groups, "refused"] as const;
+    }
+  }));
+  return Object.fromEntries(results);
 }
 
 const adminHosts = [system.adminHost, system.apiHost, system.loginHost];
@@ -137,8 +174,82 @@ test.describe("network of the proxies", () => {
   }
 });
 
+/** What `openssl s_client` writes about a connection. It also ends well if the server refuses the connection. */
+const openssl = 'openssl s_client "$@" </dev/null 2>&1 || true';
+
+/** Opens a TLS connection inside the pod of PostgreSQL. Its TLS comes before each rule about logins. */
+async function postgresqlHandshake(groups: string): Promise<string> {
+  const options = ["-starttls", "postgres", "-connect", "127.0.0.1:5432", "-groups", groups];
+  return await kubectl(["exec", "postgresql-0", "--container", "postgresql", "--", "sh", "-c", openssl, "sh", ...options]);
+}
+
+test.describe("PostgreSQL", () => {
+  test("permits only the hybrid key exchange and P-384 (Q-171)", async () => {
+    const found = await keyExchanges(async (groups) => {
+      const output = await postgresqlHandshake(groups);
+      // OpenSSL writes the first line for a hybrid group, and the second one for a classic group.
+      const group = /^(?:Negotiated TLS1\.3 group: |Peer Temp Key: (?:ECDH, )?)([\w-]+)/mu.exec(output)?.[1];
+      if (group === undefined) {
+        throw new Error(output);
+      }
+      return group;
+    });
+    expect(found).toEqual(permittedGroups);
+  });
+
+  test("has a certificate with a P-384 key (Q-172)", async () => {
+    expect(keyOf(new X509Certificate(await postgresqlHandshake("X25519MLKEM768:P-384:P-256")))).toBe("ec secp384r1");
+  });
+});
+
+/** Asks cert-manager for a login certificate, as `config-read` does. It gives the decision of the policies. */
+async function decisionFor(curve: string): Promise<string> {
+  const newKey = ["-newkey", "ec", "-pkeyopt", `ec_paramgen_curve:${curve}`, "-noenc", "-keyout", "/dev/null"];
+  const request = await run("openssl", ["req", "-new", ...newKey, "-subj", "/CN=config-read"]);
+  const object = {
+    apiVersion: "cert-manager.io/v1",
+    kind: "CertificateRequest",
+    metadata: { generateName: "f2-test-" },
+    spec: {
+      request: Buffer.from(request).toString("base64"),
+      issuerRef: { name: "database-ca", kind: "Issuer", group: "cert-manager.io" },
+      duration: "1h",
+      usages: ["digital signature", "client auth"],
+    },
+  };
+  const account = "--as=system:serviceaccount:f2:config-read";
+  const name = (await kubectl(["create", account, "--filename", "-", "--output", "name"], { input: JSON.stringify(object) })).trim();
+  try {
+    const conditions = "jsonpath={.status.conditions[*].type}";
+    await expect.poll(async () => await kubectl(["get", name, "--output", conditions])).toMatch(/Approved|Denied/u);
+    return (await kubectl(["get", name, "--output", conditions])).includes("Denied") ? "refused" : "permitted";
+  } finally {
+    await kubectl(["delete", name]);
+  }
+}
+
+test.describe("certificates", () => {
+  for (const name of ["test-ca", "database-ca"]) {
+    test(`the CA ${name} has a P-384 key (Q-172)`, async () => {
+      expect(keyOf(new X509Certificate(await readSecret(name, String.raw`tls\.crt`)))).toBe("ec secp384r1");
+    });
+  }
+
+  test("a login certificate gets no other key than P-384 (Q-172)", async () => {
+    const curves = ["P-256", "P-384", "P-521"];
+    const decisions = await Promise.all(curves.map(async (curve) => [curve, await decisionFor(curve)] as const));
+    expect(Object.fromEntries(decisions)).toEqual({ "P-256": "refused", "P-384": "permitted", "P-521": "refused" });
+  });
+});
+
 test.describe("port 25", () => {
   const session = { from: "sender@outside.example", recipients: [] };
+
+  test("has a certificate with a P-384 key (Q-172)", async () => {
+    const options = ["-starttls", "smtp", "-connect", `${system.mailAddress}:25`];
+    const output = await runIn(client, ["sh", "-c", openssl, "sh", ...options]);
+    expect(keyOf(new X509Certificate(output))).toBe("ec secp384r1");
+  });
 
   test("prefers the hybrid key exchange (Q-23)", async () => {
     const [hybrid, classic] = await sendMails(
@@ -166,11 +277,13 @@ test.describe("admin network", () => {
       expect(result.protocol).toBe("TLSv1.3");
     });
 
-    test(`${host} prefers the hybrid key exchange (Q-23)`, async () => {
-      const hybrid = await handshake(host, { ecdhCurve: "X25519MLKEM768:X25519" });
-      expect(hybrid.keyExchange).toBe("X25519MLKEM768");
-      const classic = await handshake(host, { ecdhCurve: "X25519" });
-      expect(classic.keyExchange).toBe("X25519");
+    test(`${host} permits only the hybrid key exchange and P-384 (Q-23, Q-171)`, async () => {
+      const found = await keyExchanges(async (groups) => (await handshake(host, { ecdhCurve: groups })).keyExchange);
+      expect(found).toEqual(permittedGroups);
+    });
+
+    test(`${host} has a certificate with a P-384 key (Q-172)`, async () => {
+      expect((await handshake(host)).certificateKey).toBe("ec secp384r1");
     });
 
     test(`${host} refuses TLS 1.1 (Q-15)`, async () => {

@@ -47,7 +47,7 @@ spec:
   allowed:
     dnsNames: { values: [{{ $name | quote }}], required: true }
     usages: [digital signature, server auth]
-  constraints: { maxDuration: 24h }
+  constraints: { maxDuration: 24h, {{ include "f2.certificateKeyRule" . }} }
   selector:
     issuerRef: { name: test-ca, kind: Issuer, group: cert-manager.io }
     namespace: { matchNames: [{{ .Release.Namespace }}] }
@@ -103,6 +103,8 @@ spec:
               csi.cert-manager.io/dns-names: {{ $name | quote }}
               csi.cert-manager.io/duration: 24h
               csi.cert-manager.io/key-usages: digital signature,server auth
+              csi.cert-manager.io/key-algorithm: ECDSA
+              csi.cert-manager.io/key-size: "384"
               csi.cert-manager.io/key-encoding: PKCS8
         - { name: configuration, emptyDir: { medium: Memory } }
         - { name: state, emptyDir: { medium: Memory } }

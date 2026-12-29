@@ -96,6 +96,9 @@ spec:
             - ssl=on
             - -c
             - ssl_min_protocol_version=TLSv1.2
+            # The same groups as at the admin proxy. The Java driver of Keycloak has no hybrid key exchange yet, so it uses P-384.
+            - -c
+            - ssl_groups=X25519MLKEM768:secp384r1
             - -c
             - ssl_cert_file=/certificates/tls.crt
             - -c
@@ -134,6 +137,8 @@ spec:
               csi.cert-manager.io/dns-names: postgresql.{{ .Release.Namespace }}.svc
               csi.cert-manager.io/duration: 24h
               csi.cert-manager.io/key-usages: digital signature,server auth
+              csi.cert-manager.io/key-algorithm: ECDSA
+              csi.cert-manager.io/key-size: "384"
               csi.cert-manager.io/fs-group: "999"
   volumeClaimTemplates:
     - metadata: { name: database }

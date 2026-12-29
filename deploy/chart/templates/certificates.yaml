@@ -21,6 +21,7 @@ spec:
     isCA: true
     commonName: { value: "Scrollout F2 *", required: true }
     usages: [cert sign, crl sign]
+  constraints: { {{ include "f2.certificateKeyRule" . }} }
   selector:
     issuerRef: { name: self-signed, kind: Issuer, group: cert-manager.io }
     namespace: { matchNames: [{{ .Release.Namespace }}] }
@@ -39,7 +40,7 @@ spec:
   commonName: {{ $title }}
   issuerRef: { name: self-signed, kind: Issuer, group: cert-manager.io }
   duration: 87600h
-  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Never }
+  privateKey: { algorithm: ECDSA, size: 384, rotationPolicy: Never }
   usages: [cert sign, crl sign]
 ---
 apiVersion: cert-manager.io/v1
@@ -62,7 +63,7 @@ spec:
   dnsNames: {{ include "f2.adminHostNames" . }}
   issuerRef: { name: test-ca, kind: Issuer, group: cert-manager.io }
   duration: 2160h
-  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
+  privateKey: { algorithm: ECDSA, size: 384, rotationPolicy: Always }
   usages: [digital signature, server auth]
 ---
 apiVersion: policy.cert-manager.io/v1alpha1
@@ -74,7 +75,7 @@ spec:
   allowed:
     dnsNames: { values: {{ include "f2.adminHostNames" . }}, required: true }
     usages: [digital signature, server auth]
-  constraints: { maxDuration: 2160h }
+  constraints: { maxDuration: 2160h, {{ include "f2.certificateKeyRule" . }} }
   selector:
     issuerRef: { name: test-ca, kind: Issuer, group: cert-manager.io }
     namespace: { matchNames: [{{ .Release.Namespace }}] }
@@ -91,7 +92,7 @@ spec:
     commonName: { value: postgresql, required: true }
     dnsNames: { values: [{{ $database }}], required: true }
     usages: [digital signature, server auth]
-  constraints: { maxDuration: 24h }
+  constraints: { maxDuration: 24h, {{ include "f2.certificateKeyRule" . }} }
   selector:
     issuerRef: { name: database-ca, kind: Issuer, group: cert-manager.io }
     namespace: { matchNames: [{{ .Release.Namespace }}] }
@@ -108,7 +109,7 @@ spec:
   allowed:
     commonName: { value: {{ . }}, required: true }
     usages: [digital signature, client auth]
-  constraints: { maxDuration: 24h }
+  constraints: { maxDuration: 24h, {{ include "f2.certificateKeyRule" . }} }
   selector:
     issuerRef: { name: database-ca, kind: Issuer, group: cert-manager.io }
     namespace: { matchNames: [{{ $.Release.Namespace }}] }
