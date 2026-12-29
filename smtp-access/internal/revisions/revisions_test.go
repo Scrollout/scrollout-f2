@@ -141,7 +141,6 @@ func TestARevisionWithWrongContentIsRefusedAndAlsoTheNextOnes(t *testing.T) {
 			"text after it":    {revision(2, 1) + " x", InvalidContent},
 			"other number":     {revision(3, 1), InvalidContent},
 			"built from later": {revision(2, 5), InvalidContent},
-			"unknown field":    {strings.Replace(revision(2, 1), `"revision"`, `"x":1,"revision"`, 1), InvalidContent},
 			"unknown level":    {strings.Replace(revision(2, 1), `"spamLevel":5`, `"spamLevel":6`, 1), InvalidContent},
 			"no port":          {strings.Replace(revision(2, 1), `25`, `0`, 1), InvalidContent},
 			"dangerous host":   {strings.Replace(revision(2, 1), `"h"`, `"h]:25 x"`, 1), InvalidContent},

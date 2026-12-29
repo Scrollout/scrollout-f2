@@ -266,6 +266,10 @@ func (r *Revisions) use(ctx context.Context, number Number) {
 	r.active = number
 	r.mutex.Unlock()
 	r.logger.InfoContext(ctx, "revisionInUse", slog.String("revision", number.String()), slog.String("before", before.String()))
+	if revision := r.loaded[number]; revision != nil && revision.ignored != nil {
+		r.logger.WarnContext(ctx, "config-api is newer, and this version ignores a field of the revision",
+			slog.String("revision", number.String()), slog.Any("error", revision.ignored))
+	}
 }
 
 // loadAll takes the lowest number first, so a base comes before the revisions that were built from it.

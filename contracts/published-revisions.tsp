@@ -44,7 +44,10 @@ model PublishedDomain {
 
 /** One published revision. It never changes. */
 model PublishedRevision {
-  /** `smtp-access` refuses an unknown number with `unknownFormat`. */
+  /**
+   * `smtp-access` refuses an unknown number with `unknownFormat`. It ignores unknown fields and logs them.
+   * So `config-api` raises the number if an old `smtp-access` must not ignore a new field.
+   */
   formatVersion: 1;
 
   revision: RevisionNumber;
@@ -56,6 +59,7 @@ model PublishedRevision {
   domains: PublishedDomain[];
 }
 
+/** A later version can add values. `config-worker` accepts each value of 1 to 64 letters. */
 enum RefusalReason {
   unknownFormat,
   invalidContent,

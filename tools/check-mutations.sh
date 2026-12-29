@@ -6,4 +6,5 @@ set -euo pipefail
 options=(--config /src/tools/mutations.yaml)
 if [[ -n ${1:-} ]]; then options+=(--diff "$1"); fi
 echo "== $(basename "${PWD}"): mutations of the conditions"
-/cache/bin/gremlins unleash "${options[@]}" ./... | grep -vE '^ +(KILLED|SKIPPED|not caught by)' || exit "${PIPESTATUS[0]}"
+# The progress goes the same way as the results. Otherwise, it can start in the middle of their lines.
+/cache/bin/gremlins unleash "${options[@]}" ./... 2>&1 | grep -vE '^ +(KILLED|SKIPPED|not caught by)' || exit "${PIPESTATUS[0]}"

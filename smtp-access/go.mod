@@ -3,7 +3,7 @@ module github.com/Scrollout/scrollout-f2/smtp-access
 go 1.27.5
 
 require (
-	github.com/Scrollout/scrollout-f2-shared v0.1.0
+	github.com/Scrollout/scrollout-f2-shared v0.1.1
 	github.com/getkin/kin-openapi v0.154.0
 	github.com/sony/gobreaker/v2 v2.4.0
 )

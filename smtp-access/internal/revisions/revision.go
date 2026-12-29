@@ -42,6 +42,8 @@ type Revision struct {
 	// The revision from which this one was built, or 0.
 	Base    Number
 	domains map[string]Domain
+	// Names the first field that this version does not know, or is nil.
+	ignored error
 }
 
 // Domain looks for a hosted domain. The name is in lower case.
@@ -61,7 +63,23 @@ const (
 	BaseRefused         Reason = "baseRefused"
 )
 
+// A published revision with another number is refused. config-api raises the number if this program must not ignore a new field.
 const formatVersion = 1
+
+// published is the model PublishedRevision of contracts/published-revisions.tsp.
+type published struct {
+	FormatVersion int    `json:"formatVersion"`
+	Revision      Number `json:"revision"`
+	BaseRevision  Number `json:"baseRevision"`
+	Domains       []struct {
+		Domain  string `json:"domain"`
+		NextHop struct {
+			Host string `json:"host"`
+			Port int    `json:"port"`
+		} `json:"nextHop"`
+		SpamLevel int `json:"spamLevel"`
+	} `json:"domains"`
+}
 
 // decode checks a published revision completely, so no later step can fail because of its content.
 func decode(number Number, body []byte) (*Revision, Reason, error) {
@@ -74,29 +92,14 @@ func decode(number Number, body []byte) (*Revision, Reason, error) {
 	if format.FormatVersion != formatVersion {
 		return nil, UnknownFormat, fmt.Errorf("format version %d", format.FormatVersion)
 	}
-	// The model PublishedRevision of contracts/published-revisions.tsp.
-	var content struct {
-		FormatVersion int    `json:"formatVersion"`
-		Revision      Number `json:"revision"`
-		BaseRevision  Number `json:"baseRevision"`
-		Domains       []struct {
-			Domain  string `json:"domain"`
-			NextHop struct {
-				Host string `json:"host"`
-				Port int    `json:"port"`
-			} `json:"nextHop"`
-			SpamLevel int `json:"spamLevel"`
-		} `json:"domains"`
-	}
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&content); err != nil {
+	var content published
+	if err := json.Unmarshal(body, &content); err != nil {
 		return nil, InvalidContent, err
 	}
 	if content.Revision != number || content.BaseRevision < 0 || content.BaseRevision >= number {
 		return nil, InvalidContent, fmt.Errorf("it says that it is revision %d, built from %d", content.Revision, content.BaseRevision)
 	}
-	revision := &Revision{Number: number, Base: content.BaseRevision, domains: make(map[string]Domain, len(content.Domains))}
+	revision := &Revision{Number: number, Base: content.BaseRevision, domains: make(map[string]Domain, len(content.Domains)), ignored: unknownField(body)}
 	for _, domain := range content.Domains {
 		if _, twice := revision.domains[domain.Domain]; twice {
 			return nil, InvalidContent, fmt.Errorf("the domain %q occurs twice", domain.Domain)
@@ -108,6 +111,13 @@ func decode(number Number, body []byte) (*Revision, Reason, error) {
 		revision.domains[domain.Domain] = settings
 	}
 	return revision, "", nil
+}
+
+// unknownField names the first field of a newer server, or gives nil. The content is correct for this version in all other points.
+func unknownField(body []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(new(published))
 }
 
 func check(name string, settings Domain) error {

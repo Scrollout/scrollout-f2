@@ -1,11 +1,14 @@
 package revisions
 
 import (
+	"log/slog"
 	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
 
 // Each accepted revision is safe for all later steps: they do not check it again.
@@ -24,6 +27,7 @@ func FuzzDecode(f *testing.F) {
 	}
 	f.Add(int64(7), []byte(`{"formatVersion":2}`))
 	f.Add(int64(7), []byte(`null`))
+	f.Add(int64(7), []byte(strings.Replace(good, `"port"`, `"new":{},"port"`, 1)))
 	f.Fuzz(func(t *testing.T, number int64, body []byte) {
 		got, reason, err := decode(Number(number), body)
 		if err != nil {
@@ -57,3 +61,31 @@ func checkAccepted(t *testing.T, name string, settings Domain) {
 }
 
 var hostName = regexp.MustCompile(`^[a-z0-9-]+(\.[a-z0-9-]+)*$`)
+
+// Old clients work with newer servers. A change that an old one must not ignore gets a new format number.
+func TestAFieldOfANewerServerIsIgnoredAndLogged(t *testing.T) {
+	t.Parallel()
+	for name, place := range map[string]string{"revision": `"revision"`, "domain": `"spamLevel"`, "next hop": `"port"`} {
+		from := newSource(2)
+		from.content[2] = strings.Replace(revision(2, 1), place, `"newField":{"a":[1]},`+place, 1)
+		s, log := start(t, t.TempDir(), from), new(strings.Builder)
+		s.logger = slog.New(slog.NewTextHandler(log, nil))
+		s.round(t)
+		s.round(t)
+		s.expect(t, name, 2, []Number{}, []Number{})
+		expect.Equal(t, name+": settings", s.Current().domains["d2.example"], Domain{"h", 25, 5})
+		expect.Equal(t, name+": lines with the field", strings.Count(log.String(), "newField"), 1)
+		s = s.restart(t)
+		s.expect(t, name+", after a restart", 2, []Number{}, nil)
+	}
+}
+
+func TestARevisionWithOnlyKnownFieldsGivesNoWarning(t *testing.T) {
+	t.Parallel()
+	s, log := start(t, t.TempDir(), newSource(2)), new(strings.Builder)
+	s.logger = slog.New(slog.NewTextHandler(log, nil))
+	s.round(t)
+	if strings.Contains(log.String(), "WARN") {
+		t.Error(log)
+	}
+}

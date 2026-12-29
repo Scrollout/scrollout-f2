@@ -45,10 +45,4 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           MODULE: ${{ matrix.module }}
-        run: |
-          {
-            echo "## ${MODULE}"
-            echo '```text'
-            grep -E 'LIVED|NOT COVERED|TIMED OUT|^Killed|^Test efficacy|^ERROR|below' "${RUNNER_TEMP}/mutations.log" || echo "No result. See the log."
-            echo '```'
-          } >>"${GITHUB_STEP_SUMMARY}"
+        run: tools/mutation-summary.sh "${MODULE}" "${RUNNER_TEMP}/mutations.log" "${MODULE}" >>"${GITHUB_STEP_SUMMARY}"

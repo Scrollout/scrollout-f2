@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
+	"regexp"
 	"time"
 
 	"github.com/sony/gobreaker/v2"
@@ -115,15 +115,15 @@ func readState(body io.Reader) (State, error) {
 	return state, state.check()
 }
 
-// reasons is RefusalReason of contracts/published-revisions.tsp.
-var reasons = []string{"unknownFormat", "invalidContent", "cannotStoreRevision", "baseRefused"}
+// isReason permits the form of RefusalReason of contracts/published-revisions.tsp. A newer mail server can have more reasons.
+var isReason = regexp.MustCompile(`^[A-Za-z]{1,64}$`).MatchString
 
 func (s State) check() error {
 	if s.Current < 0 {
 		return fmt.Errorf("the current revision is %d", s.Current)
 	}
 	for number, reason := range s.Refused {
-		if number < 1 || !slices.Contains(reasons, reason) {
+		if number < 1 || !isReason(reason) {
 			return fmt.Errorf("the refused revision %d has the reason %.40q", number, reason)
 		}
 	}

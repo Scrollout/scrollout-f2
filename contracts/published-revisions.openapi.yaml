@@ -156,7 +156,9 @@ components:
           type: number
           enum:
             - 1
-          description: '`smtp-access` refuses an unknown number with `unknownFormat`.'
+          description: |-
+            `smtp-access` refuses an unknown number with `unknownFormat`. It ignores unknown fields and logs them.
+            So `config-api` raises the number if an old `smtp-access` must not ignore a new field.
         revision:
           $ref: '#/components/schemas/RevisionNumber'
         baseRevision:
@@ -176,6 +178,7 @@ components:
         - invalidContent
         - cannotStoreRevision
         - baseRefused
+      description: A later version can add values. `config-worker` accepts each value of 1 to 64 letters.
     RefusedRevision:
       type: object
       required:

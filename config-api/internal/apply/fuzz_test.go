@@ -11,7 +11,7 @@ import (
 func FuzzReadState(f *testing.F) {
 	for _, seed := range []string{
 		`{"refused":[],"removed":[]}`, `{"current":2,"refused":[{"revision":4,"reason":"unknownFormat"}],"removed":[3]}`,
-		`{"current":-1}`, `{"refused":[{"revision":0,"reason":"x"}]}`, `{} x`, `null`,
+		`{"current":-1}`, `{"refused":[{"revision":0,"reason":"x"}]}`, `{} x`, `null`, `{"refused":[{"revision":4,"reason":"newReason"}]}`,
 	} {
 		f.Add(seed)
 	}
@@ -21,7 +21,7 @@ func FuzzReadState(f *testing.F) {
 			return
 		}
 		for number, reason := range state.Refused {
-			if number < 1 || !slices.Contains(reasons, reason) {
+			if number < 1 || reason == "" || len(reason) > 64 || strings.ContainsAny(reason, " \n\"<>") {
 				t.Errorf("%q: the refusal %d %q is accepted", text, number, reason)
 			}
 		}

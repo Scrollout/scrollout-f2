@@ -47,11 +47,13 @@ func TestWrongParametersAreRefused(t *testing.T) {
 func TestAWrongStateIsRefused(t *testing.T) {
 	t.Parallel()
 	for name, body := range map[string]string{
-		"negative current":        `{"current":-1,"refused":[],"removed":[]}`,
-		"refused revision is 0":   `{"current":7,"refused":[{"revision":0,"reason":"invalidContent"}],"removed":[]}`,
-		"refused without reason":  `{"current":7,"refused":[{"revision":8}],"removed":[]}`,
-		"refused, unknown reason": `{"current":7,"refused":[{"revision":8,"reason":"other"}],"removed":[]}`,
-		"removed revision is 0":   `{"current":7,"refused":[],"removed":[0]}`,
+		"negative current":       `{"current":-1,"refused":[],"removed":[]}`,
+		"refused revision is 0":  `{"current":7,"refused":[{"revision":0,"reason":"invalidContent"}],"removed":[]}`,
+		"refused without reason": `{"current":7,"refused":[{"revision":8}],"removed":[]}`,
+		"reason with a space":    `{"current":7,"refused":[{"revision":8,"reason":"other reason"}],"removed":[]}`,
+		"reason with a new line": `{"current":7,"refused":[{"revision":8,"reason":"other\n"}],"removed":[]}`,
+		"reason is too long":     `{"current":7,"refused":[{"revision":8,"reason":"` + strings.Repeat("a", 65) + `"}],"removed":[]}`,
+		"removed revision is 0":  `{"current":7,"refused":[],"removed":[0]}`,
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, body) }))
 		states, err := expect.Must(apply.NewClient(addresses{server.URL})).States(t.Context())
@@ -59,5 +61,19 @@ func TestAWrongStateIsRefused(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "mail server") {
 			t.Errorf("%s: %v, %v", name, states, err)
 		}
+	}
+}
+
+// Old clients work with newer servers. A release can update the mail servers before config-worker.
+func TestAStateOfANewerMailServerIsAccepted(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `{"new":1,"current":7,"refused":[{"revision":8,"reason":"newReason","new":{}},{"revision":1,"reason":"baseRefused"}],"removed":[1]}`)
+	}))
+	defer server.Close()
+	states, err := expect.Must(apply.NewClient(addresses{server.URL})).States(t.Context())
+	expect.NoError(t, err)
+	if len(states) != 1 || states[0].Current != 7 || states[0].Refused[8] != "newReason" || states[0].Refused[1] != "baseRefused" {
+		t.Errorf("got %+v", states)
 	}
 }
