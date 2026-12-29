@@ -135,7 +135,12 @@ func TestWrongValuesNameEachField(t *testing.T) {
 		"next hop, empty":             {"a.example", `{"nextHop":"","spamLevel":5}`, "nextHop required"},
 		"next hop, absent":            {"a.example", `{"spamLevel":5}`, "nextHop required"},
 		"spam level, not offered":     {"a.example", `{"nextHop":"h","spamLevel":2}`, "spamLevel not-an-offered-level"},
+		"spam level, zero":            {"a.example", `{"nextHop":"h","spamLevel":0}`, "spamLevel not-an-offered-level"},
+		"spam level, between two":     {"a.example", `{"nextHop":"h","spamLevel":7}`, "spamLevel not-an-offered-level"},
+		"spam level, too large":       {"a.example", `{"nextHop":"h","spamLevel":1e300}`, "spamLevel not-an-offered-level"},
+		"spam level, no such number":  {"a.example", `{"nextHop":"h","spamLevel":1e999}`, "spamLevel not-an-offered-level"},
 		"spam level, text":            {"a.example", `{"nextHop":"h","spamLevel":"high"}`, "spamLevel not-an-offered-level"},
+		"spam level, number as text":  {"a.example", `{"nextHop":"h","spamLevel":"5"}`, "spamLevel not-an-offered-level"},
 		"spam level, part":            {"a.example", `{"nextHop":"h","spamLevel":5.5}`, "spamLevel not-an-offered-level"},
 		"spam level, null":            {"a.example", `{"nextHop":"h","spamLevel":null}`, "spamLevel required"},
 		"spam level, absent":          {"a.example", `{"nextHop":"h"}`, "spamLevel required"},
@@ -156,6 +161,18 @@ func TestWrongValuesNameEachField(t *testing.T) {
 		equal(t, name, strings.Join(texts, ", "), test.want)
 	}
 	equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 0)
+}
+
+// The contract has the type "number", and in JSON Schema 5.0 equals 5.
+func TestASpamLevelCanHaveEachFormOfANumber(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	for form, want := range map[string]string{"1.0": "1", "5": "5", "5.0": "5", "50e-1": "5", "1e1": "10"} {
+		name := "l" + strings.NewReplacer(".", "-").Replace(form) + ".example"
+		got := s.as(t, put("/domains/"+name, `{"nextHop":"h","spamLevel":`+form+`}`, "If-None-Match", "*"))
+		expect(t, form, got, http.StatusAccepted, "")
+		equal(t, form, fmt.Sprint(got.body["newValues"]), "map[nextHop:h spamLevel:"+want+"]")
+	}
 }
 
 // This value is from before the rule for a last label that is a number.

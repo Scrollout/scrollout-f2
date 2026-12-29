@@ -148,8 +148,13 @@ func readSpamLevel(field json.RawMessage) (domain.SpamLevel, error) {
 	if isAbsent(field) {
 		return domain.SpamLevel{}, domain.FaultRequired
 	}
-	var level int
-	if json.Unmarshal(field, &level) != nil {
+	// The contract has the type "number": 5.0 and 5 are the same value, but Go does not read 5.0 into an int.
+	var number float64
+	if json.Unmarshal(field, &number) != nil {
+		return domain.SpamLevel{}, domain.FaultNotAnOfferedLevel
+	}
+	level := int(number)
+	if float64(level) != number {
 		return domain.SpamLevel{}, domain.FaultNotAnOfferedLevel
 	}
 	return domain.ParseSpamLevel(level)

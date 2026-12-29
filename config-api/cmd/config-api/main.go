@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -18,29 +19,35 @@ import (
 )
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	process, err := readProcess(os.Args[1:])
+	if err != nil {
+		// A person reads this. Without a process type, the log has no name for the service.
 		_, _ = fmt.Fprintln(os.Stderr, "config-api:", err)
+		os.Exit(1)
+	}
+	config := platform.NewConfig(os.LookupEnv)
+	logger := platform.NewLogger(os.Stdout, "config-"+process, config.LogLevel())
+	if err := run(process, config, logger); err != nil {
+		logger.Error("the service ends with an error", slog.Any("error", err))
 		os.Exit(1)
 	}
 }
 
-func run(arguments []string) error {
+func readProcess(arguments []string) (string, error) {
 	if len(arguments) != 1 {
-		return errors.New("usage: config-api read | write | worker | migrate")
+		return "", errors.New("usage: config-api read | write | worker | migrate")
 	}
-	process := arguments[0]
-	switch process {
+	switch process := arguments[0]; process {
 	case "read", "write", "worker", "migrate":
+		return process, nil
 	default:
-		return fmt.Errorf("unknown process type %q: use read, write, worker or migrate", process)
+		return "", fmt.Errorf("unknown process type %q: use read, write, worker or migrate", process)
 	}
+}
 
-	config := platform.NewConfig(os.LookupEnv)
-	level := config.LogLevel()
+func run(process string, config *platform.Config, logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	logger := platform.NewLogger(os.Stdout, "config-"+process, level)
-
 	if process == "migrate" {
 		if err := config.Err(); err != nil {
 			return err

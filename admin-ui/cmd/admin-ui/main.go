@@ -8,36 +8,55 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
-	"slices"
 	"syscall"
 
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
 )
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	service, err := readService(os.Args[1:])
+	if err != nil {
+		// A person reads this, not a program.
 		_, _ = fmt.Fprintln(os.Stderr, "admin-ui:", err)
+		os.Exit(1)
+	}
+	config := platform.NewConfig(os.LookupEnv)
+	logger := platform.NewLogger(os.Stdout, service, config.LogLevel())
+	if err := run(service, config, logger); err != nil {
+		logger.Error("the service ends with an error", slog.Any("error", err))
 		os.Exit(1)
 	}
 }
 
-func run(arguments []string) error {
-	isMigration := slices.Equal(arguments, []string{"migrate"})
-	if len(arguments) > 0 && !isMigration {
-		return errors.New("usage: admin-ui [migrate]")
+// The names of the two services in the log.
+const (
+	pagesService     = "admin-ui"
+	migrationService = "admin-ui-migrate"
+)
+
+func readService(arguments []string) (string, error) {
+	switch {
+	case len(arguments) == 0:
+		return pagesService, nil
+	case len(arguments) == 1 && arguments[0] == "migrate":
+		return migrationService, nil
+	default:
+		return "", errors.New("usage: admin-ui [migrate]")
 	}
-	config := platform.NewConfig(os.LookupEnv)
-	level := config.LogLevel()
+}
+
+func run(service string, config *platform.Config, logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 
-	if isMigration {
+	if service == migrationService {
 		if err := config.Err(); err != nil {
 			return err
 		}
-		return migrate(ctx, platform.NewLogger(os.Stdout, "admin-ui-migrate", level))
+		return migrate(ctx, logger)
 	}
-	return serve(ctx, config, platform.NewLogger(os.Stdout, "admin-ui", level))
+	return serve(ctx, config, logger)
 }

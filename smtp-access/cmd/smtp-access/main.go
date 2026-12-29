@@ -4,7 +4,7 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -25,15 +25,15 @@ const (
 )
 
 func main() {
-	if err := run(); err != nil {
-		_, _ = fmt.Fprintln(os.Stderr, "smtp-access:", err)
+	config := platform.NewConfig(os.LookupEnv)
+	logger := platform.NewLogger(os.Stdout, "smtp-access", config.LogLevel())
+	if err := run(config, logger); err != nil {
+		logger.Error("the service ends with an error", slog.Any("error", err))
 		os.Exit(1)
 	}
 }
 
-func run() error {
-	config := platform.NewConfig(os.LookupEnv)
-	level := config.LogLevel()
+func run(config *platform.Config, logger *slog.Logger) error {
 	source, folderName := config.Required("F2_SETTINGS_SOURCE"), config.Required("F2_SETTINGS_FOLDER")
 	if err := config.Err(); err != nil {
 		return err
@@ -41,7 +41,6 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 
-	logger := platform.NewLogger(os.Stdout, "smtp-access", level)
 	folder, err := revisions.OpenFolder(folderName)
 	if err != nil {
 		return err

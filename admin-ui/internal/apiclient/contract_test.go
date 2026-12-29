@@ -255,6 +255,21 @@ func TestLastChange(t *testing.T) {
 	}
 }
 
+// The contract permits at most 100 changes at once. The server refuses a call for more.
+func TestNewestChanges(t *testing.T) {
+	server, address := newServer(t, found(`{"changes":[`+changeJSON+`,`+changeJSON+`]}`))
+	got, err := New(address).NewestChanges(t.Context(), token, "a.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if made := server.onlyCall("listChanges"); made.query != "domain=a.example&pageSize=100" {
+		t.Errorf("got the query %s", made.query)
+	}
+	if len(got) != 2 || got[0].Result != Failed {
+		t.Errorf("got the changes %+v", got)
+	}
+}
+
 // checkValues finds a field that the contract does not have. The library of the contract does not refuse it.
 func checkValues(t *testing.T, body string) {
 	t.Helper()
