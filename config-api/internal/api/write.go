@@ -10,6 +10,7 @@ import (
 	"regexp"
 
 	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
+	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
@@ -49,7 +50,8 @@ func (a *API) putDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.logger.InfoContext(r.Context(), "changeStored",
-		slog.String("revision", change.Revision.String()), slog.String("account", who.actor.Subject))
+		slog.String("revision", change.Revision.String()), slog.String("account", who.actor.Subject),
+		slog.String("sourceAddress", platform.SourceAddress(r)))
 	w.Header().Set("Location", "/changes/"+change.Revision.String())
 	a.writeJSON(w, r, "application/json", http.StatusAccepted, toChangeBody(change))
 }

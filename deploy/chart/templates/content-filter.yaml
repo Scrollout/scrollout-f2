@@ -52,7 +52,7 @@ spec:
           securityContext: {{- include "f2.containerSecurity" . | nindent 12 }}
           resources:
             requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 1Gi }
+            limits: { memory: 2Gi }
           volumeMounts:
             - { name: work, mountPath: /var/lib/rspamd }
             - { name: work, mountPath: /tmp, subPath: tmp }

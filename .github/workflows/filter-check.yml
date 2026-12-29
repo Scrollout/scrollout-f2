@@ -1,0 +1,46 @@
+name: Filter check with normal and hostile mail
+
+on:
+  pull_request:
+  schedule:
+    - cron: "11 3 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: filter-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  filter-check:
+    name: Send all normal and hostile messages to the filter
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out the gateway repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The servers of the collections then get no request from most runs.
+      - name: Restore the public collections of normal mail of an earlier run
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/filter-check/files
+          key: mail-collections-${{ hashFiles('tests/acceptance/filter-check/collections.txt') }}
+
+      - name: Build the mail path and compare the reply to each message with the wanted one
+        # This shell also reports a failure of "make" in front of the pipe.
+        shell: bash
+        run: make filter-check 2>&1 | tee "${RUNNER_TEMP}/filter-check.log"
+
+      - name: Show the numbers and the faults on the summary page of the run
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo "## Filter check with normal and hostile mail"
+            echo '```'
+            tail --lines=60 "${RUNNER_TEMP}/filter-check.log"
+            echo '```'
+          } >>"${GITHUB_STEP_SUMMARY}"

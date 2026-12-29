@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs in the test runner: run.sh [<part> ...].
+# Runs in the test runner: run.sh [<part> ...]. F2_TEST selects tests by their names.
 set -euo pipefail
 cd /tests
 
@@ -30,4 +30,11 @@ if (($# != 1)); then
   rm -f /tmp/f2-used-secrets
   docker exec f2-node-1 rm -rf /var/log/f2-kept
 fi
-F2_PARTS="$*" npx playwright test
+
+options=()
+if [[ -n ${F2_TEST:-} ]]; then
+  # Playwright runs all tests of the parts before a selected test, also if their names do not match. "--no-deps" stops that.
+  # Without that order, one worker makes sure that a test that stops a helper runs alone.
+  options=(--grep "${F2_TEST}" --no-deps --workers=1)
+fi
+F2_PARTS="$*" npx playwright test "${options[@]}"

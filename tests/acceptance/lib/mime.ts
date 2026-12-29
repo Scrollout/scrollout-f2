@@ -6,7 +6,7 @@ export const gtubeLine = "XJS*C4JDBQADN1.NSBN3*2IDNEN*GTUBE-STANDARD-ANTI-UBE-TE
 /** One line of a clean text. */
 export const cleanLine = "Hello, the meeting starts at ten.";
 
-const cleanText = `Content-Type: text/plain; charset=utf-8\r\n\r\n${cleanLine}\r\n`;
+export const cleanText = `Content-Type: text/plain; charset=utf-8\r\n\r\n${cleanLine}\r\n`;
 
 /** The headers of a clean message, without the type of its content. */
 function headers(recipient: string): string {
@@ -65,16 +65,16 @@ export function partAfterText(recipient: string, ...parts: readonly string[]): s
   return multipart(recipient, [cleanText, ...parts.map((part) => `${part}\r\n`)]);
 }
 
-type PartWith = (text: string) => string;
+export type PartWith = (text: string) => string;
 
-function base64(content: string): string {
+export function base64(content: string): string {
   return `Content-Transfer-Encoding: base64\r\n\r\n${Buffer.from(content, "latin1").toString("base64").replaceAll(/.{76}/gu, "$&\r\n")}`;
 }
 
 /** Rspamd takes these six bytes for the start of a ZIP file. */
 const zipStart = "PK\u0003\u0004\u0014\u0000";
 
-function calendar(line: string): string {
+export function calendar(line: string): string {
   return `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n${line}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
 }
 
@@ -97,7 +97,7 @@ export const withoutBlankLine: PartWith = (text) => `Content-Type: text/plain\r\
 export const onlyTextInMail: PartWith = (text) => `Content-Type: message/rfc822\r\n\r\n${text}`;
 
 /** Each character as two bytes. */
-function utf16(text: string): string {
+export function utf16(text: string): string {
   return Buffer.from(text, "utf16le").toString("latin1");
 }
 
@@ -125,13 +125,13 @@ export const skippedText: Record<string, PartWith> = {
   "xml": (text) => `Content-Type: text/xml\r\n\r\n<?xml version="1.0" encoding="UTF-8"?>\r\n<Invoice><Note>${text}</Note></Invoice>`,
 };
 
-const mixed = "Content-Type: multipart/mixed; boundary";
+export const mixed = "Content-Type: multipart/mixed; boundary";
 
 /**
  * Two boundaries: one has a clean text, the other one this text. Each mail program shows only one of them.
  * `b` must not be the start of them: it is the boundary of the message around this part.
  */
-function twoBoundaries(header: string, [shown, hidden] = ["c1", "c2"]): PartWith {
+export function twoBoundaries(header: string, [shown, hidden] = ["c1", "c2"]): PartWith {
   return (text) => `${header}\r\n\r\n--${shown}\r\n${cleanText}--${shown}--\r\n--${hidden}\r\nContent-Type: text/plain\r\n\r\n${text}\r\n--${hidden}--`;
 }
 
@@ -195,7 +195,7 @@ export const wrongHeaders: Record<string, PartWith> = {
   "two encodings": encoded("Content-Transfer-Encoding: 7bit\r\nContent-Transfer-Encoding: base64"),
 };
 
-function oneBoundary(parameters: string, boundary = "b2"): PartWith {
+export function oneBoundary(parameters: string, boundary = "b2"): PartWith {
   return (text) => `Content-Type: multipart/mixed; ${parameters}\r\n\r\n--${boundary}\r\nContent-Type: text/plain\r\n\r\n${text}\r\n--${boundary}--`;
 }
 

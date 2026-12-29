@@ -17,8 +17,20 @@ Scrollout F2 is an email gateway. There is no release yet.
 | `make stop` | Stops the system and keeps all data |
 | `make remove` | Stops the system and deletes all data. It asks first. |
 | `make check` | Runs static analysis, contract checks and the fast tests |
+| `make test` | Runs only the Go tests, without the other checks |
 | `make acceptance` | Runs all acceptance tests. `PART=<name>` runs one part, `PART="<name> <name>"` several. |
+| `make filter-check` | Sends about 7,600 normal and hostile messages to the filter and compares each reply. `STEP=40` takes only each 40th message of the public collections. |
 | `make send TO=<address> MESSAGE=<name>` | Sends one test message: `clean`, `low`, `high` or `gtube` |
+
+`make test`, `make acceptance` and `make filter-check` can run only the relevant tests. Give a regular expression for their names:
+
+| Command | Runs |
+|---|---|
+| `make test TEST=CircuitBreaker` | The Go tests with this name, and only in their modules |
+| `make acceptance TEST=FR-058` | The acceptance tests of one requirement |
+| `make filter-check TEST="^hostile/"` | Only the hostile messages |
+
+Each other check also runs alone, e.g. `make check-chart`.
 
 ## Directories
 

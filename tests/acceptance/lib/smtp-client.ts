@@ -68,7 +68,7 @@ export interface SmtpResult extends Transaction {
 type Changeable<Type> = { -readonly [key in keyof Type]: Type[key] };
 
 /** Reads complete replies, also those with several lines. */
-class Session {
+export class Session {
   #socket: Socket;
   #buffer = "";
   /** Why the server can send nothing more. */
@@ -197,14 +197,15 @@ async function sendRecipients(session: Session, request: SmtpRequest, result: Tr
   }
 }
 
-async function sendMessage(session: Session, message: string): Promise<string> {
+/** The message has one character for each byte, or it is ASCII. */
+export async function sendMessage(session: Session, message: string): Promise<string> {
   const go = await session.command("DATA");
   if (!go.startsWith("354")) {
     return go;
   }
   // A line that starts with a dot gets a second one (RFC 5321, section 4.5.2).
   const body = message.replaceAll(/^\./gmu, "..");
-  return await session.command(`${body}${body.endsWith("\r\n") ? "" : "\r\n"}.`);
+  return await session.bytes(`${body}${body.endsWith("\r\n") ? "" : "\r\n"}.`);
 }
 
 async function transact(session: Session, request: SmtpRequest, result: Changeable<Transaction>): Promise<void> {

@@ -1,0 +1,30 @@
+# Public collections of normal mail: checksum and address of each file. The texts belong to their senders, so they are never in this repository.
+# SpamAssassin public corpus, 2002 and 2003 (https://spamassassin.apache.org/old/publiccorpus/readme.html).
+b4bd3dc5ae5b40f38e99a0e41ad7d16b428b56e818e3a6ffa07330d62004dd38  https://spamassassin.apache.org/old/publiccorpus/20030228_easy_ham_2.tar.bz2
+2b7b65904bcfcc31d2b5f51946f2d261370b257402cbbd62930b46ab83367438  https://spamassassin.apache.org/old/publiccorpus/20030228_easy_ham.tar.bz2
+ce2ce67880643dbde65ea7f85bffbfe4417349c4bd80b6b0de56262ae6b0a9c9  https://spamassassin.apache.org/old/publiccorpus/20030228_hard_ham.tar.bz2
+# Mailing lists of the IETF, 2021 and 2022 (https://www.ietf.org/mailman/). Their messages come from Outlook, Gmail, Apple Mail, Thunderbird and others.
+9f9f7033082652271857ae742db76ef5a115f96c731267d18cf3d755e25a7966  https://www.ietf.org/ietf-ftp/ietf-mail-archive/dmarc/2021-11.mail
+91486b7e4ff6bdca85e8f4807304c1ad5cd35329955c2fed3e9db6edd745c405  https://www.ietf.org/ietf-ftp/ietf-mail-archive/dmarc/2022-01.mail
+f253a7a958b1608b6fe3075d0a2922e5aa952f3d37654a5584adfd9a8fd0cc43  https://www.ietf.org/ietf-ftp/ietf-mail-archive/dmarc/2022-02.mail
+7cb251aeeaf1f20150ab7d397bcfe6cf22a4e30cd278990da28ad6c8db3c099a  https://www.ietf.org/ietf-ftp/ietf-mail-archive/dmarc/2022-03.mail
+db0d47b8852ad7f7c7f3f030c4733b78fddf5d3286b995b5868756f3e2667074  https://www.ietf.org/ietf-ftp/ietf-mail-archive/dnsop/2021-11.mail
+12b3cb52a9338bd7f0eef9026b476e45e2d0cf48a11c34a430668f23fc52cb97  https://www.ietf.org/ietf-ftp/ietf-mail-archive/dnsop/2022-01.mail
+9f87134fd895c2558f0b8c3c0ac326924693978556f35056e998ebf21829b601  https://www.ietf.org/ietf-ftp/ietf-mail-archive/dnsop/2022-02.mail
+13a818aae2445caa89cd5e241b2c6eae93820fc82aa780c7331052cbb5f9b012  https://www.ietf.org/ietf-ftp/ietf-mail-archive/dnsop/2022-03.mail
+887be6765241368dcabec31e4d3f4e57643c6a24a2dfce52a6c4e84f114c9b1a  https://www.ietf.org/ietf-ftp/ietf-mail-archive/ietf/2021-11.mail
+eda2edf675c51e7325508a0a088bdb3202d905f77960bb6ca65c6cc28371b35f  https://www.ietf.org/ietf-ftp/ietf-mail-archive/ietf/2022-01.mail
+ea4678fa432ac9073bf3ee007241d68eaec2084fa4d533186665b1e553cad84b  https://www.ietf.org/ietf-ftp/ietf-mail-archive/ietf/2022-02.mail
+eec7aecf69b680b5604327b90aa8338e00f9b78b87deb56a0bc787d190e99c5d  https://www.ietf.org/ietf-ftp/ietf-mail-archive/ietf/2022-03.mail
+686fbd787cab19d08de694c68d3d09e9ceddbd495bfe977025d5ad7f8428bad2  https://www.ietf.org/ietf-ftp/ietf-mail-archive/quic/2021-11.mail
+b2274545369dfb3e25362368a4c38607ab354bad55f2c5a980c44e0490101724  https://www.ietf.org/ietf-ftp/ietf-mail-archive/quic/2022-01.mail
+75c1bcfe0ed7c3909e831c9003606602c2e605bcf1601a12cc50f69ef06c2de0  https://www.ietf.org/ietf-ftp/ietf-mail-archive/quic/2022-02.mail
+17a372cdf1200c13731f774dc40ee69e678a7e479ec5034315a8a0aca519c756  https://www.ietf.org/ietf-ftp/ietf-mail-archive/quic/2022-03.mail
+438a2cea4c7eda5e381a2976a385a72699fa90f3b1b3c919a9873c9fbe960db1  https://www.ietf.org/ietf-ftp/ietf-mail-archive/tls/2021-11.mail
+4cde69f946f2af11c5e8e70f25dd65f6520142977990d4a7d384449e1598fb09  https://www.ietf.org/ietf-ftp/ietf-mail-archive/tls/2022-01.mail
+794c4df6eb01b1798b27b504db20eb2208cb88d54586d5aa368004828276f6f1  https://www.ietf.org/ietf-ftp/ietf-mail-archive/tls/2022-02.mail
+2054d0c760d7fdc4f1eb6ff343d25372f309ca6fa5237a7a9d9d28b13fd890a0  https://www.ietf.org/ietf-ftp/ietf-mail-archive/tls/2022-03.mail
+057f0e32bba1d956125f18304bda710af412363130102dc095cce9f4a23080a6  https://www.ietf.org/ietf-ftp/ietf-mail-archive/wgchairs/2021-11.mail
+7c15874440d0c702a41c365143190d6a71f63d91754069df4a220ac3738aeddc  https://www.ietf.org/ietf-ftp/ietf-mail-archive/wgchairs/2022-01.mail
+e589b99a53bde5179ac90560724166d7f84fee5ceba1ced59424453ff66b5511  https://www.ietf.org/ietf-ftp/ietf-mail-archive/wgchairs/2022-02.mail
+10bd822d7a710e3167f6ea29f3e8b8716d7fb968a44846b8397ad89732d43440  https://www.ietf.org/ietf-ftp/ietf-mail-archive/wgchairs/2022-03.mail

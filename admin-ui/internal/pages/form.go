@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/apiclient"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
 )
 
 const (
@@ -185,17 +186,24 @@ func (f *formView) values() apiclient.DomainValues {
 	return apiclient.DomainValues{NextHop: f.NextHop, SpamLevel: level}
 }
 
+// toChange shows the page of a stored change. A reload of this page does not save again.
+// The settings API gets the call from the admin UI, so only this log line has the address of the person. The revision joins both.
+func (p *Pages) toChange(v visit, change apiclient.Change) {
+	platform.LogEvent(v.r, p.logger, slog.LevelInfo, platform.EventChangeStored,
+		slog.String("revision", strconv.FormatInt(change.Revision, 10)), slog.String("account", v.account.Subject))
+	redirect(v.w, v.r, changeAddress(change.Domain, change.Revision))
+}
+
 // afterSave goes to the page of the change, or shows the form again with all entered values (FR-013).
 func (p *Pages) afterSave(v visit, form formView, change apiclient.Change, err error) {
 	if err == nil {
-		// A reload of the next page does not save again.
-		redirect(v.w, v.r, changeAddress(change.Domain, change.Revision))
+		p.toChange(v, change)
 		return
 	}
 	kind := problemType(err)
 	if kind == apiclient.TypeDomainChanged || kind == apiclient.TypeDomainExists {
 		if own, found := p.ownChange(v, form); found {
-			redirect(v.w, v.r, changeAddress(own.Domain, own.Revision))
+			p.toChange(v, own)
 			return
 		}
 	}

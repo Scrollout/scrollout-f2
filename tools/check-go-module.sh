@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
-# Runs in the Go container, in the directory of one module.
+# Runs in the Go container, in the directory of one module: check-go-module.sh [<package>...]
+# With packages, it runs only their tests. TEST selects tests by their names.
 set -euo pipefail
 
 step() { echo "== $(basename "$PWD"): $*"; }
 
 if [[ -z "$(find . -name '*.go' -print -quit)" ]]; then
   step "no Go code yet"
+  exit 0
+fi
+
+if (($# > 0)); then
+  step "tests with a name like \"${TEST:-}\""
+  go test -race -count=1 ${TEST:+-v} -run "${TEST:-}" "$@"
   exit 0
 fi
 packages=$(go list ./...)

@@ -22,11 +22,12 @@ NODE_RUN := docker run --rm $(USER_ARGS) -v $(CURDIR):/src -v $(CURDIR)/.cache/n
 COMPOSE := docker compose --file deploy/local/compose.yaml
 FIND := find . \( -name node_modules -o -name .cache \) -prune -o
 
-.PHONY: help start stop remove acceptance send check contracts \
+.PHONY: help start stop remove acceptance filter-check send test check contracts \
 	check-all check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts check-tools $(GO_MODULES:%=check-go-%)
 
 help:
-	@echo "Targets: start [LAN_ADDRESS=<address>], stop, remove, check, acceptance [PART='<name> ...'], send TO=<address> MESSAGE=<name>, contracts"
+	@echo "Targets: start [LAN_ADDRESS=<address>], stop, remove, check, test, acceptance [PART='<name> ...'], filter-check [STEP=<n>], send TO=<address> MESSAGE=<name>, contracts"
+	@echo "With TEST='<regular expression>', the targets test, acceptance and filter-check run only the tests or messages with a matching name."
 
 # ---------- The local system ----------
 
@@ -48,6 +49,14 @@ send:
 	@docker exec f2-client-1-1 node /tests/lib/send-message.ts "$${TO:-}" "$${MESSAGE:-}"
 
 # ---------- Checks ----------
+
+# Sends normal and hostile mail to the filter, without Kubernetes. With STEP=<n>, it takes each nth message of the public collections.
+filter-check:
+	@NODE_IMAGE=$(NODE_IMAGE) tests/acceptance/filter-check/run.sh $(STEP)
+
+# Runs only the Go tests, without the other checks.
+test: | .cache/go
+	@tools/test-go.sh $(GO_MODULES) tools
 
 # All checks run at the same time. The output of each one stays together.
 check: | .cache/go .cache/npm

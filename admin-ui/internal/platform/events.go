@@ -14,6 +14,7 @@ const (
 	EventLogout         Event = "logout"
 	EventSessionEnded   Event = "sessionEnded"
 	EventRequestRefused Event = "requestRefused"
+	EventChangeStored   Event = "changeStored"
 )
 
 // LogEvent writes one line. It leaves out empty values, e.g. the account of an unknown person.

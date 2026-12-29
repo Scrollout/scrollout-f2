@@ -48,7 +48,7 @@ func NewWorker(logger *slog.Logger, settings *store.Store, servers MailServers) 
 
 // Run works until the context ends.
 func (w *Worker) Run(ctx context.Context) error {
-	backoff := platform.Backoff{First: time.Second, Max: 5 * time.Second}
+	backoff := platform.Backoff{First: 250 * time.Millisecond, Max: time.Second}
 	for {
 		wait := interval
 		// Each round is one trace, also in the log of the mail servers.

@@ -538,3 +538,36 @@ func TestARevisionInUseAfterAStartStaysAfterAPowerFailure(t *testing.T) {
 	}
 	s.restart(t).expect(t, "after the power failure", used, nil, nil)
 }
+
+// returning is a control plane that is away until this time.
+type returning struct {
+	*source
+	at time.Time
+}
+
+func (r returning) List(ctx context.Context) (List, error) {
+	if time.Now().Before(r.at) {
+		return List{}, errors.New("away")
+	}
+	return r.source.List(ctx)
+}
+
+// PostgreSQL was away, so config-read gave no list for a long time. FR-051 permits 5 s for all steps of a change together.
+func TestTheServerAsksSoonAfterTheControlPlaneReturns(t *testing.T) {
+	t.Parallel()
+	for range 20 {
+		synctest.Test(t, func(t *testing.T) {
+			folder, err := OpenFolder(t.TempDir())
+			noError(t, err)
+			defer func() { _ = folder.Close() }()
+			s, err := Open(slog.New(slog.DiscardHandler), folder, returning{newSource(1), time.Now().Add(time.Minute)})
+			noError(t, err)
+			ctx, stop := context.WithTimeout(t.Context(), time.Minute+time.Second)
+			defer stop()
+			_ = s.Run(ctx)
+			if s.Current() == nil {
+				t.Error("the server waits for more than 1 s")
+			}
+		})
+	}
+}

@@ -607,6 +607,9 @@ func TestSave(t *testing.T) {
 	made := s.api.changes()
 	equal(t, "add", made[0], call{"PUT /domains/A.Example", "", "*", `{"nextHop":"new.a.example","spamLevel":5}`})
 	equal(t, "change", made[1], call{"PUT /domains/a.example", `"6"`, "", `{"nextHop":"new.a.example","spamLevel":10}`})
+	// The settings API gets the call from the admin UI. So only this log has the address of the person, and the revision joins both.
+	line := `"msg":"changeStored","service":"admin-ui","revision":"7","account":"7","sourceAddress":"192.0.2.7"`
+	equal(t, "log lines of both changes", strings.Count(s.log.String(), line), 2)
 }
 
 func TestWrongValues(t *testing.T) {

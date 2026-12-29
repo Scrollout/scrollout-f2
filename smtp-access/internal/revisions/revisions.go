@@ -125,7 +125,7 @@ func (r *Revisions) Get(number Number) *Revision {
 
 // Run fetches and applies revisions until the context ends.
 func (r *Revisions) Run(ctx context.Context) error {
-	backoff := platform.Backoff{First: time.Second, Max: 5 * time.Second}
+	backoff := platform.Backoff{First: 250 * time.Millisecond, Max: time.Second}
 	for {
 		wait := interval
 		// Each round is one trace, also in the log of config-read.

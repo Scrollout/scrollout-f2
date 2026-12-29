@@ -1,3 +1,4 @@
+// oxlint-disable max-lines -- one part of the acceptance tests is one file.
 // oxlint-disable import/max-dependencies -- a story test uses most of the test library.
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -278,7 +279,8 @@ test("a next hop without encryption gets no mail (FR-058)", async () => {
   const domain = newDomain();
   await api.apply(domain, plain);
   const sent = await sendAccepted(domain);
-  const reason = /TLS is required, but was not offered/u;
+  // In a bounce, the sentence can continue on the next line.
+  const reason = /TLS\s+is\s+required,\s+but\s+was\s+not\s+offered/u;
   expect(await waitForDelay(sent.queueId)).toMatch(reason);
   const log = (await textLines("mta-in")).filter((line) => line.includes(sent.queueId));
   expect(log.join("\n")).toMatch(reason);

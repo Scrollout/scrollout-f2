@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Checks one Go module: tools/check-go.sh <module>
+# Checks one Go module, or runs only the tests of some packages: tools/check-go.sh <module> [<package>...]
 # A module with a database gets its own PostgreSQL for the time of the check.
 set -euo pipefail
 
 module=$1
+shift
 root=$(cd "$(dirname "$0")/.." && pwd)
 name="f2-check-$module-$$"
 args=(--rm -u "$(id -u):$(id -g)" -v "$root:/src" -v "$root/.cache/go:/cache" -w "/src/$module"
   -e HOME=/cache -e GOPATH=/cache/gopath -e GOCACHE=/cache/build -e GOLANGCI_LINT_CACHE=/cache/lint
-  -e GOFLAGS=-modcacherw)
+  -e GOFLAGS=-modcacherw -e "TEST=${TEST:-}")
 
 cleanup() {
   docker rm -fv "$name" >/dev/null 2>&1 || true
@@ -27,4 +28,4 @@ if [[ -f "$root/$module/sqlc.yaml" ]]; then
   args+=(--network "$name" -e "F2_TEST_POSTGRES=postgres://postgres@$name:5432/postgres?sslmode=disable")
 fi
 
-docker run "${args[@]}" "${GO_IMAGE:?}" bash /src/tools/check-go-module.sh
+docker run "${args[@]}" "${GO_IMAGE:?}" bash /src/tools/check-go-module.sh "$@"

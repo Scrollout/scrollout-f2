@@ -17,6 +17,7 @@ type Proxy struct {
 
 	mutex sync.Mutex
 	open  []*link
+	away  atomic.Bool
 }
 
 type link struct {
@@ -46,6 +47,10 @@ func NewProxy(t *testing.T, database *Database) *Proxy {
 }
 
 func (p *Proxy) connect(client net.Conn) {
+	if p.away.Load() {
+		_ = client.Close()
+		return
+	}
 	server, err := new(net.Dialer).DialContext(context.Background(), "tcp", p.server)
 	if err != nil {
 		_ = client.Close()
@@ -81,6 +86,15 @@ func (p *Proxy) Silence() {
 		link.silent.Store(true)
 	}
 }
+
+// Stop closes all connections, and each new one at once, as a PostgreSQL that does not run. Start ends this.
+func (p *Proxy) Stop() {
+	p.away.Store(true)
+	p.close()
+}
+
+// Start passes new connections on again.
+func (p *Proxy) Start() { p.away.Store(false) }
 
 func (p *Proxy) close() {
 	p.mutex.Lock()

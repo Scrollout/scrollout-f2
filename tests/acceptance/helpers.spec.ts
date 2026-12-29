@@ -155,9 +155,9 @@ test("a check of content-filter does not end (3.2, 3.3, FR-040, FR-043, SC-008, 
   const refused = await send(message);
   const seconds = (Date.now() - start) / 1000;
   expect(refusalOf(refused)).toMatch(tryAgain);
-  // The filter itself ends the check, after 10 seconds. The time limit of the mail server is 20 seconds.
-  expect(seconds).toBeGreaterThan(9);
-  expect(seconds).toBeLessThan(18);
+  // The filter itself ends the check, after 30 seconds. The time limit of the mail server is 40 seconds.
+  expect(seconds).toBeGreaterThan(29);
+  expect(seconds).toBeLessThan(38);
   await removeSlowCheck();
   await expectNormalResult(message);
 });

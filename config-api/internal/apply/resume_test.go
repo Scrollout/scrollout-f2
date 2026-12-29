@@ -53,6 +53,46 @@ func TestRunContinuesAfterASilentConnection(t *testing.T) {
 	}
 }
 
+// The waits of the circuit breaker and of the worker add up. FR-051 permits 5 s for all steps of a change together,
+// and the steps without a fault need at most 3 s of them (research.md, R11).
+func TestAChangeIsFastAfterPostgreSQLReturns(t *testing.T) {
+	t.Parallel()
+	const outage, longest = 8 * time.Second, 2500 * time.Millisecond
+	// The waits are random, so several workers show the long ones.
+	for range 6 {
+		_ = t.Run("worker", func(t *testing.T) {
+			t.Parallel()
+			s := newSystem(t)
+			proxy := storetest.NewProxy(t, s.database)
+			var newest atomic.Int64
+			uses := statesFunc(func() ([]apply.State, error) {
+				return []apply.State{{Current: domain.RevisionNumber(newest.Load())}}, nil
+			})
+			worker := apply.NewWorker(slog.New(slog.DiscardHandler), s.database.OpenThrough(t, storetest.Worker, proxy.Address), uses)
+			ctx, stop := context.WithCancel(t.Context())
+			var group sync.WaitGroup
+			group.Go(func() { _ = worker.Run(ctx) })
+			defer group.Wait()
+			defer stop()
+			proxy.Stop()
+			time.Sleep(outage)
+			proxy.Start()
+			start := time.Now()
+			number := s.add(t, "a.example")
+			newest.Store(int64(number))
+			for s.results(t, number) != "applied" {
+				time.Sleep(20 * time.Millisecond)
+				if time.Since(start) > 12*time.Second {
+					break
+				}
+			}
+			if took := time.Since(start); took > longest {
+				t.Errorf("the change took %s", took)
+			}
+		})
+	}
+}
+
 // logged is a log that two goroutines can use.
 type logged struct {
 	mutex sync.Mutex

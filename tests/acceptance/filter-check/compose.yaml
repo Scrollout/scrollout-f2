@@ -1,0 +1,38 @@
+# The mail path without Kubernetes: Postfix, smtp-access and Rspamd. The container "check" sends the mail, and plays config-read.
+name: f2-filter-check
+
+networks:
+  default:
+    # No message leaves this network.
+    internal: true
+
+services:
+  smtp-access:
+    image: f2-smtp-access
+    pull_policy: never
+    environment: { F2_SETTINGS_SOURCE: "http://config-read:8081", F2_SETTINGS_FOLDER: /settings }
+    user: "65532"
+    tmpfs: ["/settings:uid=65532,gid=65532,mode=0700"]
+    networks: { default: { aliases: [smtp-access.f2.test] } }
+
+  content-filter:
+    image: f2-content-filter
+    pull_policy: never
+    environment: { RSPAMD_SMTP_ACCESS: smtp-access.f2.test, RSPAMD_POD_NETWORK: 10.42.0.0/16 }
+    # The same limit as in the Helm chart. A message that needs more gets 421.
+    mem_limit: ${F2_FILTER_MEMORY:?}
+    memswap_limit: ${F2_FILTER_MEMORY:?}
+
+  mta-in:
+    image: f2-mta-in
+    pull_policy: never
+    environment: { F2_MAIL_NAME: mail.f2.test }
+    volumes: ["${F2_CERTIFICATES:?}:/certificates:ro"]
+
+  check:
+    image: ${NODE_IMAGE:?}
+    command: [node, /tests/filter-check/check.ts, /collections, "${F2_STEP:-1}", "${F2_TEST:-}"]
+    volumes:
+      - ..:/tests:ro
+      - ${F2_COLLECTIONS:?}:/collections:ro
+    networks: { default: { aliases: [config-read] } }

@@ -12,8 +12,10 @@ import {
   spamLevel,
 } from "./lib/admin-ui.ts";
 import { expectDelivery, expectReceived } from "./lib/clean-mail.ts";
+import { afterManyPoints, hiddenForms, similarForms, singleCrInHeader, typesNotRead } from "./lib/hidden-text.ts";
+import { largeForms, manySigns } from "./lib/large-mail.ts";
 import { textLines } from "./lib/logs.ts";
-import { receivedMails, removeLargeMail, sendMail, sendMails, type Mail } from "./lib/mail.ts";
+import { rawMail, receivedMails, removeLargeMail, sendMail, sendMails, type Mail } from "./lib/mail.ts";
 import { messageNames, testMessage, type MessageName, type TestMessage } from "./lib/messages.ts";
 import {
   cleanLine,
@@ -36,7 +38,7 @@ import {
   withoutBlankLine,
   wrongHeaders,
 } from "./lib/mime.ts";
-import { accepted, gtube, gtubeOrTooComplex, spam, tooComplex } from "./lib/replies.ts";
+import { accepted, gtube, gtubeOrTooComplex, spam, spamOrTooComplex, tooComplex } from "./lib/replies.ts";
 import { administratorApi, type DomainSettings, type SettingsApi } from "./lib/settings-api.ts";
 import type { SmtpResult } from "./lib/smtp-client.ts";
 import { kubectl, restartPart, startTimes, system } from "./lib/system.ts";
@@ -153,9 +155,6 @@ test("a message that the filter cannot read completely is rejected (FR-042, edge
 
 const spamLink = "http://admin:secret@203.0.113.7:8443/login";
 
-/** Rspamd reads no text of such a part, but a mail program can show it (RFC 2045, section 5.2). */
-const typesNotRead = ["foo", "plain", '"text/plain"', "multipart/mixed", "multipart/mixed; boundary=zz"] as const;
-
 for (const level of levels) {
   test(`level ${level} rejects a part that the filter does not read as text (FR-035, FR-036, FR-042, edge case)`, async () => {
     test.setTimeout(90_000);
@@ -267,6 +266,34 @@ for (const level of levels) {
     expect(await repliesTo(domain, messages)).toEqual(wanted);
   });
 
+  // research.md, R10: long lines, character sets, boundaries and joined lines.
+  test(`level ${level} finds text in each form that a mail program can show (FR-035, FR-036, edge case)`, async () => {
+    test.setTimeout(90_000);
+    const domain = domains[level];
+    const recipient = `user@${domain}`;
+    const messages = new Map<string, string>([["GTUBE after a rule with many points", afterManyPoints(gtubeLine)]]);
+    const wanted: Record<string, unknown> = { "GTUBE after a rule with many points": gtube };
+    const texts = level === 1 ? [gtubeLine, phishing] : [gtubeLine];
+    for (const text of texts) {
+      const reply = expect.stringMatching(text === gtubeLine ? gtubeOrTooComplex : spamOrTooComplex) as unknown;
+      for (const [name, part] of Object.values(hiddenForms).flatMap((group) => Object.entries(group))) {
+        messages.set(`${name}, alone, ${text}`, partAlone(recipient, part(text)));
+        wanted[`${name}, alone, ${text}`] = reply;
+        messages.set(`${name}, after a text, ${text}`, partAfterText(recipient, part(text)));
+        wanted[`${name}, after a text, ${text}`] = reply;
+      }
+    }
+    expect(await repliesTo(domain, messages)).toEqual(wanted);
+  });
+
+  test(`level ${level} delivers clean text in similar forms (FR-033, edge case)`, async () => {
+    const domain = domains[level];
+    const recipient = `user@${domain}`;
+    const messages = new Map(Object.entries(similarForms).flatMap(([name, part]) => [[`${name}, alone`, partAlone(recipient, part)], [`${name}, after a text`, partAfterText(recipient, part)]] as const));
+    const replies = await repliesTo(domain, messages);
+    expect(replies).toEqual(Object.fromEntries([...messages.keys()].map((name) => [name, expect.stringMatching(accepted)])));
+  });
+
   test(`level ${level} delivers invitations, bounces, forwarded mail and attachments (FR-033)`, async () => {
     const domain = domains[level];
     const recipient = `user@${domain}`;
@@ -275,6 +302,19 @@ for (const level of levels) {
     expect(replies).toEqual(Object.fromEntries([...messages.keys()].map((name) => [name, expect.stringMatching(accepted)])));
   });
 }
+
+test("the next hop gets a space for a single CR in a header (FR-035, edge case)", async () => {
+  const recipient = `user@${domains[1]}`;
+  const id = randomUUID();
+  const message = partAfterText(recipient, singleCrInHeader(gtubeLine)).replace("Subject: notes for the meeting", `Subject: ${id}`);
+  const sent = await sendMail({ from: "sender@outside.example", recipients: [recipient], message });
+  expect(sent.data).toMatch(accepted);
+  await expectReceived("next-hop-1", id);
+  const [mail] = await receivedMails("next-hop-1", id);
+  const received = await rawMail("next-hop-1", mail?.ID ?? "");
+  expect(received).toContain("X-Note: a Content-Type: text/plain\r\n");
+  expect(received).not.toMatch(/\r(?!\n)/u);
+});
 
 test("a clean text of another type is delivered (FR-033, FR-042)", async () => {
   const domain = domains[1];
@@ -445,6 +485,31 @@ for (const type of ["plain", "html"] as const) {
     await removeLargeMail("next-hop-1", domain);
   });
 }
+
+// research.md, R10: each Thai letter has one byte in the message and three bytes in the filter.
+test("the filter reads the end of a large HTML text in each character set (FR-042)", async () => {
+  test.setTimeout(120_000);
+  const domain = domains[1];
+  const recipient = `user@${domain}`;
+  for (const [name, build] of Object.entries(largeForms)) {
+    // oxlint-disable no-await-in-loop -- one large message after the other.
+    const { result: clean } = await sendTo(domains[10], "clean", { message: build(recipient, "The end."), timeout: 60_000 });
+    const { result: withLink } = await sendTo(domain, "clean", { message: build(recipient, phishing), timeout: 60_000 });
+    // oxlint-enable no-await-in-loop
+    expect.soft([clean.data, withLink.data], name).toEqual([expect.stringMatching(accepted), spam]);
+  }
+  // The header has the first domain, and only the envelope has the other one.
+  await removeLargeMail("next-hop-1", domain);
+});
+
+// research.md, R22: Rspamd looks for a mail address at each "@", and this needs the most memory.
+test("the filter has enough memory for each message under the size limit (FR-042, FR-033)", async () => {
+  test.setTimeout(120_000);
+  const domain = domains[10];
+  const { result } = await sendTo(domain, "clean", { message: manySigns(`user@${domain}`), timeout: 60_000 });
+  expect(result.data).toMatch(accepted);
+  await removeLargeMail("next-hop-1", domain);
+});
 
 // research.md, R10: from 8,192 elements on, the filter no longer compares the text and the target of a link.
 // A new version of Rspamd must not lower this limit.

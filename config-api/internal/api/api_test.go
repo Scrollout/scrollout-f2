@@ -52,6 +52,24 @@ func TestOneDomainFromAddToApplied(t *testing.T) {
 	equal(t, "name", s.as(t, get("/users/me")).body["name"], any("A Person"))
 }
 
+// The proxy adds the address of its caller at the end. So a value that the client sends stands before it.
+func TestTheLogNamesTheSourceOfAChange(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	sent := put("/domains/a.example", goodBody, "If-None-Match", "*")
+	sent.header["X-Forwarded-For"] = "198.51.100.9, 192.0.2.7"
+	expect(t, "change", s.as(t, sent), http.StatusAccepted, "")
+	for line := range strings.Lines(s.log.String()) {
+		if strings.Contains(line, `"msg":"changeStored"`) {
+			if !strings.Contains(line, `"account":"7","sourceAddress":"192.0.2.7"`) || strings.Contains(line, "198.51.100.9") {
+				t.Errorf("the source is not in the line %s", line)
+			}
+			return
+		}
+	}
+	t.Error("the log has no line for the change")
+}
+
 func TestAnswersToWrongRequests(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
