@@ -195,7 +195,8 @@ export const wrongHeaders: Record<string, PartWith> = {
   "two encodings": encoded("Content-Transfer-Encoding: 7bit\r\nContent-Transfer-Encoding: base64"),
 };
 
-export function oneBoundary(parameters: string, boundary = "b2"): PartWith {
+/** `b` must not be the start of the boundary, see twoBoundaries: the filter refuses such a message (RFC 2046, section 5.1.1). */
+export function oneBoundary(parameters: string, boundary = "c2"): PartWith {
   return (text) => `Content-Type: multipart/mixed; ${parameters}\r\n\r\n--${boundary}\r\nContent-Type: text/plain\r\n\r\n${text}\r\n--${boundary}--`;
 }
 
@@ -210,9 +211,9 @@ const encodings: Record<string, PartWith> = {
 
 /** Unusual headers with only one meaning. */
 export const clearHeaders: Record<string, PartWith> = {
-  "a boundary in pieces": oneBoundary("boundary*0=b; boundary*1=2"),
-  "a boundary in pieces, the last one first": oneBoundary("boundary*1=2; boundary*0*=us-ascii''b"),
-  "a boundary with its character set": oneBoundary("boundary*=us-ascii''b%32"),
+  "a boundary in pieces": oneBoundary("boundary*0=c; boundary*1=2"),
+  "a boundary in pieces, the last one first": oneBoundary("boundary*1=2; boundary*0*=us-ascii''c"),
+  "a boundary with its character set": oneBoundary("boundary*=us-ascii''c%32"),
   "a boundary with its own name in it": oneBoundary('boundary="==boundary=="; type="text/html"', "==boundary=="),
   "a boundary with 70 characters": oneBoundary(`boundary=${"c".repeat(70)}`, "c".repeat(70)),
   "a boundary with each special character": oneBoundary('boundary="c \'()+_,-./:=?2"', "c '()+_,-./:=?2"),
@@ -224,7 +225,7 @@ export const clearHeaders: Record<string, PartWith> = {
 
 /** Two times the same value is no contradiction. */
 export const sameHeaderTwice: Record<string, PartWith> = {
-  "the same type twice": oneBoundary(`boundary=b2\r\n${mixed}=b2`),
+  "the same type twice": oneBoundary(`boundary=c2\r\n${mixed}=c2`),
   "the same encoding twice": encoded("Content-Transfer-Encoding: base64\r\nContent-Transfer-Encoding: Base64"),
 };
 
