@@ -3,7 +3,7 @@
  * `check.ts <folder with the collections> <each nth message of them> <regular expression for the names>`.
  * Known refusals of normal mail, with their reasons, are in known-refusals.tsv.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { connect } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -12,6 +12,7 @@ import { sendMessage, Session } from "../lib/smtp-client.ts";
 import { collections } from "./collections.ts";
 import { hostileMail } from "./hostile.ts";
 import { normalMail } from "./normal.ts";
+import { summaryOf, type Difference, type Results } from "./summary.ts";
 
 export type Level = 1 | 5 | 10;
 
@@ -117,39 +118,65 @@ function knownRefusals(): ReadonlyMap<string, readonly string[]> {
   }));
 }
 
-interface Report {
-  readonly faults: string[];
-  readonly notes: string[];
-}
+/** The name of a source, e.g. "easy_ham". The files of a mailing list have one file for each month. */
+const sourceOf = (name: string): string => (name.split("/")[0] ?? "").replace(/_\d{4}-\d{2}\.mail$/u, "");
 
-function checkNormal(messages: readonly Message[], results: readonly ReadonlyMap<string, string>[], report: Report): void {
+function checkNormal(messages: readonly Message[], results: readonly ReadonlyMap<string, string>[]): Pick<Results, "sources" | "newRefusals" | "noLongerRefused"> {
   const known = knownRefusals();
-  const refused = new Map<Level, number>(levels.map((level) => [level, 0]));
-  for (const [index, message] of messages.entries()) {
-    const wanted = known.get(message.name) ?? ["250", "250", "250"];
-    const words = levels.map((level) => results[index]?.get(String(level)) ?? "-");
-    for (const [place, level] of levels.entries()) {
-      if (words[place] !== "250" && words[place] !== "-") {
-        refused.set(level, (refused.get(level) ?? 0) + 1);
-      }
-    }
-    if (words.some((word, place) => word !== "-" && word !== "250" && word !== wanted[place])) {
-      report.faults.push(`normal mail\t${message.name}\t${words.join("\t")}\t(wanted: ${wanted.join(", ")})`);
-    } else if (words.some((word, place) => word !== "-" && word !== wanted[place])) {
-      report.notes.push(`${message.name}\t${words.join("\t")}\t(known-refusals.tsv: ${wanted.join(", ")})`);
+  const sources = new Map<string, { name: string; messages: number; refused: number[] }>();
+  const newRefusals: Difference[] = [];
+  const noLongerRefused: Difference[] = [];
+  for (const [index, { name }] of messages.entries()) {
+    const wanted = known.get(name) ?? levels.map(() => "250");
+    const replies = levels.map((level) => results[index]?.get(String(level)) ?? "-");
+    const source = sources.get(sourceOf(name)) ?? { name: sourceOf(name), messages: 0, refused: levels.map(() => 0) };
+    source.messages += 1;
+    source.refused = source.refused.map((number, place) => number + (replies[place] === "250" || replies[place] === "-" ? 0 : 1));
+    sources.set(sourceOf(name), source);
+    if (replies.some((word, place) => word !== "-" && word !== "250" && word !== wanted[place])) {
+      newRefusals.push({ name, replies, wanted });
+    } else if (replies.some((word, place) => word !== "-" && word !== wanted[place])) {
+      noLongerRefused.push({ name, replies, wanted });
     }
   }
-  console.log(`Normal mail: ${messages.length} messages. Refused: ${levels.map((level) => `${refused.get(level)} at level ${level}`).join(", ")}.`);
+  return { sources: [...sources.values()], newRefusals, noLongerRefused };
 }
 
-function checkHostile(messages: readonly Message[], results: readonly ReadonlyMap<string, string>[], report: Report): void {
+function checkHostile(messages: readonly Message[], results: readonly ReadonlyMap<string, string>[]): Pick<Results, "hidden" | "delivered"> {
+  const delivered: Difference[] = [];
   for (const [index, { name }] of messages.entries()) {
-    const wrong = [...(results[index] ?? [])].filter(([, word]) => !["spam", "complex", "gtube"].includes(word));
-    if (wrong.length > 0) {
-      report.faults.push(`hostile mail\t${name}\t${wrong.map(([level, word]) => `level ${level}: ${word}`).join(", ")}`);
+    const replies = levels.map((level) => results[index]?.get(String(level)) ?? "-");
+    if (replies.some((word) => !["-", "spam", "complex", "gtube"].includes(word))) {
+      delivered.push({ name, replies, wanted: ["a refusal"] });
     }
   }
-  console.log(`Hostile mail: ${messages.length} messages, each one must get a refusal.`);
+  const hidden = [["hostile/gtube", "the hidden test text GTUBE"], ["hostile/link", "a hidden phishing link"]].map(([prefix = "", what = ""]) => {
+    const found = messages.filter(({ name }) => name.toLowerCase().startsWith(prefix));
+    return { prefix, what, messages: found.length, levels: found[0]?.levels ?? [] };
+  });
+  return { hidden: hidden.filter(({ messages: number }) => number > 0), delivered };
+}
+
+const lines = (list: readonly Difference[]): string => list.map(({ name, replies, wanted }) => `${name}\t${replies.join("\t")}\t(wanted: ${wanted.join(", ")})`).join("\n");
+const total = (numbers: readonly number[]): number => numbers.reduce((sum, number) => sum + number, 0);
+
+function print({ sources, hidden, newRefusals, delivered, noLongerRefused, seconds }: Results): void {
+  const refused = levels.map((level, place) => `${total(sources.map((source) => source.refused[place] ?? 0))} at level ${level}`);
+  console.log(`Normal mail: ${total(sources.map(({ messages }) => messages))} messages. Refused: ${refused.join(", ")}.`);
+  console.log(`Hostile mail: ${total(hidden.map(({ messages }) => messages))} messages, each one must get a refusal.`);
+  console.log(`Time: ${seconds} s.`);
+  if (noLongerRefused.length > 0) {
+    console.log(`\nNo longer refused. Remove these lines from known-refusals.tsv:\n${lines(noLongerRefused)}`);
+  }
+  if (newRefusals.length > 0) {
+    console.log(`\n${newRefusals.length} new refusals of normal mail:\n${lines(newRefusals)}`);
+  }
+  if (delivered.length > 0) {
+    console.log(`\n${delivered.length} hostile messages without a refusal:\n${lines(delivered)}`);
+  }
+  if (newRefusals.length + delivered.length === 0) {
+    console.log("\nNo new refusal of normal mail, and each hostile message got a refusal.");
+  }
 }
 
 const isLarge = (message: Message): boolean => message.text.length > 5_000_000;
@@ -173,19 +200,12 @@ async function main(folder: string, step: number, wanted: RegExp): Promise<void>
   const smallResults = await sendAll(small, 30);
   const resultOf = new Map([...large.map((message, index) => [message, largeResults[index]] as const), ...small.map((message, index) => [message, smallResults[index]] as const)]);
   const resultsOf = (messages: readonly Message[]): ReadonlyMap<string, string>[] => messages.map((message) => resultOf.get(message) ?? new Map<string, string>());
-  const report: Report = { faults: [], notes: [] };
-  checkNormal(normal, resultsOf(normal), report);
-  checkHostile(hostile, resultsOf(hostile), report);
-  console.log(`Time: ${Math.round((Date.now() - start) / 1000)} s.`);
-  if (report.notes.length > 0) {
-    console.log(`\nNo longer refused. Remove these lines from known-refusals.tsv:\n${report.notes.join("\n")}`);
-  }
-  if (report.faults.length > 0) {
-    console.log(`\n${report.faults.length} faults:\n${report.faults.join("\n")}`);
-  } else {
-    console.log("\nNo new refusal of normal mail, and each hostile message got a refusal.");
-  }
-  process.exit(report.faults.length > 0 ? 1 : 0);
+  const report: Results = {
+    levels, ...checkNormal(normal, resultsOf(normal)), ...checkHostile(hostile, resultsOf(hostile)), seconds: Math.round((Date.now() - start) / 1000),
+  };
+  print(report);
+  writeFileSync("/output/summary.md", summaryOf(report));
+  process.exit(report.newRefusals.length + report.delivered.length > 0 ? 1 : 0);
 }
 
 await main(process.argv[2] ?? "", Number(process.argv[3] ?? "1"), new RegExp(process.argv[4] ?? "", "u"));

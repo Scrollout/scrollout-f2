@@ -9,9 +9,13 @@ root=$(cd "${folder}/../../.." && pwd)
 cache="${root}/.cache/filter-check"
 # It has no program for .bz2 in the image of Node.js.
 busybox=busybox:1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
-mkdir -p "${cache}/files" "${cache}/certificates"
+mkdir -p "${cache}/files" "${cache}/certificates" "${cache}/output"
+# The summary of an earlier run is not the result of this one.
+rm -f "${cache}/output/summary.md"
 
 export NODE_IMAGE F2_STEP=${1:-1} F2_TEST=${TEST:-} F2_CERTIFICATES="${cache}/certificates" F2_COLLECTIONS="${cache}/collections"
+F2_USER="$(id -u):$(id -g)"
+export F2_USER F2_OUTPUT="${cache}/output"
 F2_FILTER_MEMORY=$(sed -n 's/.*limits: { memory: \([0-9]*\)\([GM]\)i }.*/\1\2/p' "${root}/deploy/chart/templates/content-filter.yaml")
 export F2_FILTER_MEMORY
 compose=(docker compose --file "${folder}/compose.yaml")

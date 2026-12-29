@@ -35,12 +35,19 @@ jobs:
         shell: bash
         run: make filter-check 2>&1 | tee "${RUNNER_TEMP}/filter-check.log"
 
-      - name: Show the numbers and the faults on the summary page of the run
+      - name: Show the result, the refusals and the faults on the summary page of the run
         if: ${{ !cancelled() }}
         run: |
-          {
-            echo "## Filter check with normal and hostile mail"
-            echo '```'
-            tail --lines=60 "${RUNNER_TEMP}/filter-check.log"
-            echo '```'
-          } >>"${GITHUB_STEP_SUMMARY}"
+          if [[ -f .cache/filter-check/output/summary.md ]]; then
+            cat .cache/filter-check/output/summary.md >>"${GITHUB_STEP_SUMMARY}"
+          else
+            {
+              echo "## ❌ The check stopped before its end"
+              echo
+              echo "The last lines of the log:"
+              echo
+              echo '``````text'
+              if [[ -f ${RUNNER_TEMP}/filter-check.log ]]; then tail --lines=40 "${RUNNER_TEMP}/filter-check.log"; fi
+              echo '``````'
+            } >>"${GITHUB_STEP_SUMMARY}"
+          fi

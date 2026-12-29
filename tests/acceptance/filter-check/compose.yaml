@@ -32,7 +32,10 @@ services:
   check:
     image: ${NODE_IMAGE:?}
     command: [node, /tests/filter-check/check.ts, /collections, "${F2_STEP:-1}", "${F2_TEST:-}"]
+    # The summary belongs to the person who starts the check, not to root.
+    user: ${F2_USER:?}
     volumes:
       - ..:/tests:ro
       - ${F2_COLLECTIONS:?}:/collections:ro
+      - ${F2_OUTPUT:?}:/output
     networks: { default: { aliases: [config-read] } }
