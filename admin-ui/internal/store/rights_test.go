@@ -43,8 +43,7 @@ func TestRightsOfTheService(t *testing.T) {
 		want, name, _ := strings.Cut(title, " | ")
 		_ = t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			// The rollback keeps the state for the other attempts.
-			err := database.Run(t.Context(), storetest.Service, "BEGIN;\n"+statements+"\nROLLBACK;")
+			err := database.Try(t.Context(), storetest.Service, statements)
 			if got := errorCode(err); got != want {
 				t.Errorf("got %s, want %s: %v", got, want, err)
 			}

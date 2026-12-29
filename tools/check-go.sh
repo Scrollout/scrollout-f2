@@ -16,7 +16,7 @@ cleanup() {
   docker network rm "$name" >/dev/null 2>&1 || true
 }
 
-if [[ -f "$root/$module/sqlc.yaml" ]]; then
+if [[ -d "$root/$module/db/migrations" ]]; then
   trap cleanup EXIT
   docker network create "$name" >/dev/null
   # Only this network reaches the server, and it has no data. So it needs no password.

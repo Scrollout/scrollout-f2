@@ -6,13 +6,16 @@ import (
 	"crypto/rand"
 	_ "embed"
 	"errors"
+	"fmt"
 	"io/fs"
+	"math/big"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
@@ -55,11 +58,9 @@ func New(t *testing.T) *Database {
 	if err != nil {
 		t.Fatal(err)
 	}
-	database := &Database{server: *server, name: "test_" + strings.ToLower(rand.Text())}
-	for statement := range strings.SplitSeq(strings.ReplaceAll(createDatabase, "test_name", database.name), ";\n") {
-		if err := run(t.Context(), database.Address(superuser, superuser), statement); err != nil {
-			t.Fatal(err)
-		}
+	database := &Database{server: *server}
+	if err := database.create(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 	if err := database.Run(t.Context(), superuser, prepareSchema); err != nil {
 		t.Fatal(err)
@@ -69,6 +70,28 @@ func New(t *testing.T) *Database {
 	}
 	return database
 }
+
+// create takes the first free name of a fixed list, from a random place on. Tests of several packages run at the same time.
+func (d *Database) create(ctx context.Context) error {
+	const names = 1000
+	first, err := rand.Int(rand.Reader, big.NewInt(names))
+	if err != nil {
+		return err
+	}
+	for i := range names {
+		d.name = fmt.Sprintf("test_%03d", (int(first.Int64())+i)%names)
+		err := run(ctx, d.Address(superuser, superuser), withName(createDatabase, d.name))
+		fault, found := errors.AsType[*pgconn.PgError](err)
+		// The name is in use: 42P04, or 23505 if another test takes it at the same moment.
+		if !found || fault.Code != "42P04" && fault.Code != "23505" {
+			return err
+		}
+	}
+	return errors.New("no name for a test database is free")
+}
+
+// withName puts a name of the fixed list into the text. PostgreSQL accepts no parameter for the name of a database.
+func withName(text, name string) string { return strings.ReplaceAll(text, "test_name", name) }
 
 // Open gives a store with the login of a role.
 func (d *Database) Open(t *testing.T, role string) *store.Store {
@@ -93,13 +116,27 @@ func (d *Database) OpenThrough(t *testing.T, role, host string) *store.Store {
 }
 
 // Run sends the statements of a test file in one transaction, with the login of a role.
-func (d *Database) Run(ctx context.Context, role, statements string) error {
-	return run(ctx, d.Address(role, d.name), statements)
+func (d *Database) Run(ctx context.Context, role, sql string) error {
+	return run(ctx, d.Address(role, d.name), sql)
+}
+
+// Try sends the statements in one transaction and then takes them back, so the state stays for other attempts.
+func (d *Database) Try(ctx context.Context, role, sql string) (err error) {
+	connection, err := pgx.Connect(ctx, d.Address(role, d.name))
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, connection.Close(ctx)) }()
+	transaction, err := connection.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	return errors.Join(send(ctx, connection, sql), transaction.Rollback(ctx))
 }
 
 // Drop deletes the database, so each later call of its stores fails.
 func (d *Database) Drop(ctx context.Context) error {
-	return run(ctx, d.Address(superuser, superuser), strings.ReplaceAll(dropDatabase, "test_name", d.name))
+	return run(ctx, d.Address(superuser, superuser), withName(dropDatabase, d.name))
 }
 
 // Connect only opens a database of the server and closes it again.
@@ -134,13 +171,16 @@ func (d *Database) migrate(ctx context.Context) (err error) {
 	return err
 }
 
-func run(ctx context.Context, address, statements string) (err error) {
+func run(ctx context.Context, address, sql string, parameters ...any) (err error) {
 	connection, err := pgx.Connect(ctx, address)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, connection.Close(ctx)) }()
-	// The statements come only from the .sql files of the tests.
-	_, err = connection.PgConn().Exec(ctx, statements).ReadAll() //nolint:forbidigo // see above
+	return send(ctx, connection, sql, parameters...)
+}
+
+func send(ctx context.Context, connection *pgx.Conn, sql string, parameters ...any) error {
+	_, err := connection.Exec(ctx, sql, parameters...) //nolint:forbidigo // The text comes only from the .sql files of the tests.
 	return err
 }

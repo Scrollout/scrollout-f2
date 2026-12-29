@@ -3,5 +3,5 @@
 package example
 
 func generated() {
-	one()
+	one() // want `the result of this call is ignored`
 }

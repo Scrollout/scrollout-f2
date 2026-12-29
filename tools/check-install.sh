@@ -10,12 +10,14 @@ mkdir "${work}/bin"
 
 # One program with several names. FAKE_ACCOUNT says what Keycloak answers.
 # FAKE_IMAGE: the name of each image in the values file.
+# FAKE_VALUES: `broken` if nobody can read the values of the release.
 # FAKE_PROXY: `old` for a proxy without its new settings, `stuck` for one that does not get ready.
 cat >"${work}/bin/helm" <<'FAKE'
 #!/usr/bin/env bash
 echo "${0##*/} $*" >>"${FAKE_CALLS}"
 case "${0##*/} $*" in
   "helm status"*) exit 1 ;;
+  "helm --namespace f2 get values "*) if [[ ${FAKE_VALUES:-} == broken ]]; then echo "no values" >&2; exit 1; fi ;;
   "jq --raw-output .keycloak.enabled") echo true ;;
   "jq --raw-output .hosts."*) echo "${2#.hosts.}.example" ;;
   "kubectl --namespace f2 exec deploy/keycloak "*)
@@ -74,6 +76,13 @@ check_no_answer() {
   has "no answer" "Connection refused"
 }
 
+# Without the values, nobody knows if Keycloak is there. A normal end would hide the warning.
+check_no_values() {
+  echo "== install: nobody can read the values of the release"
+  if FAKE_VALUES=broken install exists; then fail "no values" "the installation did not fail"; fi
+  has "no values" "no values"
+}
+
 # Envoy Gateway replaces the pods only after the end of "helm upgrade". Until then, the old ones are ready.
 check_proxies() {
   local calls state
@@ -106,6 +115,7 @@ check_images() {
 check_with_account
 check_without_account
 check_no_answer
+check_no_values
 check_proxies
 check_images
 

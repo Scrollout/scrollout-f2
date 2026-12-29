@@ -42,8 +42,7 @@ func TestRightsOfTheRoles(t *testing.T) {
 		role, want, name := fields[0], fields[1], fields[2]
 		_ = t.Run(role+" "+name, func(t *testing.T) {
 			t.Parallel()
-			// The rollback keeps the state for the other attempts.
-			err := database.Run(t.Context(), role, "BEGIN;\n"+statements+"\nROLLBACK;")
+			err := database.Try(t.Context(), role, statements)
 			if got := errorCode(err); got != want {
 				t.Errorf("got %s, want %s", got, want)
 			}

@@ -1,9 +1,11 @@
 // Command ignoredvalues finds each call whose result nobody uses. errcheck does this only for errors.
+// It has no exception for generated code.
 // Run it with: go vet -vettool=<this program> ./...
 package main
 
 import (
 	"go/ast"
+	"reflect"
 
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/unitchecker"
@@ -13,15 +15,14 @@ var analyzer = &analysis.Analyzer{
 	Name: "ignoredvalues",
 	Doc:  "finds each call whose result is ignored without _ =",
 	Run:  run,
+	// No other check needs a result.
+	ResultType: reflect.TypeFor[struct{}](),
 }
 
 func main() { unitchecker.Main(analyzer) }
 
 func run(pass *analysis.Pass) (any, error) {
 	for _, file := range pass.Files {
-		if ast.IsGenerated(file) {
-			continue
-		}
 		for node := range ast.Preorder(file) {
 			call := callOf(node)
 			if call != nil && !pass.TypesInfo.Types[call].IsVoid() {
@@ -29,7 +30,7 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 		}
 	}
-	return nil, nil
+	return struct{}{}, nil
 }
 
 // callOf gives the call of a statement that cannot use a result, or nil.

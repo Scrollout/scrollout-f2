@@ -26,10 +26,13 @@ golangci-lint run --allow-parallel-runners ./...
 step "each ignored value has _ ="
 go vet -vettool=/cache/bin/ignoredvalues ./...
 
-if compgen -G "db/queries/*.sql" >/dev/null; then
-  step "sqlc: the Go code matches the .sql files"
-  /cache/bin/sqlc diff
-fi
+step "each .sql file has a Go function"
+for file in internal/store/queries/*.sql; do
+  if [[ -e "$file" ]] && ! grep -qx "//go:embed $(basename "$file")" internal/store/queries/*.go; then
+    echo "$file: no Go function uses this query" >&2
+    exit 1
+  fi
+done
 
 step "govulncheck"
 /cache/bin/govulncheck ./...

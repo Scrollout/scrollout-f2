@@ -23,7 +23,7 @@ COMPOSE := docker compose --file deploy/local/compose.yaml
 FIND := find . \( -name node_modules -o -name .cache \) -prune -o
 
 .PHONY: help start stop remove acceptance filter-check send test check contracts \
-	check-all check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts check-tools $(GO_MODULES:%=check-go-%)
+	check-all check-sql-text check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts check-tools $(GO_MODULES:%=check-go-%)
 
 help:
 	@echo "Targets: start [LAN_ADDRESS=<address>], stop, remove, check, test, acceptance [PART='<name> ...'], filter-check [STEP=<n>], send TO=<address> MESSAGE=<name>, contracts"
@@ -63,7 +63,7 @@ check: | .cache/go .cache/npm
 	@$(MAKE) --no-print-directory --jobs=4 --keep-going --output-sync=target check-all
 	@echo "All checks passed."
 
-check-all: check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts $(GO_MODULES:%=check-go-%)
+check-all: check-sql-text check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts $(GO_MODULES:%=check-go-%)
 
 .cache/go .cache/npm:
 	@mkdir -p $@
@@ -71,6 +71,12 @@ check-all: check-node check-shell check-docker check-lua check-helm check-chart 
 check-tools:
 	@echo "== tools: go.mod, golangci-lint, tests and build"
 	@$(GO_RUN) -w /src/tools $(GO_IMAGE) sh -c 'go mod tidy -diff && golangci-lint run ./... && go test ./... && mkdir -p /cache/bin && go build -o /cache/bin/ tool'
+
+# All tracked and new files of each language, except the .sql files and the examples of this check.
+check-sql-text: check-tools
+	@echo "== SQL text is only in .sql files"
+	@git ls-files --cached --others --exclude-standard | grep -vE '\.sql$$|^tools/sqltext/testdata/' | while read -r file; do if [ -f "$$file" ]; then echo "$$file"; fi; done | \
+		docker run --rm -i $(USER_ARGS) -v $(CURDIR):/src:ro -w /src $(GO_IMAGE) .cache/go/bin/sqltext
 
 $(GO_MODULES:%=check-go-%): check-go-%: check-tools
 	@tools/check-go.sh $*

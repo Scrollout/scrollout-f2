@@ -124,21 +124,24 @@ func (b *breaker) RoundTrip(r *http.Request) (*http.Response, error) {
 // It ends only with the service, because the service stops when one of its tasks ends.
 func (t *Tokens) Load(ctx context.Context, logger *slog.Logger) error {
 	backoff := platform.Backoff{First: time.Second, Max: 5 * time.Second}
-	for isFirst := true; ; isFirst = false {
-		_, err := t.keys(ctx, t.atStart)
-		if err == nil {
-			break
-		}
-		if isFirst && ctx.Err() == nil {
-			logger.WarnContext(ctx, "the keys of the identity provider are absent, so each token gets 503", slog.Any("error", err))
-		}
-		if platform.Wait(ctx, backoff.Next()) != nil {
-			return nil
-		}
+	for isFirst := true; ctx.Err() == nil && !t.hasKeys(ctx, logger, isFirst); isFirst = false {
+		// Both results lead to the condition of the loop.
+		_ = platform.Wait(ctx, backoff.Next())
 	}
-	logger.InfoContext(ctx, "keys of the identity provider loaded")
+	if t.verifier.Load() != nil {
+		logger.InfoContext(ctx, "keys of the identity provider loaded")
+	}
 	<-ctx.Done()
 	return nil
+}
+
+// hasKeys tries once to get the keys. Only the first failure is in the log.
+func (t *Tokens) hasKeys(ctx context.Context, logger *slog.Logger, isFirst bool) bool {
+	_, err := t.keys(ctx, t.atStart)
+	if err != nil && isFirst && ctx.Err() == nil {
+		logger.WarnContext(ctx, "the keys of the identity provider are absent, so each token gets 503", slog.Any("error", err))
+	}
+	return err == nil
 }
 
 // keys gives the verifier with the keys. Without one, all requests wait for the same attempt to load them.

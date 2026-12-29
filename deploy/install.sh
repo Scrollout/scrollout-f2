@@ -161,11 +161,17 @@ temporary_account_exists() {
   exit 1
 }
 
+# Each value has its own line, so a failure stops the installation. A text or a condition would hide it.
+admin=$(value .hosts.admin)
+api=$(value .hosts.api)
+login=$(value .hosts.login)
+has_keycloak=$(value .keycloak.enabled)
+
 echo
-echo "Admin UI:      https://$(value .hosts.admin)"
-echo "Settings API:  https://$(value .hosts.api)"
-if [[ $(value .keycloak.enabled) == true ]]; then
-  echo "Keycloak:      https://$(value .hosts.login)/admin"
+echo "Admin UI:      https://${admin}"
+echo "Settings API:  https://${api}"
+if [[ ${has_keycloak} == true ]]; then
+  echo "Keycloak:      https://${login}/admin"
   if temporary_account_exists; then
     echo
     echo "WARNING: The temporary account of Keycloak exists. Create a named account, then delete the temporary one."

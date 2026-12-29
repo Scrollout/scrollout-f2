@@ -1,4 +1,2 @@
--- The same steps as for `settings` in deploy/chart/files/postgresql/10-databases.sql, for one test.
+-- The test replaces test_name with a name of its fixed list, because PostgreSQL accepts no parameter there.
 CREATE DATABASE test_name OWNER "config-migrate";
-REVOKE ALL ON DATABASE test_name FROM PUBLIC;
-GRANT CONNECT ON DATABASE test_name TO "config-read", "config-write", "config-worker";

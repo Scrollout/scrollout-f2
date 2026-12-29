@@ -79,7 +79,7 @@ func readPrecondition(header http.Header) (domain.RevisionNumber, *refusal) {
 	revision, err := domain.ParseRevisionNumber(parts[2])
 	if err != nil || parts[1] != "" {
 		// A tag that this API never gave: the precondition is false, not wrong.
-		return noRevision, nil //nolint:nilerr // see above
+		return noRevision, nil
 	}
 	return revision, nil
 }

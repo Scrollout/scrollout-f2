@@ -16,6 +16,9 @@ linters:
     - gosec
     - govet
     - ineffassign
+    - nilerr
+    - nilnil
+    - nolintlint
     - staticcheck
     - unused
 
@@ -41,6 +44,10 @@ linters:
       disable:
         # Order of fields for memory only. It makes types harder to read.
         - fieldalignment
+
+    nolintlint:
+      require-explanation: true
+      require-specific: true
 
     staticcheck:
       checks: ["all"]
@@ -86,21 +93,24 @@ linters:
     forbidigo:
       analyze-types: true
       forbid:
-        # SQL text is only in .sql files. sqlc makes the Go code that sends it.
+        # Only the package `queries` sends a query. tools/sqltext checks that SQL text is only in .sql files.
         - pattern: \.(Exec|ExecContext|ExecParams|ExecPrepared|Query|QueryContext|QueryRow|QueryRowContext|Prepare|PrepareContext|Queue|SendBatch)$
           pkg: ^(database/sql|github\.com/jackc/pgx/v5(/.*)?)$
-          msg: write the query in db/queries/*.sql
-        - pattern: \.DBTX\.
-          msg: write the query in db/queries/*.sql
+          msg: write the query in internal/store/queries/*.sql
+        - pattern: \.database\.
+          msg: use execute, one or many
 
   exclusions:
-    # Only files with the standard line "Code generated ... DO NOT EDIT."
-    generated: strict
+    # The rules have no exception for generated code.
+    generated: disable
+    rules:
+      - path: internal/store/queries/queries\.go$
+        linters: [forbidigo]
 
 formatters:
   enable: [gofmt]
   exclusions:
-    generated: strict
+    generated: disable
 
 issues:
   max-issues-per-linter: 0
