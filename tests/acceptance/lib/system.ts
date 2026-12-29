@@ -60,6 +60,12 @@ export async function run(program: string, args: readonly string[], options: Run
       }
     },
   );
+  // A short program can end before this call. Without an input, that is no fault: the exit code decides.
+  child.stdin?.on("error", (error) => {
+    if (options.input !== undefined) {
+      reject(error);
+    }
+  });
   child.stdin?.end(options.input ?? "");
   return await promise;
 }
