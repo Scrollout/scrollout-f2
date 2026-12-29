@@ -21,8 +21,10 @@ export function utf7(text: string): string {
   return text.replaceAll(/[*:@]/gu, (character) => `+${Buffer.from(`\0${character}`, "latin1").toString("base64").replaceAll("=", "")}-`);
 }
 
+const formatFlowed = "Content-Type: text/plain; charset=us-ascii; format=flowed";
+
 /** A mail program joins the lines, and removes the space at their end (RFC 3676, section 4.2). */
-const flowed = "Content-Type: text/plain; charset=us-ascii; format=flowed; delsp=yes";
+const flowed = `${formatFlowed}; delsp=yes`;
 
 /** Postfix breaks a line after this number of bytes, and starts the next one with a space. Then come 997 bytes for each line. */
 const lineLimit = 998;
@@ -38,17 +40,24 @@ function longLine(before: number): PartWith {
   return (text) => `${mixed}=c1\r\n\r\n--c1\r\n${cleanText}${"a".repeat(before)}--c1\r\nContent-Type: text/plain\r\n${base64(text)}\r\n--c1--`;
 }
 
+/** The mail program removes the space at the end of the line, and then the one that Postfix adds. */
+function joinedAfterDelivery(header: string): PartWith {
+  return (text) => {
+    const first = split(text, " \n").split("\n")[0] ?? "";
+    return `${header}\r\n\r\n${"a".repeat(lineLimit - first.length - 1)} ${split(text, " ")}`;
+  };
+}
+
 /** T199: Postfix breaks a line of more than 998 bytes, after the filter has read it. */
 const longLines: Forms = {
   "a boundary that breaks at the delivery": twoBoundaries(longHeader('"; boundary="c1', 'c2"'), ["c1c2", "c1 c2"]),
   "a boundary without quotes that breaks at the delivery": twoBoundaries(longHeader('"; boundary=c1', "c2"), ["c1c2", "c1"]),
   "the line of a boundary after 998 bytes": longLine(lineLimit),
   "the line of a boundary after 1,995 bytes": longLine(lineLimit + 997),
-  // The mail program removes the space at the end of the line, and then the one that Postfix adds.
-  "a text whose lines are joined after the delivery": (text) => {
-    const first = split(text, " \n").split("\n")[0] ?? "";
-    return `${flowed}\r\n\r\n${"a".repeat(lineLimit - first.length - 1)} ${split(text, " ")}`;
-  },
+  "a text whose lines are joined after the delivery": joinedAfterDelivery(flowed),
+  // T223: only the value "no" means that no line is joined.
+  ...Object.fromEntries(['DelSp="YES"', "delsp=no; delsp=yes", "delsp=no (; delsp=yes)", "delsp*0=y; delsp*1=es"].map((value) =>
+    [`a text whose lines are joined after the delivery, with ${value}`, joinedAfterDelivery(`${formatFlowed}; ${value}`)])),
 };
 
 /** Character sets that change ASCII letters. A mail program that does not know the name shows the letters. */
@@ -160,6 +169,10 @@ export const similarForms: Readonly<Record<string, string>> = {
   "Base64 with two = and empty lines after it": `Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(cleanLine.padEnd(34)).toString("base64")}\r\n\r\n\r\n`,
   "a text with joined lines": `${flowed}\r\n\r\n${split(cleanLine, " \r\n")}`,
   "a text with joined lines of 998 bytes": `${flowed}\r\n\r\n${"a".repeat(lineLimit - 1)} \r\n${cleanLine}`,
+  ...Object.fromEntries(["delsp=no", 'DelSp="No"'].flatMap((value) => [
+    [`a text with a long line and ${value}`, `${formatFlowed}; ${value}\r\n\r\n${`${cleanLine} `.repeat(100)}`],
+    [`a text with short lines and ${value}`, `${formatFlowed}; ${value}\r\n\r\n${cleanText}`],
+  ])),
   "HTML that names four other character sets": `Content-Type: text/html\r\n\r\n${["utf-32", "utf-16be", "bocu-1", "utf-7"].map((name) => `<meta charset="${name}">`).join("")}<p>${cleanLine}</p>`,
   "a text with a long line": `${plain}=utf-8\r\n\r\n${`${cleanLine} `.repeat(100)}`,
   "a text with lines that start with a space and two hyphens": `${mixed}=c1\r\n\r\n--c1\r\n${cleanText} -- \r\n  --option\r\n --c0\r\n--c1--`,

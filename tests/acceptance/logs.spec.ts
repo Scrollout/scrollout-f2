@@ -47,8 +47,9 @@ async function useEachPart(page: Page): Promise<Readonly<Record<string, (logs: A
   const api = await administratorApi();
   const domain = `o-${randomUUID().slice(0, 13)}.example`;
   const [write, read] = [newTrace(), newTrace()];
+  const saved = Date.now();
   const stored = await api.call("PUT", `/domains/${domain}`, { headers: { ...write.headers, "if-none-match": "*" }, body: settings });
-  const change = await api.result(stored.headers.get("location") ?? "");
+  const change = await api.result(stored.headers.get("location") ?? "", saved);
   expect(change.result).toBe("applied");
   await api.call("GET", `/domains/${domain}`, { headers: read.headers });
   const sender = `${randomUUID()}@outside.example`;

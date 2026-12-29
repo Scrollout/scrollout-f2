@@ -7,6 +7,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "${work}"' EXIT
 
+echo "== chart: with an own identity provider, and with Keycloak"
 failed=0
 fail() { echo "$1" >&2; failed=1; }
 
@@ -203,5 +204,4 @@ refuses "${work}/no-server" "no server for the database: the chart does not refu
   'Set postgresql.server' --set postgresql.server=
 check_keycloak
 
-if ((failed)); then exit 1; fi
-echo "== chart: with an own identity provider, and with Keycloak"
+exit "${failed}"

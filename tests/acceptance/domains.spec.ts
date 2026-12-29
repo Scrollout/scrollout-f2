@@ -162,23 +162,25 @@ async function saveFirst(page: Page): Promise<void> {
   expect(status, "the first save").toBe(200);
 }
 
-test("two saves of the same form store one change, and the page shows its result (FR-022, FR-027)", async ({ page }) => {
+test("two saves of the same form store one change, and the page shows its result (FR-022, FR-027, FR-051, SC-011)", async ({ page }) => {
   const domain = newDomain();
   await logInNewAdministrator(page);
   await openNewDomain(page, domain, nextHop1);
+  let saved = Date.now();
   await saveFirst(page);
   await save(page);
   await expect(page).toHaveURL((url) => url.href.startsWith(`${adminUi}/domains/${domain}/changes/`));
-  await expect(resultOf(page)).toContainText("applied");
+  await expectResult(page, "applied", saved);
   expect(await api.changes(domain)).toHaveLength(1);
 
   await openDomain(page, domain);
   // The API stores the next hop in lower case.
   await field(page, "Next hop").fill(nextHop2.toUpperCase());
+  saved = Date.now();
   await saveFirst(page);
   await save(page);
   await expect(page).toHaveURL((url) => url.href.startsWith(`${adminUi}/domains/${domain}/changes/`));
-  await expect(resultOf(page)).toContainText("applied");
+  await expectResult(page, "applied", saved);
   const changes = await api.changes(domain);
   expect(changes).toHaveLength(2);
   expect(changes[0]).toMatchObject({ action: "change", newValues: { nextHop: nextHop2 } });

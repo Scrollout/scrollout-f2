@@ -2,9 +2,12 @@ package revisions
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -539,34 +542,43 @@ func TestARevisionInUseAfterAStartStaysAfterAPowerFailure(t *testing.T) {
 	s.restart(t).expect(t, "after the power failure", used, nil, nil)
 }
 
-// returning is a control plane that is away until this time.
+// returning answers the calls of the client as config-read does, but only from this time on.
 type returning struct {
 	*source
 	at time.Time
 }
 
-func (r returning) List(ctx context.Context) (List, error) {
+func (r returning) RoundTrip(request *http.Request) (*http.Response, error) {
 	if time.Now().Before(r.at) {
-		return List{}, errors.New("away")
+		return nil, errors.New("away")
 	}
-	return r.source.List(ctx)
+	answer := httptest.NewRecorder()
+	if number, found := strings.CutPrefix(request.URL.Path, "/publishedRevisions/"); found {
+		_, _ = answer.WriteString(r.content[Number(number[0]-'0')])
+	} else if err := json.NewEncoder(answer).Encode(r.list); err != nil {
+		return nil, err
+	}
+	return answer.Result(), nil
 }
 
 // PostgreSQL was away, so config-read gave no list for a long time. FR-051 permits 5 s for all steps of a change together.
+// The wait of the circuit breaker and the wait of the round add up: 1 s each at most.
 func TestTheServerAsksSoonAfterTheControlPlaneReturns(t *testing.T) {
 	t.Parallel()
-	for range 20 {
+	for range 50 {
 		synctest.Test(t, func(t *testing.T) {
 			folder, err := OpenFolder(t.TempDir())
 			noError(t, err)
 			defer func() { _ = folder.Close() }()
-			s, err := Open(slog.New(slog.DiscardHandler), folder, returning{newSource(1), time.Now().Add(time.Minute)})
+			client := NewClient("http://config-read.example")
+			client.http.Transport = returning{newSource(1), time.Now().Add(time.Minute)}
+			s, err := Open(slog.New(slog.DiscardHandler), folder, client)
 			noError(t, err)
-			ctx, stop := context.WithTimeout(t.Context(), time.Minute+time.Second)
+			ctx, stop := context.WithTimeout(t.Context(), time.Minute+2*time.Second+time.Millisecond)
 			defer stop()
 			_ = s.Run(ctx)
 			if s.Current() == nil {
-				t.Error("the server waits for more than 1 s")
+				t.Error("the server waits for more than 2 s")
 			}
 		})
 	}

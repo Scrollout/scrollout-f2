@@ -59,7 +59,7 @@ func NewClient(address string) *Client {
 		http:    &http.Client{Timeout: fetchTime},
 		breaker: gobreaker.NewCircuitBreaker[*answer](gobreaker.Settings{
 			Name:        "config-read",
-			Timeout:     2 * time.Second,
+			Timeout:     time.Second,
 			ReadyToTrip: func(counts gobreaker.Counts) bool { return counts.ConsecutiveFailures >= 5 },
 		}),
 	}

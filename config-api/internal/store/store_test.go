@@ -249,6 +249,77 @@ func TestFailureNeedsTheConfirmation(t *testing.T) {
 	equal(t, "result of the next change", s.result(t, again), "applied")
 }
 
+// The first change is failed, and the later ones still wait. They contain its values, so none of them counts.
+func TestARevisionWithAFailedBaseIsNotInUse(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	first := s.save(t, "a.example", "h1", 0)
+	s.publish(t)
+	_ = s.answer(t, store.Answer{Used: first.Revision})
+	refused := s.save(t, "a.example", "h2", first.Revision)
+	built := s.save(t, "b.example", "h1", 0)
+	throughBuilt := s.save(t, "a.example", "h3", refused.Revision)
+	s.publish(t)
+	refusal := map[domain.RevisionNumber]string{refused.Revision: "cannotStoreRevision"}
+	_ = s.answer(t, store.Answer{Used: first.Revision, Refused: refusal})
+	_ = s.answer(t, store.Answer{Used: first.Revision, Removed: numbers(refused)})
+	equal(t, "result of the refused change", s.result(t, refused), "failedcannotStoreRevision")
+	equal(t, "result of the change that was built from it", s.result(t, built), "waiting")
+	equal(t, "result of the change that was built through another one", s.result(t, throughBuilt), "waiting")
+
+	shown, tag, err := s.reader.Domain(t.Context(), first.Domain)
+	noError(t, err)
+	equal(t, "values in use", shown.NextHop.String(), "h1")
+	equal(t, "tag of these values", tag, first.Revision)
+	listed, err := s.reader.Domains(t.Context())
+	noError(t, err)
+	want := []store.ListedDomain{{Domain: shown, LastRevision: throughBuilt.Revision, LastResult: domain.Waiting}}
+	equal(t, "list", listed, want)
+}
+
+// A person can save again at once. The new change does not contain the failed one, so a mail server can use it
+// before it has confirmed the other waiting changes. The list must still name them, or they wait forever.
+func TestASaveWhileARefusedChangeStillWaits(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	first := s.save(t, "a.example", "h1", 0)
+	s.publish(t)
+	_ = s.answer(t, store.Answer{Used: first.Revision})
+	refused := s.save(t, "a.example", "h2", first.Revision)
+	built := s.save(t, "b.example", "h1", 0)
+	s.publish(t)
+	_ = s.answer(t, store.Answer{Used: first.Revision, Refused: map[domain.RevisionNumber]string{refused.Revision: "cannotStoreRevision"}})
+	_ = s.answer(t, store.Answer{Used: first.Revision, Removed: numbers(refused)})
+
+	again := s.save(t, "a.example", "h4", first.Revision)
+	equal(t, "old values of the next change", again.Old, &first.New)
+	s.publish(t)
+	_ = s.answer(t, store.Answer{Used: again.Revision})
+	equal(t, "result of the next change before the confirmation", s.result(t, again), "waiting")
+	equal(t, "list", s.list(t), store.PublishedList{
+		Current:       again.Revision,
+		NewestApplied: first.Revision,
+		Revisions:     numbers(first, refused, built, again),
+		Refused:       numbers(refused, built),
+	})
+	results := s.answer(t, store.Answer{Used: again.Revision, Removed: numbers(refused, built)})
+	equal(t, "results", results, store.Results{Applied: numbers(again), Failed: numbers(built)})
+}
+
+// The very first change failed, so no revision is usable. A later one that waits does not count.
+func TestNoUsableRevision(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	refused := s.save(t, "a.example", "h1", 0)
+	built := s.save(t, "b.example", "h1", 0)
+	s.publish(t)
+	_ = s.answer(t, store.Answer{Refused: map[domain.RevisionNumber]string{refused.Revision: "cannotStoreRevision"}})
+	_ = s.answer(t, store.Answer{Removed: numbers(refused)})
+	equal(t, "result of the later change", s.result(t, built), "waiting")
+	equal(t, "domain of the failed change", s.hop(t, refused), "absent")
+	equal(t, "domain of the later change", s.hop(t, built), "absent")
+}
+
 func TestLaterPublicationOfARefusedBase(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)

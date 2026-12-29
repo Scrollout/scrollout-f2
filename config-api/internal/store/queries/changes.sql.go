@@ -12,14 +12,17 @@ import (
 )
 
 const domainTag = `-- name: DomainTag :one
+WITH RECURSIVE not_usable AS (
+    SELECT a.revision_number AS number FROM apply_result AS a WHERE a.result = 'failed'
+    UNION
+    SELECT r.number FROM revision AS r INNER JOIN not_usable AS n ON r.base_number = n.number
+)
 SELECT coalesce(max(c.revision_number), 0)::bigint AS tag
 FROM change_record AS c
-WHERE c.domain = $1 AND NOT EXISTS (
-    SELECT FROM apply_result AS a WHERE a.revision_number = c.revision_number AND a.result = 'failed'
-)
+WHERE c.domain = $1 AND NOT EXISTS (SELECT FROM not_usable AS n WHERE n.number = c.revision_number)
 `
 
-// The revision that last changed this domain and has not failed. 0 if there is none.
+// The usable revision that last changed this domain, with the rule of NewestUsableRevision. 0 if there is none.
 func (q *Queries) DomainTag(ctx context.Context, domain string) (int64, error) {
 	row := q.db.QueryRow(ctx, domainTag, domain)
 	var tag int64
@@ -96,11 +99,14 @@ func (q *Queries) LockChanges(ctx context.Context) error {
 }
 
 const newestUsableRevision = `-- name: NewestUsableRevision :one
+WITH RECURSIVE not_usable AS (
+    SELECT a.revision_number AS number FROM apply_result AS a WHERE a.result = 'failed'
+    UNION
+    SELECT r.number FROM revision AS r INNER JOIN not_usable AS n ON r.base_number = n.number
+)
 SELECT r.number, r.content
 FROM revision AS r
-WHERE NOT EXISTS (
-    SELECT FROM apply_result AS a WHERE a.revision_number = r.number AND a.result = 'failed'
-)
+WHERE NOT EXISTS (SELECT FROM not_usable AS n WHERE n.number = r.number)
 ORDER BY r.number DESC
 LIMIT 1
 `
@@ -110,7 +116,8 @@ type NewestUsableRevisionRow struct {
 	Content []byte
 }
 
-// The values in use: the newest revision that has not failed. A waiting one counts.
+// The values in use: the newest revision that is usable. A waiting one counts.
+// Not usable: a failed revision, and each one that was built from it, directly or through other revisions.
 func (q *Queries) NewestUsableRevision(ctx context.Context) (NewestUsableRevisionRow, error) {
 	row := q.db.QueryRow(ctx, newestUsableRevision)
 	var i NewestUsableRevisionRow

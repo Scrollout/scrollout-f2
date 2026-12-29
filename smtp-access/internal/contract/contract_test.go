@@ -7,9 +7,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
+	"slices"
 	"testing"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -37,36 +38,74 @@ func loadContract(t *testing.T) routers.Router {
 	return router
 }
 
-func validate(t *testing.T, router routers.Router, path string, answer *httptest.ResponseRecorder) {
+// The mesh checks the caller, so the contract has no login.
+func options() *openapi3filter.Options {
+	return &openapi3filter.Options{IncludeResponseStatus: true, MultiError: true, AuthenticationFunc: openapi3filter.NoopAuthenticationFunc}
+}
+
+// checkCall checks a request with its method, its path and its headers. It gives nil if the request breaks the contract.
+func checkCall(t *testing.T, router routers.Router, request *http.Request) *openapi3filter.RequestValidationInput {
 	t.Helper()
-	request := &http.Request{Method: http.MethodGet, URL: &url.URL{Path: path}}
 	route, parameters, err := router.FindRoute(request)
-	noError(t, err)
-	err = openapi3filter.ValidateResponse(context.WithoutCancel(t.Context()), &openapi3filter.ResponseValidationInput{
-		RequestValidationInput: &openapi3filter.RequestValidationInput{Request: request, PathParams: parameters, Route: route},
+	if err != nil {
+		t.Errorf("%s %s is not in the contract: %v", request.Method, request.URL.Path, err)
+		return nil
+	}
+	call := &openapi3filter.RequestValidationInput{Request: request, PathParams: parameters, Route: route, Options: options()}
+	if err := openapi3filter.ValidateRequest(context.WithoutCancel(t.Context()), call); err != nil {
+		t.Errorf("%s breaks the contract: %v", route.Operation.OperationID, err)
+		return nil
+	}
+	return call
+}
+
+func checkAnswer(t *testing.T, call *openapi3filter.RequestValidationInput, answer *httptest.ResponseRecorder) {
+	t.Helper()
+	err := openapi3filter.ValidateResponse(context.WithoutCancel(t.Context()), &openapi3filter.ResponseValidationInput{
+		RequestValidationInput: call,
 		Status:                 answer.Code, Header: answer.Header(), Body: io.NopCloser(bytes.NewReader(answer.Body.Bytes())),
-		Options: &openapi3filter.Options{IncludeResponseStatus: true},
+		Options: options(),
 	})
 	if err != nil {
-		t.Errorf("%s does not match the contract: %v", path, err)
+		t.Errorf("the answer to %s does not match the contract: %v", call.Request.URL.Path, err)
 	}
 }
 
-// source is config-read with fixed answers. Each answer must match the contract too, or the test would prove nothing.
-func source(t *testing.T, router routers.Router, answers map[string]string) string {
-	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		answer := httptest.NewRecorder()
+// configRead knows only the contract. It refuses each other call.
+// Its own answers must match the contract too, or the test would prove nothing.
+type configRead struct {
+	t       *testing.T
+	router  routers.Router
+	answers map[string]string
+	// One entry for each call: the path, the header If-None-Match and the status.
+	calls []string
+}
+
+const listTag = `"1"`
+
+func (c *configRead) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	call := checkCall(c.t, c.router, r)
+	if call == nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	answer := httptest.NewRecorder()
+	tag := r.Header.Get("If-None-Match")
+	if tag == listTag {
+		answer.WriteHeader(http.StatusNotModified)
+	} else {
 		answer.Header().Set("Content-Type", "application/json")
-		answer.Header().Set("ETag", `"1"`)
-		_, _ = answer.WriteString(answers[r.URL.Path])
-		if r.URL.Path != "/publishedRevisions/4" {
-			validate(t, router, r.URL.Path, answer)
-		}
-		_, _ = w.Write(answer.Body.Bytes())
-	}))
-	t.Cleanup(server.Close)
-	return server.URL
+		answer.Header().Set("ETag", listTag)
+		_, _ = answer.WriteString(c.answers[r.URL.Path])
+	}
+	// The content of this revision is wrong on purpose.
+	if r.URL.Path != "/publishedRevisions/4" {
+		checkAnswer(c.t, call, answer)
+	}
+	c.calls = append(c.calls, fmt.Sprintf("%s %s %d", r.URL.Path, tag, answer.Code))
+	maps.Copy(w.Header(), answer.Header())
+	w.WriteHeader(answer.Code)
+	_, _ = w.Write(answer.Body.Bytes())
 }
 
 func TestRevisionState(t *testing.T) {
@@ -75,16 +114,18 @@ func TestRevisionState(t *testing.T) {
 	revision := func(number int) string {
 		return fmt.Sprintf(`{"formatVersion":1,"revision":%d,"domains":[{"domain":"a.example","nextHop":{"host":"h","port":25},"spamLevel":10}]}`, number)
 	}
-	address := source(t, router, map[string]string{
+	control := &configRead{t: t, router: router, answers: map[string]string{
 		"/publishedRevisions":   `{"current":4,"newestApplied":1,"revisions":[1,2,3,4],"refused":[3]}`,
 		"/publishedRevisions/1": revision(1), "/publishedRevisions/2": revision(2), "/publishedRevisions/3": revision(3),
 		"/publishedRevisions/4": `{"formatVersion":9}`,
-	})
+	}}
+	server := httptest.NewServer(control)
+	defer server.Close()
 	folder, err := revisions.OpenFolder(t.TempDir())
 	noError(t, err)
 	defer func() { noError(t, folder.Close()) }()
 	logger := slog.New(slog.DiscardHandler)
-	settings, err := revisions.Open(logger, folder, revisions.NewClient(address))
+	settings, err := revisions.Open(logger, folder, revisions.NewClient(server.URL))
 	noError(t, err)
 
 	want := []string{
@@ -95,11 +136,27 @@ func TestRevisionState(t *testing.T) {
 		if i > 0 {
 			noError(t, settings.Round(t.Context()))
 		}
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/revisionState", http.NoBody)
 		answer := httptest.NewRecorder()
-		settings.Handler(logger).ServeHTTP(answer, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/revisionState", http.NoBody))
-		validate(t, router, "/revisionState", answer)
+		settings.Handler(logger).ServeHTTP(answer, request)
+		if call := checkCall(t, router, request); call != nil {
+			checkAnswer(t, call, answer)
+		}
 		if got := answer.Body.String(); got != state {
 			t.Errorf("state %s, want %s", got, state)
 		}
+	}
+
+	// The second question for the list has the tag of the first answer.
+	noError(t, settings.Round(t.Context()))
+	calls := []string{
+		"/publishedRevisions  200",
+		"/publishedRevisions/1  200", "/publishedRevisions/2  200",
+		// Three tries, because the content is wrong.
+		"/publishedRevisions/4  200", "/publishedRevisions/4  200", "/publishedRevisions/4  200",
+		`/publishedRevisions "1" 304`,
+	}
+	if !slices.Equal(control.calls, calls) {
+		t.Errorf("calls %q, want %q", control.calls, calls)
 	}
 }

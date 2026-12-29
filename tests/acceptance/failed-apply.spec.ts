@@ -41,9 +41,10 @@ test.afterEach(async () => {
 /** Makes a change fail through the API, then ends the fault. */
 async function failedChange(domain: string, headers: Record<string, string>): Promise<Change> {
   await breakSettingsDisk();
+  const saved = Date.now();
   const stored = await api.call("PUT", `/domains/${domain}`, { headers, body: after });
   expect(stored.status).toBe(202);
-  const change = await api.result(stored.headers.get("location") ?? "");
+  const change = await api.result(stored.headers.get("location") ?? "", saved);
   await repairSettingsDisk();
   expect(change).toMatchObject({ domain, result: "failed" });
   return change;

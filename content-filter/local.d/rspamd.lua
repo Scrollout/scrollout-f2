@@ -278,9 +278,11 @@ local function has_unclear_boundary(task)
   return is_found
 end
 
--- A mail program joins such lines, and removes the space at their end (RFC 3676, section 4.2).
+-- A mail program joins such lines, and removes the space at their end (RFC 3676, section 4.2). It does not do this with
+-- the value "no", the default. Mail programs can read each unclear form as "yes", e.g. two values.
 local function has_joined_lines(part)
-  return (headers_of(part, 'Content-Type')[1] or ''):lower():find('delsp', 1, true) ~= nil
+  local header = headers_of(part, 'Content-Type')[1] or ''
+  return header:lower():find('delsp', 1, true) ~= nil and (read_parameter(header, 'delsp') or ''):lower() ~= 'no'
 end
 
 -- The sender calls the part a text, but Rspamd does not read it as one.

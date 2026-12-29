@@ -2,12 +2,10 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { createAccount, type Account } from "./accounts.ts";
 import { fillLogin } from "./login.ts";
 import { rememberSecrets } from "./secrets.ts";
+import { applyLimit } from "./settings-api.ts";
 import { system } from "./system.ts";
 
 export const adminUi = `https://${system.adminHost}`;
-
-/** FR-051: "applied" or "failed" appears within 5 seconds. */
-const applyLimit = 5000;
 
 /** Opens the login page of the admin UI and goes on to the identity provider. */
 export async function startLogin(page: Page): Promise<void> {
