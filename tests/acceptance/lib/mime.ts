@@ -107,6 +107,67 @@ export const skippedText: Record<string, PartWith> = {
   "xml": (text) => `Content-Type: text/xml\r\n\r\n<?xml version="1.0" encoding="UTF-8"?>\r\n<Invoice><Note>${text}</Note></Invoice>`,
 };
 
+const mixed = "Content-Type: multipart/mixed; boundary";
+
+/**
+ * Two boundaries: one has a clean text, the other one this text. Each mail program shows only one of them.
+ * `b` must not be the start of them: it is the boundary of the message around this part.
+ */
+function twoBoundaries(header: string): PartWith {
+  return (text) => `${header}\r\n\r\n--c1\r\n${cleanText}--c1--\r\n--c2\r\nContent-Type: text/plain\r\n\r\n${text}\r\n--c2--`;
+}
+
+/** The text has several lines in Base64. In one line, Rspamd finds the encoding without the header. */
+function encoded(header: string): PartWith {
+  return (text) => `Content-Type: text/plain\r\n${header}\r\n\r\n${Buffer.from(text).toString("base64").replaceAll(/.{40}/gu, "$&\r\n")}`;
+}
+
+/** Headers that mail programs can read in different ways. */
+export const contradictoryHeaders: Record<string, PartWith> = {
+  "a boundary, and one in pieces": twoBoundaries(`${mixed}=c1; boundary*0=c; boundary*1=2`),
+  "a boundary, and one with its character set": twoBoundaries(`${mixed}=c1; boundary*=us-ascii''c%32`),
+  "two boundaries": twoBoundaries(`${mixed}=c1; boundary=c2`),
+  "two boundaries in quotes and in two lines": twoBoundaries(`${mixed}="c1";\r\n\tBoundary="c2"`),
+  "a boundary, and one in a comment": twoBoundaries(`${mixed}=c1 (; boundary=c2)`),
+  "a piece of a boundary twice": twoBoundaries(`${mixed}*0=c; boundary*1=1; boundary*1=2`),
+  "two types, both with parts": twoBoundaries(`${mixed}=c2\r\n${mixed}=c1`),
+  "two types, text and parts": (text) => `Content-Type: text/plain\r\n${mixed}=c1\r\n\r\n${text}\r\n--c1\r\n${cleanText}--c1--`,
+  "an encoding with a second word": encoded("Content-Transfer-Encoding: base64 foo"),
+  "an encoding in quotes": encoded('Content-Transfer-Encoding: "base64"'),
+  "two encodings": encoded("Content-Transfer-Encoding: 7bit\r\nContent-Transfer-Encoding: base64"),
+};
+
+function oneBoundary(parameters: string, boundary = "b2"): PartWith {
+  return (text) => `Content-Type: multipart/mixed; ${parameters}\r\n\r\n--${boundary}\r\nContent-Type: text/plain\r\n\r\n${text}\r\n--${boundary}--`;
+}
+
+/** RFC 2045, section 6.1. The text of a test has no character that "quoted-printable" changes, except "=". */
+const encodings: Record<string, PartWith> = {
+  "7bit": (text) => text,
+  "8bit": (text) => text,
+  "binary": (text) => text,
+  "quoted-printable": (text) => text.replaceAll("=", "=3D"),
+  "base64": (text) => Buffer.from(text).toString("base64").replaceAll(/.{40}/gu, "$&\r\n"),
+};
+
+/** Unusual headers with only one meaning. */
+export const clearHeaders: Record<string, PartWith> = {
+  "a boundary in pieces": oneBoundary("boundary*0=b; boundary*1=2"),
+  "a boundary in pieces, the last one first": oneBoundary("boundary*1=2; boundary*0*=us-ascii''b"),
+  "a boundary with its character set": oneBoundary("boundary*=us-ascii''b%32"),
+  "a boundary with its own name in it": oneBoundary('boundary="==boundary=="; type="text/html"', "==boundary=="),
+  "an unknown encoding": (text) => `Content-Type: text/plain\r\nContent-Transfer-Encoding: utf-8\r\n\r\n${text}`,
+  ...Object.fromEntries(Object.entries(encodings).flatMap(([name, encode]) =>
+    [name, name.toUpperCase(), `${name} (a comment)`, `(a comment) ${name}`, `${name} `, `${name};`].map((value): [string, PartWith] =>
+      [`the encoding "${value}"`, (text) => `Content-Type: text/plain\r\nContent-Transfer-Encoding: ${value}\r\n\r\n${encode(text)}`]))),
+};
+
+/** Two times the same value is no contradiction. */
+export const sameHeaderTwice: Record<string, PartWith> = {
+  "the same type twice": oneBoundary(`boundary=b2\r\n${mixed}=b2`),
+  "the same encoding twice": encoded("Content-Transfer-Encoding: base64\r\nContent-Transfer-Encoding: Base64"),
+};
+
 function attachment(type: string, name: string, content: string): string {
   return `Content-Type: ${type}\r\nContent-Disposition: attachment; filename="${name}"\r\n${content}`;
 }

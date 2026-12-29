@@ -73,5 +73,5 @@ sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
       for (j = (count > 60 ? count - 60 : 1); j <= count; j++) if (lines[j] != "") print lines[j]
       print "``````"
     }
-    print "\nThe acceptance tests need the complete system, so they do not run here. Run them with `make acceptance`."
+    print "\nThe acceptance tests need the complete system, so they run in their own workflow. The local command is `make acceptance`."
   }'

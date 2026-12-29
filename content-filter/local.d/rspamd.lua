@@ -1,6 +1,7 @@
 -- Rspamd does not read each text that a mail program can show (RFC 2045, section 5.2).
 -- This file reads the text formats that Rspamd skips, e.g. a calendar.
--- It finds each other text of this kind, and force_actions.conf rejects the message.
+-- It finds each other text of this kind, also behind headers that contradict each other.
+-- force_actions.conf then rejects the message.
 
 local rspamd_url = require 'rspamd_url'
 
@@ -31,6 +32,74 @@ local function has_only_header_lines(part)
     is_first = false
   end
   return true
+end
+
+-- The different values of a header. A long value goes on in the next line after a space or a tab.
+local function header_values(headers, name)
+  local values, is_known = {}, {}
+  local lines = tostring(headers or ''):gsub('\r\n?', '\n'):gsub('\n[ \t]', ' ')
+  for line in lines:gmatch('[^\n]+') do
+    local found, text = line:match('^([!-9;-~]+)[ \t]*:(.*)$')
+    if found and found:lower() == name then
+      local value = text:gsub('%s+', ' '):gsub('^ ', ''):gsub(' $', '')
+      if not is_known[value] then
+        is_known[value] = true
+        values[#values + 1] = value
+      end
+    end
+  end
+  return values
+end
+
+-- The parameter "boundary", with the ends of RFC 2231: "*", "*0" or "*0*". After "=", the word is part of a value.
+-- This also finds a boundary in a comment, because not each mail program knows comments.
+local boundary = '%f[^%s%c\128-\255()<>@,;:\\"/%[%]?]boundary(%*?%d*%*?)%s*='
+
+-- With two boundaries, a mail program can show other parts than the filter reads.
+local function has_two_boundaries(content_type)
+  local count, forms = 0, {}
+  for form in content_type:lower():gsub('=%s*"', '='):gmatch(boundary) do
+    count = count + 1
+    forms[form:match('^(%*%d+)%*$') or form] = true
+  end
+  if count == 1 and (forms[''] or forms['*']) then
+    return false
+  end
+  -- One boundary in pieces: "boundary*0=", "boundary*1=" and so on, each one once.
+  for piece = 0, count - 1 do
+    if not forms['*' .. piece] then
+      return true
+    end
+  end
+  return false
+end
+
+-- Rspamd ignores comments, and a text after ";".
+-- A value over 200 characters stays as it is: many open brackets would take too much time.
+local function encoding_of(value)
+  if #value > 200 then
+    return value
+  end
+  local text = value:gsub('\\[()\\]', ''):gsub('%b()', ' '):gsub(';.*', '')
+  return text:match('^%s*(.-)%s*$'):lower()
+end
+
+-- Mail programs read such headers in different ways, so they can show a text that Rspamd does not read.
+local function has_contradictory_headers(headers)
+  local types = header_values(headers, 'content-type')
+  if #types > 1 or has_two_boundaries(types[1] or '') then
+    return true
+  end
+  local first
+  for _, value in ipairs(header_values(headers, 'content-transfer-encoding')) do
+    local encoding = encoding_of(value)
+    -- The encoding is one word (RFC 2045, section 6.1). Rspamd guesses an encoding that it does not know.
+    if (encoding ~= '' and not encoding:find(token)) or (first and first ~= encoding) then
+      return true
+    end
+    first = encoding
+  end
+  return false
 end
 
 -- The sender calls the part a text, but Rspamd does not read it as one.
@@ -77,7 +146,7 @@ local function skipped_texts(task)
 end
 
 local function is_not_read(part)
-  if not has_only_header_lines(part) then
+  if not has_only_header_lines(part) or has_contradictory_headers(part:get_raw_headers()) then
     return true
   end
   if part:is_multipart() then
@@ -97,6 +166,10 @@ rspamd_config:register_symbol({
   group = 'mime',
   score = 0.0,
   callback = function(task)
+    -- The first part does not have the header of the message.
+    if has_contradictory_headers(task:get_raw_headers()) then
+      return true, 1.0, 'message'
+    end
     for _, part in ipairs(task:get_parts() or {}) do
       if is_not_read(part) then
         local main, sub = part:get_type()

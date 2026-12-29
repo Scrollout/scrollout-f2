@@ -116,6 +116,31 @@ test("mail waits for a next hop that is down (3.5, FR-045, SC-006)", async () =>
   expect(await receivedMails("outside-mail", sent.sender), "no bounce").toHaveLength(0);
 });
 
+test("mail waits for a next hop whose DNS name does not exist (FR-045, FR-047)", async () => {
+  const domain = newDomain();
+  await api.apply(domain, { ...working, nextHop: `${randomUUID()}.f2.test:1025` });
+  const [sent, old] = [await sendAccepted(domain), await sendAccepted(domain)];
+  const reason = /Host or domain name not found/u;
+  for (const mail of [sent, old]) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other gives one clear message.
+    expect(await waitForDelay(mail.queueId)).toMatch(reason);
+  }
+  const log = await deliveriesTo(`user@${domain}`);
+  expect(log).toMatch(reason);
+  expect(log).toMatch(/dsn=4\.4\.4, status=deferred/u);
+  expect(log).not.toContain("status=bounced");
+  expect(await receivedMails("outside-mail", sent.sender), "no bounce").toHaveLength(0);
+  // The time in the queue ends in the same way as for a next hop that is down.
+  await expireMail(old.queueId);
+  await expectBounce(old, reason);
+  // The other message is still complete: it reaches a next hop that has a name.
+  await api.apply(domain, working);
+  // Postfix keeps its last lookup for 30 s.
+  await sleep(31_000);
+  await expectAfterRetry("next-hop-1", sent.id);
+  expect(await receivedMails("outside-mail", sent.sender), "no bounce").toHaveLength(0);
+});
+
 test("waiting mail goes to the new next hop (3.6, FR-046, Q-46)", async () => {
   const domain = newDomain();
   await api.apply(domain, faulty);
@@ -197,6 +222,8 @@ test("a message that the next hop refuses for good goes back to its sender (FR-0
   await refuseRecipients("next-hop-2", true);
   const sent = await sendAccepted(domain);
   await expectBounce(sent, /\b550\b/u);
+  // At once: the message did not wait before.
+  expect(await deliveriesTo(`user@${domain}`)).not.toContain("status=deferred");
   expect(await receivedMails("next-hop-2", sent.id)).toHaveLength(0);
 });
 
