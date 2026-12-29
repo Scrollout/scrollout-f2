@@ -1,0 +1,1 @@
+DROP DATABASE test_name WITH (FORCE);

@@ -1,0 +1,47 @@
+{{- /* The mesh checks who calls: mutual TLS, and the service account of the caller. */}}
+{{- $list := .Files.Get "files/connections.yaml" | fromYaml }}
+{{- $labels := include "f2.labels" . }}
+{{- $targets := dict }}
+{{- range $list.connections }}{{ $_ := set $targets .to true }}{{ end }}
+{{- $behindProxy := dict }}
+{{- /* Two proxies can reach the same part, so the ports of each entry come together. */}}
+{{- range $list.fromProxy }}{{ $_ := set $behindProxy .to (concat (index $behindProxy .to | default list) .ports | uniq) }}{{ end }}
+{{- range $target := keys $targets | sortAlpha }}
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: {{ $target }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  selector: {{- include "f2.pods" $target | nindent 4 }}
+  mtls: { mode: STRICT }
+  {{- with index $behindProxy $target }}
+  # The proxy is outside the mesh. The NetworkPolicy lets in only the proxy on these ports.
+  portLevelMtls:
+    {{- range . }}
+    {{ . }}: { mode: PERMISSIVE }
+    {{- end }}
+  {{- end }}
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $target }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  selector: {{- include "f2.pods" $target | nindent 4 }}
+  action: ALLOW
+  rules:
+    {{- range $list.connections }}
+    {{- if eq .to $target }}
+    - from: [{ source: { principals: ["cluster.local/ns/{{ $.Release.Namespace }}/sa/{{ .from }}"] } }]
+      to: [{ operation: { ports: {{ range $i, $p := .ports }}{{ if $i }}, {{ else }}[{{ end }}{{ $p | quote }}{{ end }}] } }]
+    {{- end }}
+    {{- end }}
+    {{- with index $behindProxy $target }}
+    # The proxy has no identity in the mesh. Each part has one, and a NetworkPolicy does not see to which port it calls.
+    - from: [{ source: { notPrincipals: ["*"] } }]
+      to: [{ operation: { ports: {{ range $i, $p := . }}{{ if $i }}, {{ else }}[{{ end }}{{ $p | quote }}{{ end }}] } }]
+    {{- end }}
+{{- end }}

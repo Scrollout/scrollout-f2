@@ -1,0 +1,58 @@
+{
+  "plugins": ["stylelint-declaration-strict-value"],
+  "reportNeedlessDisables": true,
+  "reportInvalidScopeDisables": true,
+  "reportDescriptionlessDisables": true,
+  "rules": {
+    "annotation-no-unknown": true,
+    "at-rule-no-unknown": true,
+    "block-no-empty": true,
+    "color-no-invalid-hex": true,
+    "custom-property-no-missing-var-function": true,
+    "declaration-block-no-duplicate-custom-properties": true,
+    "declaration-block-no-duplicate-properties": true,
+    "declaration-block-no-shorthand-property-overrides": true,
+    "declaration-property-value-no-unknown": true,
+    "function-calc-no-unspaced-operator": true,
+    "media-feature-name-no-unknown": true,
+    "no-descending-specificity": true,
+    "no-duplicate-selectors": true,
+    "no-invalid-position-declaration": true,
+    "no-unknown-animations": true,
+    "property-no-unknown": true,
+    "selector-pseudo-class-no-unknown": true,
+    "selector-pseudo-element-no-unknown": true,
+    "selector-type-no-unknown": true,
+    "unit-no-unknown": true
+  },
+  "overrides": [
+    {
+      "files": ["static/app.css"],
+      "rules": {
+        "scale-unlimited/declaration-strict-value": [
+          [
+            "/color$/",
+            "fill",
+            "stroke",
+            "background",
+            "/^border(-(top|right|bottom|left|block|inline)(-(start|end))?)?$/",
+            "outline",
+            "box-shadow",
+            "/^margin/",
+            "/^padding/",
+            "/gap$/",
+            "font",
+            "font-size",
+            "font-family",
+            "/radius$/"
+          ],
+          {
+            "ignoreValues": ["0", "auto", "none", "inherit", "transparent", "currentColor", "solid"],
+            "expandShorthand": true,
+            "disableFix": true
+          }
+        ]
+      }
+    }
+  ]
+}

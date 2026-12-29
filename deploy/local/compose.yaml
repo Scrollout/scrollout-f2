@@ -1,0 +1,123 @@
+# The local test system: one K3s node, two networks, and the servers that play the outside world.
+name: f2
+
+networks:
+  f2-mail:
+    ipam: { config: [{ subnet: 172.30.25.0/24 }] }
+  f2-admin:
+    ipam: { config: [{ subnet: 172.30.43.0/24 }] }
+
+volumes:
+  # Images, database and secrets of the cluster.
+  node-data:
+  # The local volumes of the mail server: settings copy and mail queue.
+  node-volumes:
+  kubeconfig:
+
+x-next-hop: &next-hop
+  image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+  restart: unless-stopped
+
+x-test-client: &test-client
+  image: f2-test-runner
+  pull_policy: never
+  init: true
+  restart: unless-stopped
+  command: [sleep, infinity]
+  # A test adds a route through the node.
+  cap_add: [NET_ADMIN]
+  volumes:
+    - ../../tests/acceptance:/tests:ro
+
+services:
+  node:
+    image: rancher/k3s:v1.37.4-k3s1@sha256:df13d70f3ae9f8b4fc60516ef6c78d6f7da7367e41016611ed9a7f2e9b804f9a
+    hostname: f2
+    # start.sh sets the checksum of the three files below. A changed file creates the container again, because K3s reads them only at its start.
+    labels: { f2.node-files: "${F2_NODE_FILES:-}" }
+    # A Kubernetes node mounts file systems and sets packet filters.
+    privileged: true
+    restart: unless-stopped
+    entrypoint: [/bin/sh, /etc/f2/start-node.sh]
+    tmpfs: [/run, /var/run]
+    networks:
+      f2-mail:
+        ipv4_address: 172.30.25.10
+        interface_name: mail0
+      f2-admin:
+        ipv4_address: 172.30.43.10
+        interface_name: admin0
+        # The node reaches the image registries this way.
+        gw_priority: 1
+    volumes:
+      - node-data:/var/lib/rancher/k3s
+      - node-volumes:/var/lib/f2
+      - kubeconfig:/kubeconfig
+      - ./k3s-config.yaml:/etc/rancher/k3s/config.yaml:ro
+      - ./firewall.sh:/etc/f2/firewall.sh:ro
+      - ./start-node.sh:/etc/f2/start-node.sh:ro
+
+  next-hop-1:
+    <<: *next-hop
+    # Mailpit makes its own certificate for this name.
+    environment: { MP_SMTP_TLS_CERT: "sans:next-hop-1.f2.test", MP_SMTP_TLS_KEY: "sans:next-hop-1.f2.test" }
+    networks: { f2-mail: { ipv4_address: 172.30.25.21 } }
+
+  next-hop-2:
+    <<: *next-hop
+    # Mailpit makes its own certificate for this name.
+    # A test lets it refuse recipients.
+    environment: { MP_SMTP_TLS_CERT: "sans:next-hop-2.f2.test", MP_SMTP_TLS_KEY: "sans:next-hop-2.f2.test", MP_ENABLE_CHAOS: "true" }
+    networks: { f2-mail: { ipv4_address: 172.30.25.22 } }
+
+  # Offers no encryption, so it gets no mail.
+  next-hop-plain:
+    <<: *next-hop
+    networks: { f2-mail: { ipv4_address: 172.30.25.23 } }
+
+  # Offers STARTTLS but refuses it, or does not offer 8BITMIME. The port decides.
+  next-hop-limited:
+    image: f2-test-runner
+    pull_policy: never
+    init: true
+    restart: unless-stopped
+    command: [node, /tests/lib/limited-next-hop.ts]
+    volumes:
+      - ../../tests/acceptance:/tests:ro
+    networks: { f2-mail: { ipv4_address: 172.30.25.24 } }
+
+  # The mail server of the sender. It gets the bounces.
+  outside-mail:
+    <<: *next-hop
+    environment: { MP_SMTP_BIND_ADDR: "0.0.0.0:25" }
+    networks: { f2-mail: { ipv4_address: 172.30.25.30 } }
+
+  client-1:
+    <<: *test-client
+    networks: { f2-mail: { ipv4_address: 172.30.25.41 } }
+
+  client-2:
+    <<: *test-client
+    networks: { f2-mail: { ipv4_address: 172.30.25.42 } }
+
+  test-runner:
+    image: f2-test-runner
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: test-runner.Dockerfile
+    init: true
+    restart: unless-stopped
+    command: [sleep, infinity]
+    networks: { f2-admin: { ipv4_address: 172.30.43.40 } }
+    extra_hosts:
+      - "admin.f2.test:172.30.43.10"
+      - "api.f2.test:172.30.43.10"
+      - "login.f2.test:172.30.43.10"
+    environment:
+      KUBECONFIG: /kubeconfig/config
+    volumes:
+      - ../../tests/acceptance:/tests
+      - kubeconfig:/kubeconfig:ro
+      # Full rights on this machine: only for the local test system. It sends mail from the clients and causes faults.
+      - /var/run/docker.sock:/var/run/docker.sock

@@ -1,0 +1,13 @@
+{{define "result" -}}
+<span class="result {{.Class}}"{{if .Final}} data-final{{end}}{{if .Failed}} data-failed{{end}}>{{with .Icon}}<span aria-hidden="true">{{.}}</span> {{end}}{{with .Word}}{{t .}}{{else}}{{.Text}}{{end}}</span>
+{{- end}}
+
+{{define "outcome" -}}
+<p>{{template "result" .}}</p>
+{{- if .Previous}}
+<p>{{t "result.previousInUse"}}</p>
+{{- end}}
+{{- if .Late}}
+<p>{{t "result.notConfirmed"}}</p>
+{{- end}}
+{{- end}}

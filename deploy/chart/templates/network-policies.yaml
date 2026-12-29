@@ -1,0 +1,176 @@
+{{- $list := .Files.Get "files/connections.yaml" | fromYaml }}
+{{- $labels := include "f2.labels" . }}
+{{- /* The mesh carries each connection between two parts on this port. The rules of the mesh check the real port. */}}
+{{- $mesh := list 15008 }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: refuse-all
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# The mesh sends the health checks of Kubernetes from these addresses.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: health-checks
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - ipBlock: { cidr: 169.254.7.127/32 }
+        - ipBlock: { cidr: "fd16:9254:7127:1337:ffff:ffff:ffff:ffff/128" }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cluster-dns
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions: [{ key: app, operator: In, values: {{ $list.usesDns | toJson }} }]
+  policyTypes: [Egress]
+  egress:
+    - {{ include "f2.toClusterDns" . | nindent 6 | trim }}
+{{- range $list.connections }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .from }}-to-{{ .to }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {{- include "f2.pods" .to | nindent 4 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { {{ include "f2.pods" .from }} } }]
+      ports: {{- include "f2.tcpPorts" $mesh | nindent 8 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .from }}-out-to-{{ .to }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {{- include "f2.pods" .from | nindent 4 }}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ podSelector: { {{ include "f2.pods" .to }} } }]
+      ports: {{- include "f2.tcpPorts" $mesh | nindent 8 }}
+{{- end }}
+{{- range $list.fromProxy }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .proxy }}-proxy-to-{{ .to }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {{- include "f2.pods" .to | nindent 4 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - {{- include "f2.proxyPods" .proxy | nindent 10 }}
+      ports: {{- include "f2.tcpPorts" .ports | nindent 8 }}
+{{- end }}
+{{- range $list.toAdminProxy }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ . }}-out-to-admin-proxy
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {{- include "f2.pods" . | nindent 4 }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - {{- include "f2.proxyPods" "admin" | nindent 10 }}
+      ports: [{ protocol: TCP, port: 10443 }]
+{{- end }}
+{{- if not .Values.keycloak.enabled }}
+{{- $provider := .Values.identityProvider }}
+{{- if not $provider.networks }}{{ fail "Set identityProvider.networks, the networks of your identity provider" }}{{ end }}
+{{- range $list.toIdentityProvider }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ . }}-out-to-identity-provider
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {{- include "f2.pods" . | nindent 4 }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range $provider.networks }}
+        - ipBlock: { cidr: {{ . | quote }} }
+        {{- end }}
+      ports: [{ protocol: TCP, port: {{ $provider.port }} }]
+{{- end }}
+{{- end }}
+{{- range $list.toMailServers }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ . }}-out-to-mail-servers
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {{- include "f2.pods" . | nindent 4 }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: {{ list $.Values.networks.pods $.Values.networks.services (printf "%s/32" $.Values.addresses.mail) (printf "%s/32" $.Values.addresses.admin) | toJson }}
+        - ipBlock: { cidr: "2000::/3" }
+      ports: [{ protocol: TCP, port: 1, endPort: 65535 }]
+{{- end }}
+{{- range $list.toKubernetes }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ . }}-out-to-kubernetes
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {{- include "f2.pods" . | nindent 4 }}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ ipBlock: { cidr: "{{ $.Values.addresses.admin }}/32" } }]
+      ports: [{ protocol: TCP, port: 6443 }]
+{{- end }}
+{{- range $name, $port := dict "mail" 10025 "admin" 10443 }}
+---
+# A proxy takes traffic only on its own port. It connects only to its parts, and to Envoy Gateway for its configuration.
+# It finds Envoy Gateway by its host name.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-proxy
+  namespace: envoy-gateway-system
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: { gateway.envoyproxy.io/owning-gateway-name: {{ $name }} }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{ protocol: TCP, port: {{ $port }} }]
+  egress:
+    - to: [{ podSelector: { matchLabels: { control-plane: envoy-gateway } } }]
+      ports: [{ protocol: TCP, port: 18000 }]
+    - {{ include "f2.toClusterDns" $ | nindent 6 | trim }}
+    {{- range $list.fromProxy }}
+    {{- if eq .proxy $name }}
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ $.Release.Namespace }} } }
+          podSelector: {{- include "f2.pods" .to | nindent 12 }}
+      ports: {{- include "f2.tcpPorts" .ports | nindent 8 }}
+    {{- end }}
+    {{- end }}
+{{- end }}

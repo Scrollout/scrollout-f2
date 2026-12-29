@@ -1,0 +1,4 @@
+# Only for `make start LAN_ADDRESS=<address>`: browsers on other computers reach the admin UI, the settings API and Keycloak.
+services:
+  node:
+    ports: ["${LAN_ADDRESS:?}:443:443"]

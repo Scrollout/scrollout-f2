@@ -1,0 +1,7 @@
+{{define "content"}}
+    <h1>{{t .Title}}</h1>
+    <p>{{t .Body.Text}}</p>
+    {{- if .Body.Back}}
+    <p><a href="/domains">{{t "message.back"}}</a></p>
+    {{- end}}
+{{end}}

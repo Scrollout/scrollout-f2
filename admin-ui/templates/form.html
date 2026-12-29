@@ -1,0 +1,76 @@
+{{define "content"}}
+    <h1>{{t .Title}}{{with .Subject}} {{.}}{{end}}</h1>
+    {{- with .Body.Summary}}
+    <div class="summary" id="summary" tabindex="-1" autofocus>
+      <p>{{t .Text}}</p>
+      {{- with .Fields}}
+      <ul>
+        {{- range .}}
+        <li><a href="#{{.Target}}">{{t .Label}}</a>: {{template "fault" .Fault}}</li>
+        {{- end}}
+      </ul>
+      {{- end}}
+    </div>
+    {{- end}}
+    {{- with .Body.Change}}
+    <section class="panel" aria-labelledby="result-title">
+      <h2 id="result-title">{{t "change.result"}}</h2>
+      <div id="result" role="status">{{template "outcome" .Result}}</div>
+      {{- if not .Result.Final}}
+      <p id="update-result"><a href="{{.Address}}">{{t "change.update"}}</a></p>
+      {{- end}}
+    </section>
+    <h2>{{t "change.values"}}</h2>
+    {{- end}}
+    {{- with .Body.LastFailed}}
+    <p class="panel">{{t "form.lastFailed"}} <a href="{{.}}">{{t "form.showFailed"}}</a></p>
+    {{- end}}
+    {{template "form" .Body}}
+{{end}}
+
+{{define "form" -}}
+    <form class="panel" id="form" method="post" action="{{.Action}}" autocomplete="off">
+      <input type="hidden" name="etag" value="{{.ETag}}">
+      <div class="field">
+        <label class="label" for="domain">{{t "field.domain"}}</label>
+        <p class="help" id="domain-help">{{if .IsNew}}{{t "form.domainHelp"}}{{else}}{{t "form.domainFixed"}}{{end}}</p>
+        {{- with .DomainFault}}
+        <p class="error" id="domain-error">{{template "fault" .}}{{with .Address}} <a href="{{.}}">{{t "form.showDomain"}}</a>{{end}}</p>
+        {{- end}}
+        <input class="input" type="text" id="domain" name="domain" value="{{.Domain}}" autocapitalize="none" spellcheck="false" aria-describedby="domain-help{{if .DomainFault}} domain-error{{end}}"{{if .DomainFault}} aria-invalid="true"{{end}}{{if not .IsNew}} readonly{{end}}>
+      </div>
+      <div class="field">
+        <label class="label" for="next-hop">{{t "field.nextHop"}}</label>
+        <p class="help" id="next-hop-help">{{t "form.nextHopHelp"}}</p>
+        {{- with .NextHopFault}}
+        <p class="error" id="next-hop-error">{{template "fault" .}}</p>
+        {{- end}}
+        {{- with .Current}}
+        <p class="current" id="next-hop-current">{{t "form.currentValue"}} {{.NextHop}}</p>
+        {{- end}}
+        <input class="input" type="text" id="next-hop" name="nextHop" value="{{.NextHop}}" autocapitalize="none" spellcheck="false" aria-describedby="next-hop-help{{if .Current}} next-hop-current{{end}}{{if .NextHopFault}} next-hop-error{{end}}"{{if .NextHopFault}} aria-invalid="true"{{end}}>
+      </div>
+      <fieldset class="field" role="radiogroup" aria-labelledby="spam-level-label" aria-describedby="spam-level-help{{if .Current}} spam-level-current{{end}}{{if .SpamLevelFault}} spam-level-error{{end}}"{{if .SpamLevelFault}} aria-invalid="true"{{end}}>
+        <legend class="label" id="spam-level-label">{{t "field.spamLevel"}}</legend>
+        <p class="help" id="spam-level-help">{{t "form.spamLevelHelp"}}</p>
+        {{- with .SpamLevelFault}}
+        <p class="error" id="spam-level-error">{{template "fault" .}}</p>
+        {{- end}}
+        {{- with .Current}}
+        <p class="current" id="spam-level-current">{{t "form.currentValue"}} {{.SpamLevel}}</p>
+        {{- end}}
+        <label class="choice"><input type="radio" id="spam-level-1" name="spamLevel" value="1"{{if eq .SpamLevel "1"}} checked{{end}}> {{t "form.spamLevel1"}}</label>
+        <label class="choice"><input type="radio" id="spam-level-5" name="spamLevel" value="5"{{if eq .SpamLevel "5"}} checked{{end}}> {{t "form.spamLevel5"}}</label>
+        <label class="choice"><input type="radio" id="spam-level-10" name="spamLevel" value="10"{{if eq .SpamLevel "10"}} checked{{end}}> {{t "form.spamLevel10"}}</label>
+      </fieldset>
+      <button class="button" id="save" type="submit">{{t "form.save"}}</button>
+    </form>
+{{- end}}
+
+{{define "fault"}}{{with .Key}}{{t .}}{{else}}{{.Detail}}{{end}}{{end}}
+
+{{define "head"}}
+  {{- if .Body.Change}}
+  <script type="module" src="/static/result.js"></script>
+  {{- end}}
+{{- end}}

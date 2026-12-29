@@ -1,0 +1,50 @@
+# service  type  private unpriv  chroot  wakeup  maxproc command
+# The proxy gives the address of the client.
+# One process keeps each lookup result for its whole life, so it takes only one connection.
+smtp       inet  n       -       n       -       -       smtpd
+  -o smtpd_upstream_proxy_protocol=haproxy
+  -o smtpd_upstream_proxy_timeout=5s
+  -o max_use=1
+  -o rewrite_service_name=rewrite-smtpd
+cleanup    unix  n       -       n       -       0       cleanup
+# For the bounces of Postfix. smtp-access gives a bounce to an outside sender the transport "smtp". Each other one takes the usual way.
+# The two empty settings: otherwise, a header of the returned message could choose the way.
+cleanup-bounce unix n    -       n       -       0       cleanup
+  -o header_checks=socketmap:inet:smtp-access:10032:bounces
+  -o mime_header_checks=
+  -o nested_header_checks=
+qmgr       unix  n       -       n       300     1       qmgr
+tlsmgr     unix  -       -       n       1000?   1       tlsmgr
+rewrite    unix  -       -       n       -       -       trivial-rewrite
+# Only for smtpd, which keeps each answer until its session ends. Here, the answer is the same for each domain,
+# so it is never old. The policy of smtp-access decides which domain is hosted. The queue uses "rewrite".
+rewrite-smtpd unix -     -       n       -       -       trivial-rewrite
+  -o relay_domains=static:yes
+  -o transport_maps=
+  -o relay_transport=relay
+bounce     unix  -       -       n       -       0       bounce
+  -o cleanup_service_name=cleanup-bounce
+  -o internal_mail_filter_classes=bounce
+defer      unix  -       -       n       -       0       bounce
+  -o cleanup_service_name=cleanup-bounce
+  -o internal_mail_filter_classes=bounce
+trace      unix  -       -       n       -       0       bounce
+  -o cleanup_service_name=cleanup-bounce
+  -o internal_mail_filter_classes=bounce
+verify     unix  -       -       n       -       1       verify
+flush      unix  n       -       n       1000?   0       flush
+proxymap   unix  -       -       n       -       -       proxymap
+proxywrite unix  -       -       n       -       1       proxymap
+# Only for bounces to outside servers. Only the answer of smtp-access to "cleanup-bounce" names it.
+smtp       unix  -       -       n       -       -       smtp
+# To next hops: only with encryption. Mail also waits after a fault of DNS or routing.
+relay      unix  -       -       n       -       -       smtp
+  -o smtp_tls_security_level=encrypt
+  -o smtp_delivery_status_filter=regexp:/etc/postfix/delivery-status
+showq      unix  n       -       n       -       -       showq
+error      unix  -       -       n       -       -       error
+retry      unix  -       -       n       -       -       error
+discard    unix  -       -       n       -       -       discard
+anvil      unix  -       -       n       -       1       anvil
+scache     unix  -       -       n       -       1       scache
+postlog    unix-dgram n  -       n       -       1       postlogd

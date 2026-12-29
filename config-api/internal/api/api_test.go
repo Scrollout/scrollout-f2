@@ -1,0 +1,523 @@
+package api_test
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+
+	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
+	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
+	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
+)
+
+func TestOneDomainFromAddToApplied(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	stored := s.as(t, put("/domains/A.Example", goodBody, "If-None-Match", "*"))
+	expect(t, "add", stored, http.StatusAccepted, "")
+	equal(t, "domain", stored.body["domain"], any("a.example"))
+	equal(t, "next hop", fmt.Sprint(stored.body["newValues"]), "map[nextHop:mail.a.example spamLevel:5]")
+
+	location := stored.header.Get("Location")
+	equal(t, "result", s.as(t, get(location)).body["result"], any("waiting"))
+	_, err := s.worker.Publish(t.Context())
+	noError(t, err)
+	revision, err := domain.ParseRevisionNumber(strings.TrimPrefix(location, "/changes/"))
+	noError(t, err)
+	_, err = s.worker.StoreAnswer(t.Context(), store.Answer{Used: revision})
+	noError(t, err)
+	equal(t, "result", s.as(t, get(location)).body["result"], any("applied"))
+
+	found := s.as(t, get("/domains/a.example."))
+	expect(t, "get", found, http.StatusOK, "")
+	equal(t, "ETag", found.header.Get("ETag"), `"`+revision.String()+`"`)
+	expect(t, "change", s.as(t, put("/domains/a.example", goodBody, "If-Match", found.header.Get("ETag"))), http.StatusAccepted, "")
+	expect(t, "change with the old tag", s.as(t, put("/domains/a.example", goodBody, "If-Match", found.header.Get("ETag"))), http.StatusPreconditionFailed, "domain-changed")
+
+	equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 1)
+	equal(t, "number of changes", s.as(t, get("/changes?domain=a.example")).count(t, "changes"), 2)
+	equal(t, "one older change", s.as(t, get("/changes?domain=a.example&pageSize=1")).count(t, "changes"), 1)
+	equal(t, "name", s.as(t, get("/users/me")).body["name"], any("A Person"))
+}
+
+// The proxy adds the address of its caller at the end. So a value that the client sends stands before it.
+func TestTheLogNamesTheSourceOfAChange(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	sent := put("/domains/a.example", goodBody, "If-None-Match", "*")
+	sent.header["X-Forwarded-For"] = "198.51.100.9, 192.0.2.7"
+	expect(t, "change", s.as(t, sent), http.StatusAccepted, "")
+	for line := range strings.Lines(s.log.String()) {
+		if strings.Contains(line, `"msg":"changeStored"`) {
+			if !strings.Contains(line, `"account":"7","sourceAddress":"192.0.2.7"`) || strings.Contains(line, "198.51.100.9") {
+				t.Errorf("the source is not in the line %s", line)
+			}
+			return
+		}
+	}
+	t.Error("the log has no line for the change")
+}
+
+func TestAnswersToWrongRequests(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	expect(t, "add", s.as(t, put("/domains/a.example", goodBody, "If-None-Match", "*")), http.StatusAccepted, "")
+	large := `{"nextHop":"` + strings.Repeat("a", 20000) + `","spamLevel":5}`
+	withType := put("/domains/b.example", goodBody, "If-None-Match", "*")
+	withType.header["Content-Type"] = "text/plain"
+	both := put("/domains/a.example", goodBody, "If-None-Match", "*")
+	both.header["If-Match"] = `"1"`
+	tests := map[string]struct {
+		call    call
+		status  int
+		problem string
+	}{
+		"add an existing domain":    {put("/domains/a.example", goodBody, "If-None-Match", "*"), 412, "domain-exists"},
+		"change an absent domain":   {put("/domains/b.example", goodBody, "If-Match", `"1"`), 404, "not-found"},
+		"tag of another kind":       {put("/domains/a.example", goodBody, "If-Match", `"abc"`), 412, "domain-changed"},
+		"weak tag":                  {put("/domains/a.example", goodBody, "If-Match", `W/"1"`), 412, "domain-changed"},
+		"no precondition":           {put("/domains/a.example", goodBody, "X", ""), 428, "precondition-required"},
+		"both preconditions":        {both, 400, "malformed"},
+		"list of tags":              {put("/domains/a.example", goodBody, "If-Match", `"1", "2"`), 400, "malformed"},
+		"any tag":                   {put("/domains/a.example", goodBody, "If-Match", "*"), 400, "malformed"},
+		"tag without quotes":        {put("/domains/a.example", goodBody, "If-Match", "1"), 400, "malformed"},
+		"If-None-Match with a tag":  {put("/domains/a.example", goodBody, "If-None-Match", `"1"`), 400, "malformed"},
+		"no JSON":                   {put("/domains/b.example", "{", "If-None-Match", "*"), 400, "malformed"},
+		"a list":                    {put("/domains/b.example", "[]", "If-None-Match", "*"), 400, "malformed"},
+		"null":                      {put("/domains/b.example", "null", "If-None-Match", "*"), 400, "malformed"},
+		"two objects":               {put("/domains/b.example", goodBody+goodBody, "If-None-Match", "*"), 400, "malformed"},
+		"unknown field":             {put("/domains/b.example", `{"nextHop":"h","spamLevel":5,"x":1}`, "If-None-Match", "*"), 400, "malformed"},
+		"other case of a field":     {put("/domains/b.example", `{"NextHop":"h","spamLevel":5}`, "If-None-Match", "*"), 400, "malformed"},
+		"too large":                 {put("/domains/b.example", large, "If-None-Match", "*"), 413, "too-large"},
+		"other type of the body":    {withType, 415, "unsupported-media-type"},
+		"absent domain":             {get("/domains/b.example"), 404, "not-found"},
+		"no domain name":            {get("/domains/b"), 404, "not-found"},
+		"a slash as the name":       {get("/domains/%2F"), 404, "not-found"},
+		"absent change":             {get("/changes/1"), 404, "not-found"},
+		"no revision number":        {get("/changes/x"), 404, "not-found"},
+		"changes without a domain":  {get("/changes"), 400, "malformed"},
+		"changes, page too large":   {get("/changes?domain=a.example&pageSize=101"), 400, "malformed"},
+		"changes, page without end": {get("/changes?domain=a.example&pageSize=x"), 400, "malformed"},
+		"changes before nothing":    {get("/changes?domain=a.example&before=0"), 400, "malformed"},
+		"unknown path":              {get("/x"), 404, "not-found"},
+		"unknown method":            {call{method: http.MethodDelete, path: "/domains/a.example"}, 405, "method-not-allowed"},
+	}
+	for name, test := range tests {
+		expect(t, name, s.as(t, test.call), test.status, test.problem)
+	}
+	// RFC 9110, section 15.5.6: the answer names all methods of the path, also those of the other process.
+	for request, methods := range map[string]string{
+		"DELETE /domains/a.example": "GET, HEAD, PUT", "OPTIONS /domains/a.example": "GET, HEAD, PUT", "DELETE /domains/%2F": "GET, HEAD, PUT", "PUT /domains": "GET, HEAD",
+		"POST /domains": "GET, HEAD", "PUT /users/me": "GET, HEAD", "PATCH /changes": "GET, HEAD", "DELETE /changes/1": "GET, HEAD",
+	} {
+		method, path, _ := strings.Cut(request, " ")
+		got := s.as(t, call{method: method, path: path})
+		expect(t, request, got, http.StatusMethodNotAllowed, "method-not-allowed")
+		equal(t, request+", Allow", got.header.Get("Allow"), methods)
+	}
+	expect(t, "unknown path and method", s.as(t, call{method: http.MethodPost, path: "/x"}), http.StatusNotFound, "not-found")
+	equal(t, "number of changes", s.as(t, get("/changes?domain=a.example")).count(t, "changes"), 1)
+	equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 1)
+}
+
+func TestWrongValuesNameEachField(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	tests := map[string]struct {
+		domain, body, want string
+	}{
+		"domain":                      {"-a.example", goodBody, "domain not-a-domain-name"},
+		"domain, only a slash":        {"%2F", goodBody, "domain not-a-domain-name"},
+		"domain, a slash at its end":  {"a.example%2F", goodBody, "domain not-a-domain-name"},
+		"domain, only a coded dot":    {"%2E", goodBody, "domain not-a-domain-name"},
+		"next hop, not a name":        {"a.example", `{"nextHop":"a b","spamLevel":5}`, "nextHop not-a-next-hop"},
+		"next hop, port":              {"a.example", `{"nextHop":"h:0","spamLevel":5}`, "nextHop port-out-of-range"},
+		"next hop, gateway by name":   {"a.example", `{"nextHop":"mx.gateway.example","spamLevel":5}`, "nextHop is-the-gateway"},
+		"next hop, address of a pod":  {"a.example", `{"nextHop":"10.42.0.9","spamLevel":5}`, "nextHop is-the-gateway"},
+		"next hop, address in hex":    {"a.example", `{"nextHop":"0x7f000001","spamLevel":5}`, "nextHop not-a-next-hop"},
+		"next hop, last part in hex":  {"a.example", `{"nextHop":"10.42.0.0X5:26","spamLevel":5}`, "nextHop not-a-next-hop"},
+		"next hop, number":            {"a.example", `{"nextHop":7,"spamLevel":5}`, "nextHop not-a-next-hop"},
+		"next hop, null":              {"a.example", `{"nextHop":null,"spamLevel":5}`, "nextHop required"},
+		"next hop, empty":             {"a.example", `{"nextHop":"","spamLevel":5}`, "nextHop required"},
+		"next hop, absent":            {"a.example", `{"spamLevel":5}`, "nextHop required"},
+		"spam level, not offered":     {"a.example", `{"nextHop":"h","spamLevel":2}`, "spamLevel not-an-offered-level"},
+		"spam level, zero":            {"a.example", `{"nextHop":"h","spamLevel":0}`, "spamLevel not-an-offered-level"},
+		"spam level, between two":     {"a.example", `{"nextHop":"h","spamLevel":7}`, "spamLevel not-an-offered-level"},
+		"spam level, too large":       {"a.example", `{"nextHop":"h","spamLevel":1e300}`, "spamLevel not-an-offered-level"},
+		"spam level, no such number":  {"a.example", `{"nextHop":"h","spamLevel":1e999}`, "spamLevel not-an-offered-level"},
+		"spam level, text":            {"a.example", `{"nextHop":"h","spamLevel":"high"}`, "spamLevel not-an-offered-level"},
+		"spam level, number as text":  {"a.example", `{"nextHop":"h","spamLevel":"5"}`, "spamLevel not-an-offered-level"},
+		"spam level, part":            {"a.example", `{"nextHop":"h","spamLevel":5.5}`, "spamLevel not-an-offered-level"},
+		"spam level, null":            {"a.example", `{"nextHop":"h","spamLevel":null}`, "spamLevel required"},
+		"spam level, absent":          {"a.example", `{"nextHop":"h"}`, "spamLevel required"},
+		"all fields at the same time": {"a", `{}`, "domain not-a-domain-name, nextHop required, spamLevel required"},
+	}
+	for name, test := range tests {
+		got := s.as(t, put("/domains/"+test.domain, test.body, "If-None-Match", "*"))
+		expect(t, name, got, http.StatusUnprocessableEntity, "invalid-values")
+		faults, _ := got.body["errors"].([]any)
+		texts := make([]string, 0, len(faults))
+		for _, fault := range faults {
+			fields, _ := fault.(map[string]any)
+			texts = append(texts, fmt.Sprint(fields["field"], " ", fields["code"]))
+			if fields["detail"] == "" {
+				t.Errorf("%s: no detail", name)
+			}
+		}
+		equal(t, name, strings.Join(texts, ", "), test.want)
+	}
+	equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 0)
+}
+
+// The contract has the type "number", and in JSON Schema 5.0 equals 5.
+func TestASpamLevelCanHaveEachFormOfANumber(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	for form, want := range map[string]string{"1.0": "1", "5": "5", "5.0": "5", "50e-1": "5", "1e1": "10"} {
+		name := "l" + strings.NewReplacer(".", "-").Replace(form) + ".example"
+		got := s.as(t, put("/domains/"+name, `{"nextHop":"h","spamLevel":`+form+`}`, "If-None-Match", "*"))
+		expect(t, form, got, http.StatusAccepted, "")
+		equal(t, form, fmt.Sprint(got.body["newValues"]), "map[nextHop:h spamLevel:"+want+"]")
+	}
+}
+
+// This value is from before the rule for a last label that is a number.
+func TestAStoredNumberCanBeCorrected(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	const old = "0x7f000001"
+	name, nameErr := domain.ParseDomainName("a.example")
+	hop, hopErr := domain.ParseNextHop(old, domain.Gateway{})
+	level, levelErr := domain.ParseSpamLevel(5)
+	noError(t, errors.Join(nameErr, hopErr, levelErr))
+	_, err := s.writer.Save(t.Context(), store.SaveRequest{
+		Actor:  store.Actor{Issuer: "https://login.example", Subject: "7", Name: "A Person"},
+		Domain: domain.Domain{Name: name, NextHop: hop, SpamLevel: level},
+	})
+	noError(t, err)
+
+	list, _ := s.as(t, get("/domains")).body["domains"].([]any)
+	if len(list) != 1 {
+		t.Fatalf("domains = %v", list)
+	}
+	item, _ := list[0].(map[string]any)
+	equal(t, "next hop in the list", item["nextHop"], any(old))
+	tag := s.as(t, get("/domains/a.example")).header.Get("ETag")
+	again := put("/domains/a.example", `{"nextHop":"`+old+`","spamLevel":10}`, "If-Match", tag)
+	expect(t, "the same value again", s.as(t, again), http.StatusUnprocessableEntity, "invalid-values")
+	expect(t, "correction", s.as(t, put("/domains/a.example", goodBody, "If-Match", tag)), http.StatusAccepted, "")
+}
+
+func TestOnlyAdministratorsPass(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	other := newProvider(t)
+	bearer := func(changes map[string]any) string { return "Bearer " + s.provider.token(t, changes) }
+	tests := map[string]struct {
+		authorization string
+		status        int
+		problem       string
+	}{
+		"no token":                {"", 401, "unauthenticated"},
+		"other scheme":            {"Basic YTpi", 401, "unauthenticated"},
+		"no real token":           {"Bearer abc", 401, "unauthenticated"},
+		"expired":                 {bearer(map[string]any{"exp": time.Now().Add(-time.Minute).Unix()}), 401, "unauthenticated"},
+		"other audience":          {bearer(map[string]any{"aud": "admin-ui"}), 401, "unauthenticated"},
+		"no audience":             {bearer(map[string]any{"aud": nil}), 401, "unauthenticated"},
+		"other issuer":            {bearer(map[string]any{"iss": "https://other.example"}), 401, "unauthenticated"},
+		"key of another provider": {"Bearer " + sign(t, jose.RS256, other.key, s.provider.claims(nil)), 401, "unauthenticated"},
+		"symmetric key":           {"Bearer " + sign(t, jose.HS256, []byte(strings.Repeat("k", 32)), s.provider.claims(nil)), 401, "unauthenticated"},
+		"no person":               {bearer(map[string]any{"sub": nil}), 401, "unauthenticated"},
+		"an empty person":         {bearer(map[string]any{"sub": ""}), 401, "unauthenticated"},
+		"no role":                 {bearer(map[string]any{"roles": nil}), 403, "role-missing"},
+		"other role":              {bearer(map[string]any{"roles": []string{"administrator", "User"}}), 403, "role-missing"},
+		"roles as an object":      {bearer(map[string]any{"roles": map[string]any{"Administrator": true}}), 403, "role-missing"},
+		"roles as a number":       {bearer(map[string]any{"roles": 7}), 403, "role-missing"},
+		"role as one text":        {bearer(map[string]any{"roles": "Administrator"}), 200, ""},
+		"scheme in lower case":    {"bearer " + s.provider.token(t, nil), 200, ""},
+	}
+	for name, test := range tests {
+		sent := get("/domains")
+		sent.header = map[string]string{"Authorization": test.authorization, "X-Forwarded-For": "192.0.2.7"}
+		got := s.settings.send(t, sent)
+		expect(t, name, got, test.status, test.problem)
+		equal(t, name+", challenge", got.header.Get("WWW-Authenticate") != "", test.status == http.StatusUnauthorized)
+	}
+	sent := put("/domains/a.example", goodBody, "If-None-Match", "*")
+	expect(t, "change without a token", s.settings.send(t, sent), http.StatusUnauthorized, "unauthenticated")
+	sent.header["Authorization"] = bearer(map[string]any{"roles": nil})
+	expect(t, "change without the role", s.settings.send(t, sent), http.StatusForbidden, "role-missing")
+	equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 0)
+
+	log := s.log.String()
+	equal(t, "refusals in the log", strings.Count(log, `"msg":"requestRefused"`), 17)
+	equal(t, "refusals without a person", strings.Count(log, `"reason":"the token names no person: the claim sub is absent or empty"`), 2)
+	wrongClaim := `"reason":"the claim with the roles is not text or a list of texts","account":"7","caller":"admin-ui"`
+	equal(t, "refusals because of the type of the claim", strings.Count(log, wrongClaim), 2)
+	for _, text := range []string{`"sourceAddress":"192.0.2.7"`, `"account":"7","caller":"admin-ui"`} {
+		if !strings.Contains(log, text) {
+			t.Errorf("the log does not have %s", text)
+		}
+	}
+	if strings.Contains(log, "eyJ") {
+		t.Error("the log has a token")
+	}
+}
+
+func TestProviderIsAway(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.away.Store(true)
+	expect(t, "before the first contact", s.as(t, get("/domains")), http.StatusServiceUnavailable, "unavailable")
+	s.provider.away.Store(false)
+	expect(t, "the provider is back", s.as(t, get("/domains")), http.StatusOK, "")
+	s.provider.away.Store(true)
+	expect(t, "known keys", s.as(t, get("/domains")), http.StatusOK, "")
+}
+
+// events gives the text of each log entry to a test that waits for one.
+type events chan string
+
+func (e events) Write(line []byte) (int, error) {
+	var entry struct {
+		Text string `json:"msg"`
+	}
+	err := json.Unmarshal(line, &entry)
+	e <- entry.Text
+	return len(line), err
+}
+
+func (e events) wait(t *testing.T, want string) {
+	t.Helper()
+	limit := time.After(10 * time.Second)
+	for {
+		select {
+		case got := <-e:
+			if got == want {
+				return
+			}
+		case <-limit:
+			t.Fatalf("the log has no entry %q", want)
+		}
+	}
+}
+
+// start plays the start of the service, and gives its log. The end of the test stops the service.
+func (s *system) start(t *testing.T) events {
+	t.Helper()
+	log := make(events, 100)
+	// The context of the test ends before its cleanup.
+	ctx, stop := context.WithCancel(context.WithoutCancel(t.Context()))
+	ended := make(chan error, 1)
+	go func() { ended <- s.tokens.Load(ctx, platform.NewLogger(log, "test", slog.LevelInfo)) }()
+	t.Cleanup(func() {
+		// The service stops when one of its tasks ends.
+		select {
+		case err := <-ended:
+			t.Errorf("the task ended before the service: %v", err)
+		default:
+			stop()
+			noError(t, <-ended)
+		}
+	})
+	return log
+}
+
+// A restart of the service must not end the work in an open session.
+func TestProviderGoesAwayBeforeTheFirstRequest(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.start(t).wait(t, "keys of the identity provider loaded")
+	s.provider.away.Store(true)
+	expect(t, "first request", s.as(t, get("/domains")), http.StatusOK, "")
+}
+
+func TestProviderIsAwayAtTheStart(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.away.Store(true)
+	log := s.start(t)
+	log.wait(t, "the keys of the identity provider are absent, so each token gets 503")
+	s.provider.away.Store(false)
+	log.wait(t, "keys of the identity provider loaded")
+	s.provider.away.Store(true)
+	expect(t, "first request", s.as(t, get("/domains")), http.StatusOK, "")
+}
+
+// The provider can start after this service. Its tries until then must not delay the first request after the return.
+func TestTheTriesAtTheStartDoNotStopARequest(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.away.Store(true)
+	_ = s.start(t)
+	// Five failures in a row open a circuit breaker.
+	for end := time.Now().Add(20 * time.Second); s.provider.calls.Load() < 5; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the service does not try again")
+		}
+	}
+	// The request must not share the end of the fifth try.
+	time.Sleep(100 * time.Millisecond)
+	s.provider.away.Store(false)
+	expect(t, "first request", s.as(t, get("/domains")), http.StatusOK, "")
+}
+
+// The provider takes each connection and does not answer. The time limit of one call is 5 seconds.
+func TestAllRequestsShareOneAttempt(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.silent.Store(true)
+	sent := get("/domains")
+	sent.header = map[string]string{"Authorization": "Bearer " + s.provider.token(t, nil)}
+	began := time.Now()
+	var requests sync.WaitGroup
+	for range 12 {
+		requests.Go(func() {
+			expect(t, "no answer", s.settings.send(t, sent), http.StatusServiceUnavailable, "unavailable")
+		})
+	}
+	requests.Wait()
+	if duration := time.Since(began); duration > 8*time.Second {
+		t.Errorf("the requests took %s", duration)
+	}
+	equal(t, "calls of the provider", s.provider.calls.Load(), int32(1))
+}
+
+// A caller that goes away does not end the attempt for the other ones.
+func TestACallerThatGoesAwayDoesNotWait(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.silent.Store(true)
+	ctx, leave := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer leave()
+	request := httptest.NewRequestWithContext(ctx, http.MethodGet, "/domains", http.NoBody)
+	request.Header.Set("Authorization", "Bearer "+s.provider.token(t, nil))
+	began := time.Now()
+	s.settings.read.ServeHTTP(httptest.NewRecorder(), request)
+	if duration := time.Since(began); duration > 3*time.Second {
+		t.Errorf("the request took %s", duration)
+	}
+}
+
+// A valid token needs no call of the provider. So the first wrong token after a fault must not get the answer for this fault.
+func TestAWrongTokenAfterAFaultOfTheProvider(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	expect(t, "first contact", s.as(t, get("/domains")), http.StatusOK, "")
+	other, err := rsa.GenerateKey(rand.Reader, 2048)
+	noError(t, err)
+	unknownKey := sign(t, jose.RS256, other, s.provider.claims(nil))
+	wrong := map[string]string{"no token": "abc", "other audience": s.provider.token(t, map[string]any{"aud": "admin-ui"})}
+	ask := func(what, token string, status int, problem string) {
+		t.Helper()
+		sent := get("/domains")
+		sent.header = map[string]string{"Authorization": "Bearer " + token}
+		expect(t, what, s.settings.send(t, sent), status, problem)
+	}
+	refusals := func() int { return strings.Count(s.log.String(), `"msg":"requestRefused"`) }
+
+	s.provider.away.Store(true)
+	ask("unknown key, the provider is away", unknownKey, http.StatusServiceUnavailable, "unavailable")
+	equal(t, "refusals after the fault", refusals(), 0)
+	for what, token := range wrong {
+		ask(what+", the provider is away", token, http.StatusUnauthorized, "unauthenticated")
+	}
+	ask("unknown key again, the provider is away", unknownKey, http.StatusServiceUnavailable, "unavailable")
+	s.provider.away.Store(false)
+	for what, token := range wrong {
+		ask(what+", the provider is back", token, http.StatusUnauthorized, "unauthenticated")
+	}
+	equal(t, "refusals", refusals(), 2*len(wrong))
+	ask("unknown key, the provider is back", unknownKey, http.StatusUnauthorized, "unauthenticated")
+}
+
+func TestCallsOfTheProviderCarryTheTrace(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	const first, second = "0af7651916cd43dd8448eb211c80319c", "4bf92f3577b34da6a3ce929d0e0e4736"
+	sent := get("/domains")
+	sent.header = map[string]string{"Traceparent": "00-" + first + "-b7ad6b7169203331-01", "Tracestate": "a=1,b=2"}
+	expect(t, "first request", s.as(t, sent), http.StatusOK, "")
+	id, state := s.provider.trace(t, "/.well-known/openid-configuration")
+	equal(t, "trace of the settings of the provider", id+" "+state, first+" a=1,b=2")
+
+	// An unknown key makes the library load the keys again. It must not use the trace of the first request.
+	other, err := rsa.GenerateKey(rand.Reader, 2048)
+	noError(t, err)
+	sent.header = map[string]string{
+		"Traceparent":   "00-" + second + "-b7ad6b7169203331-01",
+		"Authorization": "Bearer " + sign(t, jose.RS256, other, s.provider.claims(nil)),
+	}
+	loads := s.provider.calls.Load()
+	expect(t, "unknown key", s.settings.send(t, sent), http.StatusUnauthorized, "unauthenticated")
+	equal(t, "new loads of the keys", s.provider.calls.Load()-loads, int32(1))
+	if id, _ := s.provider.trace(t, "/keys"); id == first {
+		t.Error("the keys have the trace of an old request")
+	}
+}
+
+func TestStoreIsAway(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	noError(t, s.database.Drop(t.Context()))
+	for _, sent := range []call{get("/domains"), get("/domains/a.example"), get("/changes/1"), put("/domains/a.example", goodBody, "If-None-Match", "*")} {
+		expect(t, sent.method+" "+sent.path, s.as(t, sent), http.StatusServiceUnavailable, "unavailable")
+	}
+	expect(t, "published list", s.published.send(t, get("/publishedRevisions")), http.StatusServiceUnavailable, "unavailable")
+	equal(t, "entries that name the account", strings.Count(s.log.String(), `"account":"7"`), 4)
+	// The circuit breaker opens, and the answer stays the same.
+	for range 6 {
+		expect(t, "circuit breaker", s.as(t, get("/domains")), http.StatusServiceUnavailable, "unavailable")
+	}
+	if !strings.Contains(s.log.String(), "circuit breaker is open") {
+		t.Error("the circuit breaker did not open")
+	}
+}
+
+func TestPublishedRevisions(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	expect(t, "empty list", s.published.send(t, get("/publishedRevisions")), http.StatusOK, "")
+	stored := s.as(t, put("/domains/a.example", goodBody, "If-None-Match", "*"))
+	number := strings.TrimPrefix(stored.header.Get("Location"), "/changes/")
+	expect(t, "before the publication", s.published.send(t, get("/publishedRevisions/"+number)), http.StatusNotFound, "not-found")
+	_, err := s.worker.Publish(t.Context())
+	noError(t, err)
+
+	list := s.published.send(t, get("/publishedRevisions"))
+	equal(t, "revisions", list.count(t, "revisions"), 1)
+	again := get("/publishedRevisions")
+	again.header = map[string]string{"If-None-Match": list.header.Get("ETag")}
+	expect(t, "unchanged", s.published.send(t, again), http.StatusNotModified, "")
+	revision := s.published.send(t, get("/publishedRevisions/"+number))
+	expect(t, "revision", revision, http.StatusOK, "")
+	equal(t, "domains", revision.count(t, "domains"), 1)
+	expect(t, "no number", s.published.send(t, get("/publishedRevisions/x")), http.StatusNotFound, "not-found")
+}
+
+// Without the circuit breaker, each request waits for the time limit of a provider that does not answer.
+func TestTheCircuitBreakerOpens(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.away.Store(true)
+	for range 10 {
+		expect(t, "no answer", s.as(t, get("/domains")), http.StatusServiceUnavailable, "unavailable")
+	}
+	equal(t, "calls of the provider", s.provider.calls.Load(), int32(5))
+	s.provider.away.Store(false)
+	expect(t, "open circuit breaker", s.as(t, get("/domains")), http.StatusServiceUnavailable, "unavailable")
+	equal(t, "calls while the circuit breaker is open", s.provider.calls.Load(), int32(5))
+	equal(t, "refusals in the log", strings.Count(s.log.String(), `"msg":"requestRefused"`), 0)
+}

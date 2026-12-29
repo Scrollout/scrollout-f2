@@ -1,0 +1,291 @@
+package store_test
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"sync"
+	"testing"
+
+	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
+	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
+	"github.com/Scrollout/scrollout-f2/config-api/internal/store/storetest"
+)
+
+// system has one store for each service, each with its own login.
+type system struct {
+	reader, writer, worker *store.Store
+}
+
+func newSystem(t *testing.T) system {
+	t.Helper()
+	database := storetest.New(t)
+	return system{database.Open(t, storetest.Reader), database.Open(t, storetest.Writer), database.Open(t, storetest.Worker)}
+}
+
+func request(t *testing.T, name, hop string, level int, expected domain.RevisionNumber) store.SaveRequest {
+	t.Helper()
+	domainName, nameErr := domain.ParseDomainName(name)
+	nextHop, hopErr := domain.ParseNextHop(hop, domain.Gateway{})
+	spamLevel, levelErr := domain.ParseSpamLevel(level)
+	if err := errors.Join(nameErr, hopErr, levelErr); err != nil {
+		t.Fatal(err)
+	}
+	return store.SaveRequest{
+		Actor:    store.Actor{Issuer: "https://login.example", Subject: "7", Name: "A Person"},
+		Domain:   domain.Domain{Name: domainName, NextHop: nextHop, SpamLevel: spamLevel},
+		Expected: expected,
+	}
+}
+
+func noError(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func equal(t *testing.T, what string, got, want any) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%s = %+v, want %+v", what, got, want)
+	}
+}
+
+func numbers(changes ...store.Change) []domain.RevisionNumber {
+	list := []domain.RevisionNumber{}
+	for i := range changes {
+		list = append(list, changes[i].Revision)
+	}
+	return list
+}
+
+func (s system) list(t *testing.T) store.PublishedList {
+	t.Helper()
+	list, err := s.reader.PublishedList(t.Context())
+	noError(t, err)
+	return list
+}
+
+func (s system) save(t *testing.T, name, hop string, expected domain.RevisionNumber) store.Change {
+	t.Helper()
+	change, err := s.writer.Save(t.Context(), request(t, name, hop, 5, expected))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return change
+}
+
+func (s system) publish(t *testing.T) {
+	t.Helper()
+	if _, err := s.worker.Publish(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (s system) answer(t *testing.T, answer store.Answer) store.Results {
+	t.Helper()
+	results, err := s.worker.StoreAnswer(t.Context(), answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return results
+}
+
+func (s system) result(t *testing.T, change store.Change) string {
+	t.Helper()
+	found, err := s.reader.Change(t.Context(), change.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(found.Result) + found.Reason
+}
+
+func (s system) hop(t *testing.T, change store.Change) string {
+	t.Helper()
+	found, _, err := s.reader.Domain(t.Context(), change.Domain)
+	if errors.Is(err, store.ErrNotFound) {
+		return "absent"
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found.NextHop.String()
+}
+
+func TestSaveStoresTheCompleteRecord(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	added := s.save(t, "a.example", "h1.example", 0)
+	changed := s.save(t, "a.example", "[2001:db8::1]:26", added.Revision)
+	if changed.Revision <= added.Revision {
+		t.Errorf("%d comes after %d", changed.Revision, added.Revision)
+	}
+	equal(t, "old values of a new domain", added.Old, (*store.Values)(nil))
+
+	want := store.Change{
+		Revision:  changed.Revision,
+		ChangedAt: changed.ChangedAt,
+		Actor:     store.Actor{Issuer: "https://login.example", Subject: "7", Name: "A Person"},
+		Domain:    added.Domain,
+		Action:    store.ActionChange,
+		Old:       &added.New,
+		New:       changed.New,
+		Result:    domain.Waiting,
+	}
+	equal(t, "answer to the save", changed, want)
+	found, err := s.reader.Change(t.Context(), changed.Revision)
+	noError(t, err)
+	equal(t, "stored change", found, want)
+	if _, err = s.reader.Change(t.Context(), 1); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("an absent change gives %v", err)
+	}
+}
+
+// One old value must not make the complete revision unreadable.
+func TestAStoredNumberStaysReadable(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	old := s.save(t, "a.example", "0x7f000001", 0)
+	other := s.save(t, "b.example", "h1.example", 0)
+	equal(t, "old value", s.hop(t, old), "0x7f000001")
+	equal(t, "other domain", s.hop(t, other), "h1.example")
+	corrected := s.save(t, "a.example", "h2.example", old.Revision)
+	equal(t, "corrected value", s.hop(t, corrected), "h2.example")
+	equal(t, "old value of the change", corrected.Old.NextHop.String(), "0x7f000001")
+}
+
+func TestSaveChecksThePrecondition(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	first := s.save(t, "a.example", "h1", 0)
+	_ = s.save(t, "b.example", "h1", 0)
+	tests := map[string]struct {
+		request store.SaveRequest
+		want    error
+	}{
+		"add an existing domain":   {request(t, "a.example", "h2", 5, 0), store.ErrDomainExists},
+		"change an absent domain":  {request(t, "c.example", "h2", 5, first.Revision), store.ErrNotFound},
+		"change with an old tag":   {request(t, "a.example", "h2", 5, first.Revision-1), store.ErrDomainChanged},
+		"change with the last tag": {request(t, "a.example", "h2", 5, first.Revision), nil},
+	}
+	for name, test := range tests {
+		if _, err := s.writer.Save(t.Context(), test.request); !errors.Is(err, test.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	changes, err := s.reader.Changes(t.Context(), first.Domain, 1<<62, 10)
+	noError(t, err)
+	if len(changes) != 2 {
+		t.Fatalf("a refused change is stored: %v", changes)
+	}
+	older, err := s.reader.Changes(t.Context(), first.Domain, changes[0].Revision, 10)
+	noError(t, err)
+	equal(t, "older changes", numbers(older...), numbers(first))
+}
+
+func TestParallelChangesLoseNothing(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	first := s.save(t, "a.example", "h0", 0)
+	const people = 20
+	added, changed := make([]error, people), make([]error, people)
+	var group sync.WaitGroup
+	for i := range people {
+		add := request(t, fmt.Sprintf("d%02d.example", i), "h1", 5, 0)
+		change := request(t, "a.example", fmt.Sprintf("h%d", i), 5, first.Revision)
+		group.Go(func() { _, added[i] = s.writer.Save(t.Context(), add) })
+		group.Go(func() { _, changed[i] = s.writer.Save(t.Context(), change) })
+	}
+	group.Wait()
+	noError(t, errors.Join(added...))
+	refused := 0
+	for _, err := range changed {
+		if errors.Is(err, store.ErrDomainChanged) {
+			refused++
+		}
+	}
+	equal(t, "refused changes of the same domain", refused, people-1)
+	domains, err := s.reader.Domains(t.Context())
+	noError(t, err)
+	equal(t, "number of domains", len(domains), people+1)
+}
+
+func TestFailureNeedsTheConfirmation(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	first := s.save(t, "a.example", "h1", 0)
+	s.publish(t)
+	equal(t, "results", s.answer(t, store.Answer{Used: first.Revision}).Applied, numbers(first))
+	refused := s.save(t, "a.example", "h2", first.Revision)
+	built := s.save(t, "b.example", "h1", 0)
+	s.publish(t)
+
+	refusal := map[domain.RevisionNumber]string{refused.Revision: "cannotStoreRevision"}
+	_ = s.answer(t, store.Answer{Used: first.Revision, Refused: refusal})
+	equal(t, "result before the confirmation", s.result(t, refused), "waiting")
+	equal(t, "values before the confirmation", s.hop(t, refused), "h2")
+	equal(t, "list", s.list(t), store.PublishedList{
+		Current:       built.Revision,
+		NewestApplied: first.Revision,
+		Revisions:     numbers(first, refused, built),
+		Refused:       numbers(refused, built),
+	})
+
+	// Also a server that uses the refused revision for a short time does not make it applied.
+	_ = s.answer(t, store.Answer{Used: built.Revision, Removed: numbers(refused)})
+	equal(t, "result after the confirmation", s.result(t, refused), "failedcannotStoreRevision")
+	equal(t, "result of a revision that is not yet removed", s.result(t, built), "waiting")
+	_ = s.answer(t, store.Answer{Used: first.Revision, Removed: numbers(refused, built)})
+	equal(t, "result of the later revision", s.result(t, built), "failedbaseRefused")
+	equal(t, "values in use", s.hop(t, refused), "h1")
+	equal(t, "domain of a failed addition", s.hop(t, built), "absent")
+
+	// The tag is the last change that did not fail, so the person can save again.
+	again := s.save(t, "a.example", "h3", first.Revision)
+	s.publish(t)
+	_ = s.answer(t, store.Answer{Used: again.Revision})
+	equal(t, "result of the next change", s.result(t, again), "applied")
+}
+
+func TestLaterPublicationOfARefusedBase(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	first := s.save(t, "a.example", "h1", 0)
+	s.publish(t)
+	second := s.save(t, "a.example", "h2", first.Revision)
+	third := s.save(t, "a.example", "h3", second.Revision)
+	const reason = "invalidContent"
+	_ = s.answer(t, store.Answer{Refused: map[domain.RevisionNumber]string{first.Revision: reason, second.Revision: reason}})
+	equal(t, "refused before the publication", s.list(t).Refused, numbers(first))
+	s.publish(t)
+	_ = s.answer(t, store.Answer{})
+
+	answer := store.Answer{Used: third.Revision, Removed: numbers(first, second, third)}
+	equal(t, "results", s.answer(t, answer), store.Results{Applied: numbers(), Failed: numbers(first, second, third)})
+	equal(t, "results of the same answer", s.answer(t, answer), store.Results{Applied: numbers(), Failed: numbers()})
+}
+
+func TestPublishedRevisions(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	equal(t, "empty list", s.list(t), store.PublishedList{Revisions: numbers(), Refused: numbers()})
+	first := s.save(t, "a.example", "h1:26", 0)
+	if _, err := s.reader.PublishedRevision(t.Context(), first.Revision); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("a revision is readable before its publication: %v", err)
+	}
+	s.publish(t)
+	second := s.save(t, "b.example", "192.0.2.1", 0)
+	s.publish(t)
+	published, err := s.reader.PublishedRevision(t.Context(), second.Revision)
+	noError(t, err)
+	equal(t, "base", published.Base, first.Revision)
+	var got, want any
+	text := `[{"domain":"a.example","nextHop":{"host":"h1","port":26},"spamLevel":5},{"domain":"b.example","nextHop":{"host":"192.0.2.1","port":25},"spamLevel":5}]`
+	noError(t, errors.Join(json.Unmarshal(published.Domains, &got), json.Unmarshal([]byte(text), &want)))
+	equal(t, "domains", got, want)
+	waiting, err := s.worker.Waiting(t.Context())
+	noError(t, err)
+	equal(t, "waiting", waiting, numbers(first, second))
+}

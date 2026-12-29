@@ -1,0 +1,124 @@
+{{- $labels := include "f2.labels" . }}
+{{- $image := required "Set images.admin-ui" (index .Values.images "admin-ui") }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: admin-ui
+  labels: {{- $labels | nindent 4 }}
+automountServiceAccountToken: false
+---
+# The job runs before an upgrade creates new objects. So its account is a hook too, one step earlier.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: admin-ui-migrate
+  labels: {{- $labels | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,pre-upgrade
+    helm.sh/hook-weight: "-1"
+    helm.sh/hook-delete-policy: before-hook-creation
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: admin-ui
+  labels: {{- $labels | nindent 4 }}
+spec:
+  replicas: 1
+  selector: {{- include "f2.pods" "admin-ui" | nindent 4 }}
+  template:
+    metadata:
+      labels:
+        app: admin-ui
+        {{- $labels | nindent 8 }}
+      {{- with include "f2.trustAnnotations" . }}{{ . | nindent 6 }}{{ end }}
+    spec:
+      serviceAccountName: admin-ui
+      automountServiceAccountToken: false
+      securityContext: {{- include "f2.podSecurity" . | nindent 8 }}
+      # It uses the settings API like each other program: through the admin proxy, with the token of the person.
+      hostAliases: {{- include "f2.adminHosts" . | nindent 8 }}
+      containers:
+        - name: admin-ui
+          image: {{ $image }}
+          env:
+            {{- include "f2.databaseEnvironment" (dict "context" . "role" "admin-ui" "database" "admin_ui") | nindent 12 }}
+            - { name: F2_ISSUER, value: {{ include "f2.issuer" . | quote }} }
+            - { name: F2_CLIENT_ID, value: {{ .Values.identityProvider.clientId | quote }} }
+            - { name: F2_SCOPES, value: {{ .Values.identityProvider.scopes | quote }} }
+            - { name: F2_PUBLIC_ADDRESS, value: "https://{{ .Values.hosts.admin }}" }
+            - { name: F2_SETTINGS_API, value: "https://{{ .Values.hosts.api }}" }
+            - { name: F2_CLIENT_SECRET_FILE, value: /secrets/client-secret }
+            - { name: F2_SESSION_KEY_FILE, value: /secrets/session-key }
+            - { name: SSL_CERT_DIR, value: /trust }
+          {{- include "f2.probes" . | nindent 10 }}
+          securityContext: {{- include "f2.containerSecurity" . | nindent 12 }}
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - { name: database-certificate, mountPath: /certificates, readOnly: true }
+            - { name: trusted-certificates, mountPath: /trust, readOnly: true }
+            - { name: secrets, mountPath: /secrets, readOnly: true }
+      volumes:
+        - {{- include "f2.databaseCertificate" (dict "role" "admin-ui" "group" 65532) | nindent 10 }}
+        - {{- include "f2.trustedCertificates" . | nindent 10 }}
+        - name: secrets
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret: { name: admin-ui-client, items: [{ key: secret, path: client-secret }] }
+              - secret: { name: admin-ui-session-key, items: [{ key: key, path: session-key }] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: admin-ui
+  labels: {{- $labels | nindent 4 }}
+spec:
+  selector: { app: admin-ui }
+  ports: [{ name: http, port: 8080 }]
+---
+{{- $wrongPaths := dict "answer" "wrong-path" "path" (include "f2.wrongPath" .) }}
+{{- $rules := list $wrongPaths (dict "service" "admin-ui" "port" 8080) }}
+{{ include "f2.adminRoute" (dict "context" . "name" "admin-ui" "host" .Values.hosts.admin "rules" $rules) }}
+---
+{{ include "f2.proxyErrors" (dict "context" . "name" "admin-ui" "format" "page") }}
+---
+# The program itself waits for PostgreSQL, so Kubernetes does not repeat the job.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: admin-ui-migrate
+  labels: {{- $labels | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 0
+  # The same time as in install.sh. So the job also ends if PostgreSQL goes silent.
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app: admin-ui-migrate
+        {{- $labels | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: admin-ui-migrate
+      automountServiceAccountToken: false
+      securityContext: {{- include "f2.podSecurity" . | nindent 8 }}
+      containers:
+        - name: admin-ui-migrate
+          image: {{ $image }}
+          args: [migrate]
+          env: {{- include "f2.databaseEnvironment" (dict "context" . "role" "admin-ui-migrate" "database" "admin_ui") | nindent 12 }}
+          securityContext: {{- include "f2.containerSecurity" . | nindent 12 }}
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 256Mi }
+          volumeMounts: [{ name: database-certificate, mountPath: /certificates, readOnly: true }]
+      volumes:
+        - {{- include "f2.databaseCertificate" (dict "role" "admin-ui-migrate" "group" 65532) | nindent 10 }}

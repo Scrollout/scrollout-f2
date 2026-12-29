@@ -1,0 +1,4 @@
+crds:
+  enabled: true
+# Only the policies of approver-policy decide who gets a certificate.
+disableAutoApproval: true

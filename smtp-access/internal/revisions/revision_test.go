@@ -1,0 +1,59 @@
+package revisions
+
+import (
+	"net/netip"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// Each accepted revision is safe for all later steps: they do not check it again.
+func FuzzDecode(f *testing.F) {
+	const good = `{"formatVersion":1,"revision":7,"baseRevision":6,"domains":[` +
+		`{"domain":"a.example","nextHop":{"host":"mail.a.example","port":25},"spamLevel":5},` +
+		`{"domain":"b.example","nextHop":{"host":"2001:db8::1","port":2525},"spamLevel":10}]}`
+	f.Add(int64(7), []byte(good))
+	f.Add(int64(8), []byte(good))
+	f.Add(int64(1), []byte(`{"formatVersion":1,"revision":1,"baseRevision":0,"domains":[]}`))
+	for _, wrong := range [][2]string{
+		{`"a.example"`, `"a.example\n"`}, {`"a.example"`, `"a..example"`}, {"mail.a.example", "mail a.example"}, {"2525", "70000"}, {"10}", "11}"},
+		{`"baseRevision":6`, `"baseRevision":7`}, {`"baseRevision":6`, `"baseRevision":-1`},
+	} {
+		f.Add(int64(7), []byte(strings.Replace(good, wrong[0], wrong[1], 1)))
+	}
+	f.Add(int64(7), []byte(`{"formatVersion":2}`))
+	f.Add(int64(7), []byte(`null`))
+	f.Fuzz(func(t *testing.T, number int64, body []byte) {
+		got, reason, err := decode(Number(number), body)
+		if err != nil {
+			if got != nil || reason == "" {
+				t.Errorf("a refused revision gives %v and the reason %q", got, reason)
+			}
+			return
+		}
+		if reason != "" || got.Number != Number(number) || got.Base < 0 || got.Base >= got.Number {
+			t.Errorf("asked for revision %d, got %d, built from %d, reason %q", number, got.Number, got.Base, reason)
+		}
+		for name, settings := range got.domains {
+			checkAccepted(t, name, settings)
+		}
+	})
+}
+
+// checkAccepted has its own form of each rule, so a fault in the code does not hide here.
+func checkAccepted(t *testing.T, name string, settings Domain) {
+	t.Helper()
+	_, noAddress := netip.ParseAddr(settings.NextHopHost)
+	if !hostName.MatchString(name) || !strings.Contains(name, ".") || len(name) > 253 {
+		t.Errorf("accepted the domain %q", name)
+	}
+	if noAddress != nil && (!hostName.MatchString(settings.NextHopHost) || len(settings.NextHopHost) > 253) {
+		t.Errorf("accepted the next hop %q", settings.NextHopHost)
+	}
+	if settings.NextHopPort < 1 || settings.NextHopPort > 65535 || !slices.Contains([]int{1, 5, 10}, settings.SpamLevel) {
+		t.Errorf("accepted %+v", settings)
+	}
+}
+
+var hostName = regexp.MustCompile(`^[a-z0-9-]+(\.[a-z0-9-]+)*$`)

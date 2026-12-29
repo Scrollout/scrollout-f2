@@ -1,0 +1,15 @@
+{
+  "name": "f2-contracts",
+  "private": true,
+  "description": "Generates the OpenAPI files of Scrollout F2 from TypeSpec",
+  "scripts": {
+    "format": "tsp format \"*.tsp\"",
+    "build": "tsp compile settings-api.tsp --warn-as-error --option \"@typespec/openapi3.output-file=settings-api.openapi.yaml\" && tsp compile published-revisions.tsp --warn-as-error --option \"@typespec/openapi3.output-file=published-revisions.openapi.yaml\""
+  },
+  "devDependencies": {
+    "@typespec/compiler": "1.19.0",
+    "@typespec/http": "1.19.0",
+    "@typespec/openapi": "1.19.0",
+    "@typespec/openapi3": "1.19.0"
+  }
+}

@@ -1,8 +1,52 @@
 # Scrollout F2
 
-Scrollout F2 is an email gateway.
+> **For test systems only.** This version has no malware scan and no sender authentication. Do not use it to protect real mailboxes.
 
-There is no release yet.
+Scrollout F2 is an email gateway. There is no release yet.
+
+## Needs
+
+- Linux with Docker, Docker Compose and `make`.
+- All other tools run in containers with fixed versions.
+
+## Commands
+
+| Command | Effect |
+|---|---|
+| `make start` | Builds and starts the complete system on this machine. `LAN_ADDRESS=<address of this machine>` lets browsers on other computers reach it. |
+| `make stop` | Stops the system and keeps all data |
+| `make remove` | Stops the system and deletes all data. It asks first. |
+| `make check` | Runs static analysis, contract checks and the fast tests |
+| `make test` | Runs only the Go tests, without the other checks |
+| `make acceptance` | Runs all acceptance tests. `PART=<name>` runs one part, `PART="<name> <name>"` several. |
+| `make filter-check` | Sends about 7,600 normal and hostile messages to the filter and compares each reply. `STEP=40` takes only each 40th message of the public collections. |
+| `make send TO=<address> MESSAGE=<name>` | Sends one test message: `clean`, `low`, `high` or `gtube` |
+
+`make test`, `make acceptance` and `make filter-check` can run only the relevant tests. Give a regular expression for their names:
+
+| Command | Runs |
+|---|---|
+| `make test TEST=CircuitBreaker` | The Go tests with this name, and only in their modules |
+| `make acceptance TEST=FR-058` | The acceptance tests of one requirement |
+| `make filter-check TEST="^hostile/"` | Only the hostile messages |
+
+Each other check also runs alone, e.g. `make check-chart`.
+
+## Directories
+
+| Directory | Content |
+|---|---|
+| `contracts/` | HTTP contracts: TypeSpec sources and the OpenAPI files made from them |
+| `config-api/` | Settings API and the worker that applies changes |
+| `smtp-access/` | Answers the mail server and the filter with the settings in use |
+| `admin-ui/` | Web pages for the administrator |
+| `mta-in/` | Mail server (Postfix) |
+| `content-filter/` | Filter (Rspamd) |
+| `keycloak/` | Realm and login pages of the optional identity provider |
+| `log-filter/` | Removes times in a wrong format from the logs of some platform programs |
+| `deploy/` | Helm chart, platform versions and the local test system |
+| `tools/` | Fixed versions of the Go tools, the checks, and an own checker for ignored values |
+| `tests/acceptance/` | Tests of the complete system |
 
 ## License
 

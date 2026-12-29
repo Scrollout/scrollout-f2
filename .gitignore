@@ -1,0 +1,12 @@
+# Packages and build results
+node_modules/
+/bin/
+/.cache/
+coverage/
+test-results/
+playwright-report/
+# Local files
+.env*
+*.key
+*.log
+.DS_Store

@@ -1,0 +1,9 @@
+From: Sender <sender@outside.example>
+To: <{{recipient}}>
+To: <{{recipient}}>
+Subject: high {{id}}
+Subject: high {{id}}
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Hello, the meeting starts at ten.

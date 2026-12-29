@@ -1,0 +1,76 @@
+# Postfix for incoming mail. It accepts a message only after smtp-access and content-filter have checked it.
+# start.sh adds myhostname. See postconf(5) for each parameter.
+compatibility_level = 3.11
+maillog_file = /dev/stdout
+smtpd_banner = $myhostname ESMTP
+
+# --- Only hosted domains. This server has no mailboxes and trusts no network. ---
+mydestination =
+mynetworks =
+local_recipient_maps =
+alias_maps =
+alias_database =
+relay_recipient_maps =
+relay_domains = socketmap:inet:smtp-access:10032:domains
+# By default, a subdomain of a hosted domain also counts as hosted.
+parent_domain_matches_subdomains =
+smtputf8_enable = no
+disable_vrfy_command = yes
+# A final reply for `postmaster` without a domain, for a local part that breaks RFC 5321, and for ETRN.
+smtpd_command_filter = regexp:/etc/postfix/commands
+# No report about a success: it would go to the envelope sender, which can be forged. No mail for a pickup.
+smtpd_discard_ehlo_keywords = dsn, etrn
+# RFC 5321 allows an address that starts with "-". No program here gets an address as an argument.
+allow_min_user = yes
+# By default, Postfix accepts mail to this address before all restrictions. This server makes no address checks.
+address_verify_sender =
+
+# --- smtp-access: first the policy, so an absent smtp-access gives 451 and never 550. ---
+smtpd_relay_restrictions = check_policy_service inet:smtp-access:10031, reject_unauth_destination
+smtpd_policy_service_timeout = 3s
+# With one try, Postfix keeps a broken connection until the session ends. Only the second try opens a new one.
+smtpd_policy_service_try_limit = 2
+smtpd_policy_service_default_action = 451 4.3.0 Service unavailable - try again later
+relay_domains_reject_code = 550
+
+# --- content-filter. Each inner time limit is shorter than the outer one. ---
+smtpd_milters = inet:content-filter:11332
+# Without an answer, the sender gets 421 and connects again. With "tempfail", an open session gets 451 until its end.
+milter_default_action = shutdown
+milter_connect_timeout = 3s
+milter_command_timeout = 5s
+milter_content_timeout = 40s
+smtpd_reject_filter_maps = regexp:/etc/postfix/reply-codes
+message_size_limit = 26214400
+
+# --- Next hops ---
+transport_maps = socketmap:inet:smtp-access:10032:nexthops
+# Without a next hop, mail waits. By default, Postfix would look for an MX.
+# The second line is for a domain that left the settings while its mail waits. Only a bounce gets another way, see "cleanup-bounce" in master.cf.
+relay_transport = retry:4.3.0 The next hop is not known now
+default_transport = retry:4.3.0 The next hop is not known now
+
+# --- Mail that waits. Tries for 5 days (RFC 5321, section 4.5.4.1), then a bounce to the sender. ---
+queue_run_delay = 300s
+minimal_backoff_time = 300s
+maximal_backoff_time = 4000s
+maximal_queue_lifetime = 5d
+# A bounce that nobody takes. It has no sender address, so it ends without a further bounce.
+bounce_queue_lifetime = 5d
+
+# --- TLS 1.2 and 1.3 ---
+smtpd_tls_security_level = may
+smtpd_tls_chain_files = /certificates/tls.key, /certificates/tls.crt
+smtpd_tls_protocols = >=TLSv1.2
+smtpd_tls_mandatory_protocols = >=TLSv1.2
+smtpd_tls_loglevel = 1
+# For bounces. The transport "relay" in master.cf requires encryption.
+smtp_tls_security_level = may
+smtp_tls_protocols = >=TLSv1.2
+smtp_tls_mandatory_protocols = >=TLSv1.2
+smtp_tls_loglevel = 1
+# By default, a sender can switch off the encryption to a next hop with the header "TLS-Required: no" (RFC 8689).
+tls_required_enable = no
+
+# No person reads a local mailbox. The log has all faults.
+notify_classes =

@@ -1,0 +1,30 @@
+{{define "content"}}
+    <h1>{{t .Title}}</h1>
+    <p><a class="button" href="/domains/new">{{t "list.add"}}</a></p>
+    {{- if .Body}}
+    {{- /* A narrow screen shows the rows as blocks. The roles then keep the table for screen readers. */}}
+    <table class="table" role="table">
+      <caption>{{t "list.caption"}}</caption>
+      <thead role="rowgroup">
+        <tr role="row">
+          <th scope="col" role="columnheader">{{t "field.domain"}}</th>
+          <th scope="col" role="columnheader">{{t "field.nextHop"}}</th>
+          <th scope="col" role="columnheader">{{t "field.spamLevel"}}</th>
+          <th scope="col" role="columnheader">{{t "list.result"}}</th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        {{- range .Body}}
+        <tr role="row">
+          <th scope="row" role="rowheader"><a href="{{.Address}}">{{.Domain}}</a></th>
+          <td role="cell"><span class="cell-label">{{t "field.nextHop"}}</span> {{.NextHop}}</td>
+          <td role="cell"><span class="cell-label">{{t "field.spamLevel"}}</span> {{.SpamLevel}}</td>
+          <td role="cell"><span class="cell-label">{{t "list.result"}}</span> {{template "result" .Result}}</td>
+        </tr>
+        {{- end}}
+      </tbody>
+    </table>
+    {{- else}}
+    <p>{{t "list.empty"}}</p>
+    {{- end}}
+{{end}}

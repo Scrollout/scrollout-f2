@@ -1,0 +1,24 @@
+{
+  "$schema": "./tests/acceptance/node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "import", "promise", "node"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error",
+    "perf": "error",
+    "pedantic": "error"
+  },
+  "rules": {
+    // Constitution of the project: at most 10 for each function. The default is 20.
+    "complexity": ["error", { "max": 10 }],
+    // The default forbids "return await", and "require-await" then refuses the same function.
+    "typescript/return-await": ["error", "always"],
+    // Playwright gives each test a changeable object, e.g. `page`. No test can meet this rule.
+    "typescript/prefer-readonly-parameter-types": "off"
+  },
+  "options": {
+    "typeAware": true,
+    "denyWarnings": true,
+    "reportUnusedDisableDirectives": "error"
+  },
+  "ignorePatterns": ["**/node_modules/**", ".cache/**"]
+}
