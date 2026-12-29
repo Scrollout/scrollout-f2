@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs in the test runner: run.sh [<part>].
+# Runs in the test runner: run.sh [<part> ...].
 set -euo pipefail
 cd /tests
 
@@ -23,13 +23,11 @@ certutil -d "sql:${HOME}/.pki/nssdb" -N --empty-password
 certutil -d "sql:${HOME}/.pki/nssdb" -A -t C,, -n f2-test-ca -i "${NODE_EXTRA_CA_CERTS}"
 
 # Only the part "networks" needs no account.
-if [[ ${1:-} != networks ]]; then node lib/check-temporary-account.ts; fi
+if [[ $* != networks ]]; then node lib/check-temporary-account.ts; fi
 
-if (($# > 0)); then
-  npx playwright test --project="$1" --no-deps
-else
-  # The part "logs" checks what all other parts of this run leave.
+# In a run with several parts, the part "logs" checks what the others leave.
+if (($# != 1)); then
   rm -f /tmp/f2-used-secrets
   docker exec f2-node-1 rm -rf /var/log/f2-kept
-  npx playwright test
 fi
+F2_PARTS="$*" npx playwright test

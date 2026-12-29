@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs all acceptance tests, or one part: acceptance.sh [<part>]. It starts the local system first, if it does not run.
+# Runs all acceptance tests, or only some parts: acceptance.sh [<part> ...]. It starts the local system first, if it does not run.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)

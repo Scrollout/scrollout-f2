@@ -23,10 +23,10 @@ COMPOSE := docker compose --file deploy/local/compose.yaml
 FIND := find . \( -name node_modules -o -name .cache \) -prune -o
 
 .PHONY: help start stop remove acceptance send check contracts \
-	check-all check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-tools $(GO_MODULES:%=check-go-%)
+	check-all check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts check-tools $(GO_MODULES:%=check-go-%)
 
 help:
-	@echo "Targets: start [LAN_ADDRESS=<address>], stop, remove, check, acceptance [PART=<name>], send TO=<address> MESSAGE=<name>, contracts"
+	@echo "Targets: start [LAN_ADDRESS=<address>], stop, remove, check, acceptance [PART='<name> ...'], send TO=<address> MESSAGE=<name>, contracts"
 
 # ---------- The local system ----------
 
@@ -54,7 +54,7 @@ check: | .cache/go .cache/npm
 	@$(MAKE) --no-print-directory --jobs=4 --keep-going --output-sync=target check-all
 	@echo "All checks passed."
 
-check-all: check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform $(GO_MODULES:%=check-go-%)
+check-all: check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts $(GO_MODULES:%=check-go-%)
 
 .cache/go .cache/npm:
 	@mkdir -p $@
@@ -99,6 +99,9 @@ check-install:
 # It downloads the charts at its first run.
 check-platform:
 	@docker run --rm $(USER_ARGS) -e HOME=/tmp -v $(CURDIR):/src -w /src --entrypoint bash $(HELM_IMAGE) tools/check-platform.sh
+
+check-parts:
+	@tools/check-parts.sh
 
 # Makes the OpenAPI files again after a change of a TypeSpec source.
 contracts: | .cache/npm
