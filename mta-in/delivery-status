@@ -1,3 +1,8 @@
-# Status and text of a failed delivery to a next hop, then the new ones. By default, a name that is not in DNS causes a bounce at once.
-# The text of a refusal by the next hop starts with "host", so it keeps its status.
-/^5\.4\.4 (Host or domain name not found.*)$/ 4.4.4 ${1}
+# Status and text of a failed delivery to a next hop, then the new ones. By default, some faults of DNS and routing cause a bounce at once,
+# e.g. a name that is not in DNS, or a name that leads to this server. Status 5.4.x is for these faults (RFC 3463, section 3.5).
+if /^5\.4\.[0-9]+ /
+# A next hop can also use this status. Only its own refusal is final.
+if !/^[0-9.]+ host [^ ]+ (said|refused to talk to me): /
+/^5(\.4\.[0-9]+ .*)$/ 4${1}
+endif
+endif

@@ -36,6 +36,7 @@ const roleName = "Administrator"
 var (
 	errNoToken          = errors.New("no token")
 	errProviderIsAway   = errors.New("the identity provider does not answer")
+	errNoPerson         = errors.New("the token names no person: the claim sub is absent or empty")
 	errRoleClaimInvalid = errors.New("the claim with the roles is not text or a list of texts")
 )
 
@@ -218,6 +219,10 @@ func (t *Tokens) check(ctx context.Context, header string) (caller, error) {
 }
 
 func (t *Tokens) read(token *oidc.IDToken) (caller, error) {
+	// RFC 9068, section 2.2. The library does not check this claim, and the record of a change needs the person.
+	if token.Subject == "" {
+		return caller{}, errNoPerson
+	}
 	var claims struct {
 		Name     string `json:"name"`
 		UserName string `json:"preferred_username"`

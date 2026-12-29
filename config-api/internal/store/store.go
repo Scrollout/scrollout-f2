@@ -74,10 +74,10 @@ func Open(ctx context.Context, address string) (*Store, error) {
 func (s *Store) Close() { s.pool.Close() }
 
 // transaction runs the function and keeps its writes only if it returns no error.
-func (s *Store) transaction(ctx context.Context, options pgx.TxOptions, work func(*queries.Queries) error) error {
-	return s.ask(func() error {
+func (s *Store) transaction(ctx context.Context, options pgx.TxOptions, work func(context.Context, *queries.Queries) error) error {
+	return s.ask(ctx, func(ctx context.Context) error {
 		return pgx.BeginTxFunc(ctx, s.pool, options, func(tx pgx.Tx) error {
-			return work(s.queries.WithTx(tx))
+			return work(ctx, s.queries.WithTx(tx))
 		})
 	})
 }

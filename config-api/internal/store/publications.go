@@ -34,7 +34,7 @@ type PublishedRevision struct {
 
 // PublishedList reads number and list from one moment.
 func (s *Store) PublishedList(ctx context.Context) (PublishedList, error) {
-	row, err := askFor(s, func() (queries.PublishedListRow, error) { return s.queries.PublishedList(ctx) })
+	row, err := askFor(ctx, s, func(ctx context.Context) (queries.PublishedListRow, error) { return s.queries.PublishedList(ctx) })
 	if err != nil {
 		return PublishedList{}, fmt.Errorf("read the published list: %w", err)
 	}
@@ -48,7 +48,9 @@ func (s *Store) PublishedList(ctx context.Context) (PublishedList, error) {
 
 // PublishedRevision never gives a revision that is not published.
 func (s *Store) PublishedRevision(ctx context.Context, number domain.RevisionNumber) (PublishedRevision, error) {
-	row, err := askFor(s, func() (queries.Revision, error) { return s.queries.PublishedRevision(ctx, int64(number)) })
+	row, err := askFor(ctx, s, func(ctx context.Context) (queries.Revision, error) {
+		return s.queries.PublishedRevision(ctx, int64(number))
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PublishedRevision{}, ErrNotFound
 	}
@@ -61,7 +63,7 @@ func (s *Store) PublishedRevision(ctx context.Context, number domain.RevisionNum
 // Publish makes each new revision available to the mail servers, then raises the current number.
 func (s *Store) Publish(ctx context.Context) (int64, error) {
 	var published int64
-	err := s.transaction(ctx, pgx.TxOptions{}, func(q *queries.Queries) error {
+	err := s.transaction(ctx, pgx.TxOptions{}, func(ctx context.Context, q *queries.Queries) error {
 		var err error
 		if published, err = q.PublishRevisions(ctx); err != nil {
 			return fmt.Errorf("publish: %w", err)
@@ -76,7 +78,7 @@ func (s *Store) Publish(ctx context.Context) (int64, error) {
 
 // Waiting gives the published revisions without a result.
 func (s *Store) Waiting(ctx context.Context) ([]domain.RevisionNumber, error) {
-	numbers, err := askFor(s, func() ([]int64, error) { return s.queries.WaitingRevisions(ctx) })
+	numbers, err := askFor(ctx, s, func(ctx context.Context) ([]int64, error) { return s.queries.WaitingRevisions(ctx) })
 	if err != nil {
 		return nil, fmt.Errorf("read the waiting revisions: %w", err)
 	}
@@ -105,7 +107,7 @@ type Results struct {
 // otherwise its values could be in use again after a restart.
 func (s *Store) StoreAnswer(ctx context.Context, answer Answer) (Results, error) {
 	var results Results
-	err := s.transaction(ctx, pgx.TxOptions{}, func(q *queries.Queries) error {
+	err := s.transaction(ctx, pgx.TxOptions{}, func(ctx context.Context, q *queries.Queries) error {
 		for number, reason := range answer.Refused {
 			if _, err := q.StoreRefusal(ctx, queries.StoreRefusalParams{Reason: reason, RevisionNumber: int64(number)}); err != nil {
 				return fmt.Errorf("store the refusal of %d: %w", number, err)

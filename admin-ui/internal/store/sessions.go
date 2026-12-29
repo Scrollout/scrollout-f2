@@ -27,7 +27,7 @@ type Change struct {
 // AddSession also deletes the expired sessions, and gives their accounts for the log.
 func (s *Store) AddSession(ctx context.Context, session Session) ([]Account, error) {
 	var ended []Account
-	err := s.transaction(ctx, session.ID, func(q *queries.Queries) error {
+	err := s.transaction(ctx, session.ID, func(ctx context.Context, q *queries.Queries) error {
 		rows, err := q.DeleteExpiredSessions(ctx)
 		if err != nil {
 			return err
@@ -52,7 +52,7 @@ func (s *Store) AddSession(ctx context.Context, session Session) ([]Account, err
 // UseSession reads the session, and stores the change that the function gives. After an error, it stores nothing.
 // The function must not wait for another service, because it keeps a connection.
 func (s *Store) UseSession(ctx context.Context, id Hash, use func(Session) (Change, error)) error {
-	return s.transaction(ctx, id, func(q *queries.Queries) error {
+	return s.transaction(ctx, id, func(ctx context.Context, q *queries.Queries) error {
 		found, err := readSession(ctx, q, id)
 		if err != nil {
 			return err
@@ -79,13 +79,13 @@ func (s *Store) RenewSession(ctx context.Context, id Hash, renew func(Session) (
 		return err
 	}
 	// After a commit, this does nothing.
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	defer rollBack(ctx, tx)
 	// The circuit breaker does not see this call, because its time says nothing about PostgreSQL.
 	change, err := renew(found)
 	if err != nil {
 		return err
 	}
-	return s.ask(func() error {
+	return s.ask(ctx, func(ctx context.Context) error {
 		if err := store(ctx, s.queries.WithTx(tx), id, change); err != nil {
 			return err
 		}
@@ -96,18 +96,25 @@ func (s *Store) RenewSession(ctx context.Context, id Hash, renew func(Session) (
 // startRenewal gives a transaction that has the lock of the session. It reads the session after that,
 // so it sees the tokens of the renewal before it.
 func (s *Store) startRenewal(ctx context.Context, id Hash) (tx pgx.Tx, found Session, err error) {
-	err = s.ask(func() error {
+	err = s.ask(ctx, func(ctx context.Context) error {
 		tx, err = s.pool.Begin(ctx)
 		if err != nil {
 			return err
 		}
 		found, err = lockSession(ctx, s.queries.WithTx(tx), id)
 		if err != nil {
-			_ = tx.Rollback(context.WithoutCancel(ctx))
+			rollBack(ctx, tx)
 		}
 		return err
 	})
 	return tx, found, err
+}
+
+// rollBack also runs after the end of the request. It must not wait longer than a question.
+func rollBack(ctx context.Context, tx pgx.Tx) {
+	limited, cancel := context.WithTimeout(context.WithoutCancel(ctx), askTime)
+	defer cancel()
+	_ = tx.Rollback(limited)
 }
 
 func lockSession(ctx context.Context, q *queries.Queries, id Hash) (Session, error) {
@@ -168,7 +175,7 @@ func changed(rows int64, err error) error {
 // RemoveSession deletes the session and gives it back, because the logout at the provider needs its ID token.
 func (s *Store) RemoveSession(ctx context.Context, id Hash) (Session, error) {
 	var session Session
-	err := s.transaction(ctx, id, func(q *queries.Queries) error {
+	err := s.transaction(ctx, id, func(ctx context.Context, q *queries.Queries) error {
 		row, err := q.DeleteSession(ctx, id[:])
 		if err != nil {
 			return notFound(err)

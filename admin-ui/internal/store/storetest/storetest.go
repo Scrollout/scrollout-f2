@@ -76,7 +76,15 @@ func New(t *testing.T) *Database {
 // Open gives a store with the login of the service.
 func (d *Database) Open(t *testing.T) *store.Store {
 	t.Helper()
-	opened, err := store.Open(t.Context(), d.address(Service, d.name))
+	return d.OpenThrough(t, d.server.Host)
+}
+
+// OpenThrough connects to another host and port, which must pass the connection on to the server.
+func (d *Database) OpenThrough(t *testing.T, host string) *store.Store {
+	t.Helper()
+	through := *d
+	through.server.Host = host
+	opened, err := store.Open(t.Context(), through.address(Service, d.name))
 	if err != nil {
 		t.Fatal(err)
 	}

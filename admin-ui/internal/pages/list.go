@@ -42,6 +42,8 @@ type resultView struct {
 	Class string
 	// Final says that the result does not change any more.
 	Final bool
+	// Failed tells the script that other values are in use than the page shows.
+	Failed bool
 	// Previous says that the settings from before the change are in use (FR-029).
 	Previous bool
 	// Late says that no mail server has confirmed the change in time (FR-030).
@@ -55,7 +57,7 @@ func newResultView(result apiclient.Result) resultView {
 	case apiclient.Applied:
 		return resultView{Word: textKey("result.applied"), Icon: "✓", Class: "result-applied", Final: true}
 	case apiclient.Failed:
-		return resultView{Word: textKey("result.failed"), Icon: "✕", Class: "result-failed", Final: true, Previous: true}
+		return resultView{Word: textKey("result.failed"), Icon: "✕", Class: "result-failed", Final: true, Failed: true}
 	default:
 		return resultView{Text: string(result)}
 	}

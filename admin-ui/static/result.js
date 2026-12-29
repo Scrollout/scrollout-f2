@@ -87,7 +87,7 @@ async function update(result) {
   }
   const { body } = new DOMParser().parseFromString(await answer.text(), "text/html");
   // The form comes first. Without it, the word stays, and the next question tries both again.
-  if (body.querySelector("[data-previous]") !== null && !(await updateForm())) {
+  if (body.querySelector("[data-failed]") !== null && !(await updateForm())) {
     return false;
   }
   if (body.textContent.trim() !== result.textContent.trim()) {

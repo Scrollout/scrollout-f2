@@ -44,10 +44,10 @@ interface Waiting extends TestMessage {
 }
 
 /** Sends a clean message that gets `250`. Its sender is new, so a bounce to it is easy to find. */
-async function sendAccepted(domain: string, from = `${randomUUID()}@outside.example`): Promise<Waiting> {
+async function sendAccepted(domain: string, from = `${randomUUID()}@outside.example`, header = ""): Promise<Waiting> {
   const recipient = `user@${domain}`;
   const message = await testMessage("clean", recipient);
-  const result = await sendMail({ from, recipients: [recipient], message: message.text });
+  const result = await sendMail({ from, recipients: [recipient], message: header + message.text });
   expect(result.data).toMatch(accepted);
   return { ...message, sender: from, queueId: queueId(result.data) };
 }
@@ -140,6 +140,30 @@ test("mail waits for a next hop whose DNS name does not exist (FR-045, FR-047)",
   await expectAfterRetry("next-hop-1", sent.id);
   expect(await receivedMails("outside-mail", sent.sender), "no bounce").toHaveLength(0);
 });
+
+/** Postfix takes each of these for a permanent error. It looks for a loop only on port 25. */
+const dnsFaults = [
+  { what: "gives a DNS error", nextHop: "dns-error.f2.test:1025", reason: /Non-recoverable error/u, status: "4.4.3" },
+  { what: "leads to the mail server itself", nextHop: "loopback.f2.test:25", reason: /loops back to myself/u, status: "4.4.6" },
+] as const;
+
+async function expectToWait({ nextHop, reason, status }: (typeof dnsFaults)[number]): Promise<void> {
+  const domain = newDomain();
+  await api.apply(domain, { ...working, nextHop });
+  const sent = await sendAccepted(domain);
+  expect(await waitForDelay(sent.queueId)).toMatch(reason);
+  expect(await deliveriesTo(`user@${domain}`)).toContain(`dsn=${status}, status=deferred`);
+  // The message is still complete: it reaches a next hop with a correct name.
+  await api.apply(domain, working);
+  // Postfix keeps its last lookup for 30 s.
+  await sleep(31_000);
+  await expectAfterRetry("next-hop-1", sent.id);
+  expect(await receivedMails("outside-mail", sent.sender), "no bounce").toHaveLength(0);
+}
+
+for (const fault of dnsFaults) {
+  test(`mail waits for a next hop whose name ${fault.what} (FR-045, FR-047)`, async () => { await expectToWait(fault); });
+}
 
 test("waiting mail goes to the new next hop (3.6, FR-046, Q-46)", async () => {
   const domain = newDomain();
@@ -262,4 +286,15 @@ test("a next hop without encryption gets no mail (FR-058)", async () => {
   await expireMail(sent.queueId);
   await expectBounce(sent, reason);
   expect(await receivedMails("next-hop-plain", sent.id)).toHaveLength(0);
+});
+
+test("a sender cannot switch off the encryption to a next hop (FR-058)", async () => {
+  const [domain, encrypted] = [newDomain(), newDomain()];
+  await Promise.all([api.apply(domain, plain), api.apply(encrypted, working)]);
+  // RFC 8689: with this header, a sender asks to send the message also without encryption.
+  const [sent, control] = await Promise.all([domain, encrypted].map(async (to) => await sendAccepted(to, undefined, "TLS-Required: no\r\n")));
+  await waitForDelay(sent?.queueId ?? "");
+  expect(await deliveriesTo(`user@${domain}`)).toMatch(/dsn=4\.7\.4, status=deferred .*TLS is required, but was not offered/u);
+  await expectReceived("next-hop-1", control?.id ?? "");
+  expect(await deliveriesTo(`user@${encrypted}`)).toMatch(/tls=encrypt.*status=sent/u);
 });

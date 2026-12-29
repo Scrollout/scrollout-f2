@@ -37,7 +37,7 @@ proxymap   unix  -       -       n       -       -       proxymap
 proxywrite unix  -       -       n       -       1       proxymap
 # Only for bounces to outside servers. Only the answer of smtp-access to "cleanup-bounce" names it.
 smtp       unix  -       -       n       -       -       smtp
-# To next hops: only with encryption. Mail also waits for a next hop whose name is not in DNS.
+# To next hops: only with encryption. Mail also waits after a fault of DNS or routing.
 relay      unix  -       -       n       -       -       smtp
   -o smtp_tls_security_level=encrypt
   -o smtp_delivery_status_filter=regexp:/etc/postfix/delivery-status

@@ -55,7 +55,7 @@ type SaveRequest struct {
 // Save stores one new revision with its change record, or nothing.
 func (s *Store) Save(ctx context.Context, request SaveRequest) (Change, error) {
 	var change Change
-	err := s.transaction(ctx, pgx.TxOptions{}, func(q *queries.Queries) error {
+	err := s.transaction(ctx, pgx.TxOptions{}, func(ctx context.Context, q *queries.Queries) error {
 		// Before any read: otherwise two changes could start from the same revision, and one would be lost.
 		if err := q.LockChanges(ctx); err != nil {
 			return fmt.Errorf("lock: %w", err)

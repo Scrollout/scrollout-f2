@@ -117,7 +117,8 @@ test("two wrong values have a message each (FR-013, FR-021, Q-126)", async ({ pa
   const helpDomain = await helpOf(page, "Domain");
   const helpNextHop = await helpOf(page, "Next hop");
   // "Valid values": the examples of refused domains.
-  for (const wrong of ["user@a.example", "a..example"]) {
+  // The settings API gets the domain in the path, so a slash alone is a special case.
+  for (const wrong of ["user@a.example", "a..example", "/"]) {
     // oxlint-disable-next-line no-await-in-loop -- one page, so one value after the other.
     await test.step(`domain "${wrong}"`, async () => {
       await openNewDomain(page, wrong, "http://mx.example");
@@ -326,6 +327,7 @@ test("each wrong value is refused with its field and reason (FR-017, FR-021, FR-
   const cases: { domain?: string; values?: Record<string, unknown>; field: string; code?: string }[] = [
     { domain: "user@a.example", field: "domain", code: "not-a-domain-name" },
     { domain: "a..example", field: "domain", code: "not-a-domain-name" },
+    { domain: "/", field: "domain", code: "not-a-domain-name" },
     { values: { nextHop: "" }, field: "nextHop" },
     { values: { nextHop: "http://mx.example" }, field: "nextHop", code: "not-a-next-hop" },
     { values: { nextHop: "<script>alert(1)</script>" }, field: "nextHop", code: "not-a-next-hop" },

@@ -1,6 +1,6 @@
 -- Rspamd does not read each text that a mail program can show (RFC 2045, section 5.2).
 -- This file reads the text formats that Rspamd skips, e.g. a calendar.
--- It finds each other text of this kind, also behind headers that contradict each other.
+-- It finds each other text of this kind, and each header that mail programs read in different ways.
 -- force_actions.conf then rejects the message.
 
 local rspamd_url = require 'rspamd_url'
@@ -34,72 +34,99 @@ local function has_only_header_lines(part)
   return true
 end
 
--- The different values of a header. A long value goes on in the next line after a space or a tab.
-local function header_values(headers, name)
-  local values, is_known = {}, {}
-  local lines = tostring(headers or ''):gsub('\r\n?', '\n'):gsub('\n[ \t]', ' ')
-  for line in lines:gmatch('[^\n]+') do
-    local found, text = line:match('^([!-9;-~]+)[ \t]*:(.*)$')
-    if found and found:lower() == name then
-      local value = text:gsub('%s+', ' '):gsub('^ ', ''):gsub(' $', '')
-      if not is_known[value] then
-        is_known[value] = true
-        values[#values + 1] = value
+-- The start of a word that is the name of a parameter. After "=", the word is part of a value.
+-- This also finds a name in a comment, because not each mail program knows comments.
+local name_start = '%f[^%s%c\128-\255()<>@,;:\\"/%[%]?]'
+
+-- A parameter that decides how a mail program reads the part. Mail programs read each other value in different ways.
+-- The form is the end of its name (RFC 2231): "", "*", "*0" or "*0*".
+local function is_valid_parameter(content_type, name, is_valid_value, is_required)
+  local text = content_type:lower() .. ';'
+  local forms, count, length = {}, 0, 0
+  for start, form, value_start in text:gmatch('()' .. name_start .. name .. '(%*?%d*%*?)%s*=%s*()') do
+    if text:sub(start - 2, start - 1) ~= '="' then
+      local quoted = text:match('^"([^"]*)"%s*[;(]', value_start)
+      local value = quoted or text:match('^([^"%s;(]*)%s*[;(]', value_start)
+      if not value or not is_valid_value(value, quoted ~= nil, form:find('%*$') ~= nil) then
+        return false
       end
+      count, length = count + 1, length + #value
+      forms[form:match('^(%*%d+)%*$') or form] = true
     end
   end
-  return values
-end
-
--- The parameter "boundary", with the ends of RFC 2231: "*", "*0" or "*0*". After "=", the word is part of a value.
--- This also finds a boundary in a comment, because not each mail program knows comments.
-local boundary = '%f[^%s%c\128-\255()<>@,;:\\"/%[%]?]boundary(%*?%d*%*?)%s*='
-
--- With two boundaries, a mail program can show other parts than the filter reads.
-local function has_two_boundaries(content_type)
-  local count, forms = 0, {}
-  for form in content_type:lower():gsub('=%s*"', '='):gmatch(boundary) do
-    count = count + 1
-    forms[form:match('^(%*%d+)%*$') or form] = true
+  if count == 0 or (count == 1 and (forms[''] or forms['*'])) then
+    return count > 0 or not is_required, length
   end
-  if count == 1 and (forms[''] or forms['*']) then
-    return false
-  end
-  -- One boundary in pieces: "boundary*0=", "boundary*1=" and so on, each one once.
+  -- One value in pieces: "name*0=", "name*1=" and so on, each one once.
   for piece = 0, count - 1 do
     if not forms['*' .. piece] then
-      return true
+      return false
     end
   end
-  return false
+  return true, length
 end
 
--- Rspamd ignores comments, and a text after ";".
--- A value over 200 characters stays as it is: many open brackets would take too much time.
-local function encoding_of(value)
-  if #value > 200 then
-    return value
+-- RFC 2046, section 5.1.1. Without quotes, only the characters of a token (RFC 2045, section 5.1).
+local function is_boundary(value, is_quoted, has_character_set)
+  if #value > 70 then
+    return false
   end
-  local text = value:gsub('\\[()\\]', ''):gsub('%b()', ' '):gsub(';.*', '')
-  return text:match('^%s*(.-)%s*$'):lower()
+  if has_character_set then
+    return not is_quoted and value:find("^[%w'+_%-.%%]+$") ~= nil
+  end
+  if is_quoted then
+    -- Some mail programs decode an encoded word (RFC 2047) in a parameter.
+    return value:find("^[%w'()+_,%-./:=? ]*[%w'()+_,%-./:=?]$") ~= nil and not value:find('=%?.*%?=')
+  end
+  return value:find("^[%w'+_%-.]+$") ~= nil
 end
 
--- Mail programs read such headers in different ways, so they can show a text that Rspamd does not read.
-local function has_contradictory_headers(headers)
-  local types = header_values(headers, 'content-type')
-  if #types > 1 or has_two_boundaries(types[1] or '') then
-    return true
+-- An empty value means the default.
+local function is_character_set(value, is_quoted, has_character_set)
+  if has_character_set then
+    return not is_quoted and value:find("^[%w'+_%-.%%]*$") ~= nil
   end
+  return value:find('^[%w+_%-.]*$') ~= nil
+end
+
+local function has_valid_content_type(part)
   local first
-  for _, value in ipairs(header_values(headers, 'content-transfer-encoding')) do
-    local encoding = encoding_of(value)
-    -- The encoding is one word (RFC 2045, section 6.1). Rspamd guesses an encoding that it does not know.
-    if (encoding ~= '' and not encoding:find(token)) or (first and first ~= encoding) then
-      return true
+  for _, header in ipairs(part:get_header_full('Content-Type') or {}) do
+    local value = header.value or ''
+    local same = value:gsub('%s+', ' ')
+    if first and first ~= same then
+      return false
     end
-    first = encoding
+    first = same
+    local has_boundary, length = is_valid_parameter(value, 'boundary', is_boundary, part:is_multipart())
+    if not has_boundary or length > 70 or not is_valid_parameter(value, 'charset', is_character_set, false) then
+      return false
+    end
   end
-  return false
+  return true
+end
+
+-- RFC 2045, section 6.1. The first three do not change the text.
+local encodings = {
+  ['7bit'] = 'same', ['8bit'] = 'same', binary = 'same', ['quoted-printable'] = 'other', base64 = 'other',
+}
+
+local function has_valid_encoding(part)
+  local first
+  for _, header in ipairs(part:get_header_full('Content-Transfer-Encoding') or {}) do
+    local value = header.value or ''
+    if #value > 200 then
+      -- Many open brackets would take too much time.
+      return false
+    end
+    value = value:match('^%s*(.-)%s*$'):lower()
+    local word = value:gsub('\\[()\\]', ''):gsub('%b()', ' '):match('^%s*(.-)%s*$')
+    if not encodings[word] or (word ~= value and encodings[word] ~= 'same') or (first and first ~= word) then
+      return false
+    end
+    first = word
+  end
+  return true
 end
 
 -- The sender calls the part a text, but Rspamd does not read it as one.
@@ -108,9 +135,14 @@ local function is_skipped_text(part)
   return not part:is_text() and not part:is_multipart() and tostring(main or ''):lower() == 'text'
 end
 
+-- A mail program can ignore NUL characters. Rspamd changes them to U+FFFD in HTML.
 -- Without the zeros of UTF-16, its Latin letters are like those of UTF-8.
+local function without_nul(text)
+  return (tostring(text or ''):gsub('%z', ''):gsub('\239\191\189', ''))
+end
+
 local function content_of(part)
-  return (tostring(part:get_content() or ''):gsub('%z', ''))
+  return without_nul(part:get_content())
 end
 
 local function has_text_format(part, text)
@@ -122,9 +154,9 @@ local function has_text_format(part, text)
   return start:find('^%W*BEGIN:VCALENDAR%s') ~= nil or start:find('^%W*BEGIN:VCARD%s') ~= nil
 end
 
--- The texts that this file reads itself. In a calendar (RFC 5545) and a contact file (RFC 6350), a long line goes on
--- in the next one after a space, and "\n" is a line break. A mail program can also show the text as it is.
--- So this gives both.
+-- The texts that this file reads itself: a text with NUL characters, and each format that Rspamd skips.
+-- In a calendar (RFC 5545) and a contact file (RFC 6350), a long line goes on in the next one after a space, and "\n"
+-- is a line break. A mail program can also show the text as it is. So this gives both.
 local function skipped_texts(task)
   local texts = {}
   for _, part in ipairs(task:get_parts() or {}) do
@@ -132,6 +164,13 @@ local function skipped_texts(task)
     local header = tostring(part:get_raw_headers() or '')
     if header:find('^\r?\n') then
       texts[#texts + 1] = { part = part, text = header }
+    end
+    local read = part:is_text() and part:get_text()
+    local source = read and tostring(read:get_content('raw_utf') or '')
+    if source and source:find('%z') then
+      -- In HTML, the text without tags, and the targets of the links.
+      texts[#texts + 1] = { part = part, text = without_nul(read:get_content()) }
+      texts[#texts + 1] = { part = part, text = without_nul(source) }
     end
     local text = is_skipped_text(part) and content_of(part)
     if text and has_text_format(part, text) then
@@ -146,12 +185,12 @@ local function skipped_texts(task)
 end
 
 local function is_not_read(part)
-  if not has_only_header_lines(part) or has_contradictory_headers(part:get_raw_headers()) then
+  if not (has_only_header_lines(part) and has_valid_content_type(part) and has_valid_encoding(part)) then
     return true
   end
   if part:is_multipart() then
-    -- No boundary, or a wrong one.
-    return #(part:get_children() or {}) == 0
+    -- A text without parts. A bounce can have only the header of a multipart, and hides nothing.
+    return #(part:get_children() or {}) == 0 and tostring(part:get_raw_content() or ''):find('%S') ~= nil
   end
   if is_skipped_text(part) then
     local text = content_of(part)
@@ -166,10 +205,6 @@ rspamd_config:register_symbol({
   group = 'mime',
   score = 0.0,
   callback = function(task)
-    -- The first part does not have the header of the message.
-    if has_contradictory_headers(task:get_raw_headers()) then
-      return true, 1.0, 'message'
-    end
     for _, part in ipairs(task:get_parts() or {}) do
       if is_not_read(part) then
         local main, sub = part:get_type()

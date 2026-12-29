@@ -86,6 +86,7 @@ func TestAnswersToWrongRequests(t *testing.T) {
 		"other type of the body":    {withType, 415, "unsupported-media-type"},
 		"absent domain":             {get("/domains/b.example"), 404, "not-found"},
 		"no domain name":            {get("/domains/b"), 404, "not-found"},
+		"a slash as the name":       {get("/domains/%2F"), 404, "not-found"},
 		"absent change":             {get("/changes/1"), 404, "not-found"},
 		"no revision number":        {get("/changes/x"), 404, "not-found"},
 		"changes without a domain":  {get("/changes"), 400, "malformed"},
@@ -100,7 +101,7 @@ func TestAnswersToWrongRequests(t *testing.T) {
 	}
 	// RFC 9110, section 15.5.6: the answer names all methods of the path, also those of the other process.
 	for request, methods := range map[string]string{
-		"DELETE /domains/a.example": "GET, HEAD, PUT", "OPTIONS /domains/a.example": "GET, HEAD, PUT",
+		"DELETE /domains/a.example": "GET, HEAD, PUT", "OPTIONS /domains/a.example": "GET, HEAD, PUT", "DELETE /domains/%2F": "GET, HEAD, PUT", "PUT /domains": "GET, HEAD",
 		"POST /domains": "GET, HEAD", "PUT /users/me": "GET, HEAD", "PATCH /changes": "GET, HEAD", "DELETE /changes/1": "GET, HEAD",
 	} {
 		method, path, _ := strings.Cut(request, " ")
@@ -120,6 +121,9 @@ func TestWrongValuesNameEachField(t *testing.T) {
 		domain, body, want string
 	}{
 		"domain":                      {"-a.example", goodBody, "domain not-a-domain-name"},
+		"domain, only a slash":        {"%2F", goodBody, "domain not-a-domain-name"},
+		"domain, a slash at its end":  {"a.example%2F", goodBody, "domain not-a-domain-name"},
+		"domain, only a coded dot":    {"%2E", goodBody, "domain not-a-domain-name"},
 		"next hop, not a name":        {"a.example", `{"nextHop":"a b","spamLevel":5}`, "nextHop not-a-next-hop"},
 		"next hop, port":              {"a.example", `{"nextHop":"h:0","spamLevel":5}`, "nextHop port-out-of-range"},
 		"next hop, gateway by name":   {"a.example", `{"nextHop":"mx.gateway.example","spamLevel":5}`, "nextHop is-the-gateway"},
@@ -200,6 +204,8 @@ func TestOnlyAdministratorsPass(t *testing.T) {
 		"other issuer":            {bearer(map[string]any{"iss": "https://other.example"}), 401, "unauthenticated"},
 		"key of another provider": {"Bearer " + sign(t, jose.RS256, other.key, s.provider.claims(nil)), 401, "unauthenticated"},
 		"symmetric key":           {"Bearer " + sign(t, jose.HS256, []byte(strings.Repeat("k", 32)), s.provider.claims(nil)), 401, "unauthenticated"},
+		"no person":               {bearer(map[string]any{"sub": nil}), 401, "unauthenticated"},
+		"an empty person":         {bearer(map[string]any{"sub": ""}), 401, "unauthenticated"},
 		"no role":                 {bearer(map[string]any{"roles": nil}), 403, "role-missing"},
 		"other role":              {bearer(map[string]any{"roles": []string{"administrator", "User"}}), 403, "role-missing"},
 		"roles as an object":      {bearer(map[string]any{"roles": map[string]any{"Administrator": true}}), 403, "role-missing"},
@@ -221,7 +227,8 @@ func TestOnlyAdministratorsPass(t *testing.T) {
 	equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 0)
 
 	log := s.log.String()
-	equal(t, "refusals in the log", strings.Count(log, `"msg":"requestRefused"`), 15)
+	equal(t, "refusals in the log", strings.Count(log, `"msg":"requestRefused"`), 17)
+	equal(t, "refusals without a person", strings.Count(log, `"reason":"the token names no person: the claim sub is absent or empty"`), 2)
 	wrongClaim := `"reason":"the claim with the roles is not text or a list of texts","account":"7","caller":"admin-ui"`
 	equal(t, "refusals because of the type of the claim", strings.Count(log, wrongClaim), 2)
 	for _, text := range []string{`"sourceAddress":"192.0.2.7"`, `"account":"7","caller":"admin-ui"`} {

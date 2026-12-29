@@ -96,8 +96,26 @@ export const withoutBlankLine: PartWith = (text) => `Content-Type: text/plain\r\
 /** Without a blank line after the text, Rspamd reads the text. */
 export const onlyTextInMail: PartWith = (text) => `Content-Type: message/rfc822\r\n\r\n${text}`;
 
+/** Each character as two bytes. */
+function utf16(text: string): string {
+  return Buffer.from(text, "utf16le").toString("latin1");
+}
+
+/** Mail programs ignore NUL characters, e.g. Chromium in HTML. */
+const nul = {
+  "one NUL character": (text: string): string => `${text.slice(0, 10)}\u0000${text.slice(10)}`,
+  "a NUL character in each word": (text: string): string => text.replaceAll(/.{4}/gu, "$&\u0000"),
+} as const;
+
+const textWithNul: Record<string, PartWith> = Object.fromEntries(Object.entries(nul).flatMap(([name, add]) => [
+  [`a text with ${name}`, (text: string): string => `Content-Type: text/plain; charset=utf-8\r\n${base64(add(text))}`],
+  [`HTML with ${name}`, (text: string): string => `Content-Type: text/html; charset=utf-8\r\n${base64(`<p>${add(text)}</p>`)}`],
+]));
+
 /** Text that Rspamd skips. The filter reads it with its own rule. */
 export const skippedText: Record<string, PartWith> = {
+  ...textWithNul,
+  "a text in UTF-16": (text) => `Content-Type: text/plain; charset=utf-16le\r\n${base64(utf16(text))}`,
   "a forwarded mail that starts with a blank line": (text) => `Content-Type: message/rfc822\r\n\r\n\r\nNote: ${text}\r\n\r\nMore text.`,
   "a calendar": (text) => `Content-Type: text/calendar; method=REQUEST\r\n\r\n${calendar(`DESCRIPTION:${text}`)}`,
   "a calendar with a long line": (text) => `Content-Type: text/calendar\r\n\r\n${calendar(`DESCRIPTION:${text.slice(0, 20)}\r\n ${text.slice(20)}`)}`,
@@ -113,8 +131,23 @@ const mixed = "Content-Type: multipart/mixed; boundary";
  * Two boundaries: one has a clean text, the other one this text. Each mail program shows only one of them.
  * `b` must not be the start of them: it is the boundary of the message around this part.
  */
-function twoBoundaries(header: string): PartWith {
-  return (text) => `${header}\r\n\r\n--c1\r\n${cleanText}--c1--\r\n--c2\r\nContent-Type: text/plain\r\n\r\n${text}\r\n--c2--`;
+function twoBoundaries(header: string, [shown, hidden] = ["c1", "c2"]): PartWith {
+  return (text) => `${header}\r\n\r\n--${shown}\r\n${cleanText}--${shown}--\r\n--${hidden}\r\nContent-Type: text/plain\r\n\r\n${text}\r\n--${hidden}--`;
+}
+
+/** A mail program without a boundary shows all lines as text. Rspamd reads only the part after the text, if it finds one. */
+function falsePart(header: string): PartWith {
+  return (text) => `${header}\r\n\r\n${text}\r\n--c1\r\n${cleanText}--c1--`;
+}
+
+/** A mail program that does not know the encoding shows the text as it is. */
+function notEncoded(encoding: string): PartWith {
+  return (text) => `Content-Type: text/plain\r\nContent-Transfer-Encoding: ${encoding}\r\n\r\n${text}`;
+}
+
+/** The text is readable only in UTF-16. */
+function inUtf16(parameters: string): PartWith {
+  return (text) => `Content-Type: text/plain; ${parameters}\r\n${base64(utf16(text))}`;
 }
 
 /** The text has several lines in Base64. In one line, Rspamd finds the encoding without the header. */
@@ -122,8 +155,33 @@ function encoded(header: string): PartWith {
   return (text) => `Content-Type: text/plain\r\n${header}\r\n\r\n${Buffer.from(text).toString("base64").replaceAll(/.{40}/gu, "$&\r\n")}`;
 }
 
-/** Headers that mail programs can read in different ways. */
-export const contradictoryHeaders: Record<string, PartWith> = {
+/** Headers that mail programs can read in different ways (research.md, R10, "Valid headers of a part"). */
+export const wrongHeaders: Record<string, PartWith> = {
+  "a boundary with a tab": twoBoundaries(`${mixed}="c\t2"`, ["c 2", "c\t2"]),
+  "a boundary with a tab at its end": twoBoundaries(`${mixed}="c2\t"`, ["c2\t", "c2"]),
+  "a boundary with a backslash": twoBoundaries(`${mixed}="c\\1"`, ["c1", "c\\1"]),
+  "a boundary with a backslash, the other way around": twoBoundaries(`${mixed}="c\\1"`, ["c\\1", "c1"]),
+  "a boundary with a backslash in pieces": twoBoundaries(`${mixed}*0="c"; boundary*1="\\1"`, ["c1", "c\\1"]),
+  "an encoded word as the boundary": twoBoundaries(`${mixed}="=?us-ascii?q?c2?="`, ["c2", "=?us-ascii?q?c2?="]),
+  "an encoded word as the boundary, the other way around": twoBoundaries(`${mixed}="=?us-ascii?q?c2?="`, ["=?us-ascii?q?c2?=", "c2"]),
+  "a boundary with an equals sign, without quotes": twoBoundaries(`${mixed}=c=2`, ["c=2", "c"]),
+  "a boundary without its end quote": twoBoundaries(`${mixed}="c2; x=y`, ["c2; x=y", "c2"]),
+  "a boundary with a space at its end": twoBoundaries(`${mixed}="c2 "`, ["c2 ", "c2"]),
+  "a boundary with 71 characters": twoBoundaries(`${mixed}=${"c".repeat(71)}`, ["c".repeat(71), "c".repeat(70)]),
+  "no boundary": falsePart("Content-Type: multipart/mixed"),
+  "an empty boundary": falsePart(`${mixed}=""`),
+  "an encoding with a comment": notEncoded("base64 (c)"),
+  "an encoding after a comment": notEncoded("(c) base64"),
+  "quoted-printable with a comment": notEncoded("quoted-printable (c)"),
+  "an encoding with a semicolon": notEncoded("base64;"),
+  "a wrong name of an encoding": notEncoded("base-64"),
+  "an unknown encoding": notEncoded("utf-8"),
+  "a comment, and a text in Base64": encoded("Content-Transfer-Encoding: base64 (c)"),
+  "a character set, and one in pieces": inUtf16("charset=us-ascii; charset*0=utf-16le"),
+  "a character set, and one with a language": inUtf16("charset=us-ascii; charset*=''utf-16le"),
+  "two character sets": inUtf16("charset=us-ascii; charset=utf-16le"),
+  "a character set without its end quote": inUtf16('charset="utf-16le'),
+  "a character set with a colon": inUtf16("charset=utf-16le:x"),
   "a boundary, and one in pieces": twoBoundaries(`${mixed}=c1; boundary*0=c; boundary*1=2`),
   "a boundary, and one with its character set": twoBoundaries(`${mixed}=c1; boundary*=us-ascii''c%32`),
   "two boundaries": twoBoundaries(`${mixed}=c1; boundary=c2`),
@@ -156,9 +214,11 @@ export const clearHeaders: Record<string, PartWith> = {
   "a boundary in pieces, the last one first": oneBoundary("boundary*1=2; boundary*0*=us-ascii''b"),
   "a boundary with its character set": oneBoundary("boundary*=us-ascii''b%32"),
   "a boundary with its own name in it": oneBoundary('boundary="==boundary=="; type="text/html"', "==boundary=="),
-  "an unknown encoding": (text) => `Content-Type: text/plain\r\nContent-Transfer-Encoding: utf-8\r\n\r\n${text}`,
+  "a boundary with 70 characters": oneBoundary(`boundary=${"c".repeat(70)}`, "c".repeat(70)),
+  "a boundary with each special character": oneBoundary('boundary="c \'()+_,-./:=?2"', "c '()+_,-./:=?2"),
   ...Object.fromEntries(Object.entries(encodings).flatMap(([name, encode]) =>
-    [name, name.toUpperCase(), `${name} (a comment)`, `(a comment) ${name}`, `${name} `, `${name};`].map((value): [string, PartWith] =>
+    // Only these three do not change the text.
+    [name, name.toUpperCase(), `${name} `, ...(["7bit", "8bit", "binary"].includes(name) ? [`${name} (a comment)`, `(a comment) ${name}`] : [])].map((value): [string, PartWith] =>
       [`the encoding "${value}"`, (text) => `Content-Type: text/plain\r\nContent-Transfer-Encoding: ${value}\r\n\r\n${encode(text)}`]))),
 };
 
@@ -202,6 +262,7 @@ export const normalParts: Record<string, readonly string[]> = {
     `Content-Type: message/rfc822\r\n\r\n${innerMail}`,
   ],
   "a bounce with only the header": [`Content-Type: message/rfc822\r\n\r\n${innerHeader}`],
+  "a bounce with only the header of a multipart": [`Content-Type: message/rfc822\r\n\r\n${innerHeader}Content-Type: multipart/alternative; boundary="x"\r\n\r\n`],
   "a forwarded mail": [`Content-Type: message/rfc822\r\n\r\n${innerMail}`],
   "a forwarded mail from a mail file": [`Content-Type: message/rfc822\r\n\r\nFrom a@outside.example Mon Dec 28 10:00:00 2026\r\n${innerMail}`],
   "docx": [attachment("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "a.docx", `Content-Transfer-Encoding: base64\r\n\r\n${docx}`)],

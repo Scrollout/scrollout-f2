@@ -98,6 +98,8 @@ metadata:
     helm.sh/hook-delete-policy: before-hook-creation
 spec:
   backoffLimit: 0
+  # The same time as in install.sh. So the job also ends if PostgreSQL goes silent.
+  activeDeadlineSeconds: 600
   template:
     metadata:
       labels:

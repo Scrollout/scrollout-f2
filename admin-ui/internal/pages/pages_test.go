@@ -2,6 +2,8 @@ package pages_test
 
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -91,6 +93,7 @@ type system struct {
 	api      *settingsAPI
 	provider *logintest.Provider
 	database *storetest.Database
+	proxy    *storetest.Proxy
 	sessions *session.Sessions
 	handler  http.Handler
 	log      *bytes.Buffer
@@ -111,7 +114,8 @@ func newSystem(t *testing.T) *system {
 	t.Cleanup(server.Close)
 	logger := platform.NewLogger(s.log, "admin-ui", slog.LevelInfo)
 	provider := login.NewProvider(login.Settings{Issuer: s.provider.Issuer, ClientID: logintest.ClientID, ClientSecret: logintest.ClientSecret, Address: origin})
-	data := s.database.Open(t)
+	s.proxy = storetest.NewProxy(t, s.database)
+	data := s.database.OpenThrough(t, s.proxy.Address)
 	sessions, err := session.New(logger, data, provider, bytes.Repeat([]byte{7}, 32))
 	noError(t, err)
 	s.sessions = sessions
@@ -390,6 +394,38 @@ func TestAPartDoesNotAnswer(t *testing.T) {
 	}
 	if !strings.Contains(s.log.String(), "circuit breaker is open") {
 		t.Error("the circuit breaker did not open")
+	}
+}
+
+// PostgreSQL applies its own time limit only while it still answers (FR-051).
+func TestADatabaseConnectionGoesSilent(t *testing.T) {
+	t.Parallel()
+	for request, status := range map[string]int{
+		"GET /domains": http.StatusServiceUnavailable, "GET /session": http.StatusServiceUnavailable, "POST /session": http.StatusServiceUnavailable,
+		// These pages need no session. They only do not name the account.
+		"GET /login": http.StatusOK, "GET /unknown": http.StatusNotFound,
+		// The login and the logout go on with a page that says so.
+		"POST /login": http.StatusSeeOther, "POST /logout": http.StatusSeeOther,
+	} {
+		_ = t.Run(request, func(t *testing.T) {
+			t.Parallel()
+			s := newSystem(t)
+			s.get("/login").has(t, "before", http.StatusOK, "A Person")
+			s.proxy.Silence()
+			method, path, _ := strings.Cut(request, " ")
+			// Without a time limit in the program, only the end of the request ends the call.
+			ctx, cancel := context.WithTimeout(t.Context(), 9*time.Second)
+			defer cancel()
+			r := httptest.NewRequestWithContext(ctx, method, origin+path, http.NoBody)
+			r.Header.Set("Origin", origin)
+			start := time.Now()
+			got := s.send(r)
+			if took := time.Since(start); took > 7*time.Second {
+				t.Errorf("the answer took %s", took)
+			}
+			equal(t, "status", got.status, status)
+			s.get("/login").has(t, "the next request, with a new connection", http.StatusOK, "A Person")
+		})
 	}
 }
 
@@ -803,6 +839,41 @@ func TestChangePageAfterANewerFailedChange(t *testing.T) {
 	s.get("/domains/a.example/changes/7").has(t, "page of the failed change", http.StatusOK, "failed", previousInUse, "!"+note)
 	s.api.set("GET /changes", http.StatusServiceUnavailable, problem("unavailable", 503))
 	s.get("/domains/a.example/changes/6").has(t, "no answer", http.StatusServiceUnavailable, "Try again")
+}
+
+// The page of an old change must not call the values of a newer change the previous ones (FR-029).
+func TestAFailedChangeWithANewerChangeInUse(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.api.set("GET /domains/a.example", http.StatusOK, oneDomain)
+	s.api.set("GET /changes/7", http.StatusOK, fmt.Sprintf(change, "failed"))
+	numbered := func(revision int, result string) string {
+		return strings.Replace(fmt.Sprintf(change, result), `"revision":7`, fmt.Sprintf(`"revision":%d`, revision), 1)
+	}
+	for name, test := range map[string]struct {
+		changes    []string
+		isReplaced bool
+	}{
+		"no newer change":                      {[]string{numbered(7, "failed"), numbered(6, "applied")}, false},
+		"a newer one is in use":                {[]string{numbered(8, "applied"), numbered(7, "failed")}, true},
+		"a newer one waits":                    {[]string{numbered(8, "waiting"), numbered(7, "failed")}, false},
+		"a newer one failed too":               {[]string{numbered(8, "failed"), numbered(7, "failed")}, false},
+		"one is in use, and the newest waits":  {[]string{numbered(9, "waiting"), numbered(8, "applied"), numbered(7, "failed")}, true},
+		"one is in use, and the newest failed": {[]string{numbered(9, "failed"), numbered(8, "applied"), numbered(7, "failed")}, true},
+	} {
+		s.api.set("GET /changes", http.StatusOK, `{"changes":[`+strings.Join(test.changes, ",")+`]}`)
+		for _, path := range []string{"/domains/a.example/changes/7", "/domains/a.example/changes/7/result"} {
+			got := s.get(path)
+			// The script gets the form again after each failed change.
+			got.has(t, name, http.StatusOK, "failed", "data-failed")
+			// The form below has its own note about the last change.
+			_, page, _ := strings.Cut(got.body, `role="status"`)
+			result, _, _ := strings.Cut(cmp.Or(page, got.body), `class="panel"`)
+			equal(t, name+", note, "+path, strings.Contains(result, previousInUse), !test.isReplaced)
+		}
+	}
+	s.api.set("GET /changes", http.StatusServiceUnavailable, problem("unavailable", 503))
+	s.get("/domains/a.example/changes/7/result").has(t, "no answer", http.StatusServiceUnavailable)
 }
 
 // After 60 seconds, the page says that no mail server has confirmed the change (FR-030).

@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"net"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +19,57 @@ import (
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store/storetest"
 )
+
+// PostgreSQL applies its own time limit only while it still answers (FR-051).
+func TestRunContinuesAfterASilentConnection(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	proxy := storetest.NewProxy(t, s.database)
+	var newest atomic.Int64
+	uses := statesFunc(func() ([]apply.State, error) {
+		return []apply.State{{Current: domain.RevisionNumber(newest.Load())}}, nil
+	})
+	log := &logged{}
+	worker := apply.NewWorker(slog.New(slog.NewTextHandler(log, nil)), s.database.OpenThrough(t, storetest.Worker, proxy.Address), uses)
+	ctx, stop := context.WithCancel(t.Context())
+	var group sync.WaitGroup
+	group.Go(func() { _ = worker.Run(ctx) })
+	defer group.Wait()
+	defer stop()
+	becomesApplied := func(name string) {
+		number := s.add(t, name)
+		newest.Store(int64(number))
+		for end := time.Now().Add(12 * time.Second); s.results(t, number) != "applied"; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("the change of %s stays %q", name, s.results(t, number))
+			}
+		}
+	}
+	becomesApplied("a.example")
+	proxy.Silence()
+	becomesApplied("b.example")
+	if !strings.Contains(log.String(), "the round failed and starts again") {
+		t.Error("the log does not name the failed round")
+	}
+}
+
+// logged is a log that two goroutines can use.
+type logged struct {
+	mutex sync.Mutex
+	text  strings.Builder
+}
+
+func (l *logged) Write(line []byte) (int, error) {
+	l.mutex.Lock()
+	defer l.mutex.Unlock()
+	return l.text.Write(line)
+}
+
+func (l *logged) String() string {
+	l.mutex.Lock()
+	defer l.mutex.Unlock()
+	return l.text.String()
+}
 
 // line is the connection of a worker to PostgreSQL. It breaks at one message, as after a crash of the worker.
 type line struct {

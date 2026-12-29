@@ -27,6 +27,7 @@ namespace ScrolloutF2.SettingsApi;
 
 /**
  * Access token of the identity provider. `config-api` checks the signature, `iss`, `aud`, `exp` and the role.
+ * The claim `sub` is necessary (RFC 9068, section 2.2). Without a value in it, the answer is `401`, because no record could name the person.
  * Issuer, audience, name of the role claim and value of the role are configuration.
  */
 model Administrator is BearerAuth;

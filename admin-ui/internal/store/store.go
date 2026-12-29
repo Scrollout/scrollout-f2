@@ -88,14 +88,14 @@ func (s *Store) Close() { s.pool.Close() }
 
 // transaction states the hash first, because the row rules show nothing without it.
 // It keeps the writes of the function only if it returns no error.
-func (s *Store) transaction(ctx context.Context, hash Hash, work func(*queries.Queries) error) error {
-	return s.ask(func() error {
+func (s *Store) transaction(ctx context.Context, hash Hash, work func(context.Context, *queries.Queries) error) error {
+	return s.ask(ctx, func(ctx context.Context) error {
 		return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 			q := s.queries.WithTx(tx)
 			if err := q.StateHash(ctx, hash[:]); err != nil {
 				return fmt.Errorf("state the hash: %w", err)
 			}
-			return work(q)
+			return work(ctx, q)
 		})
 	})
 }

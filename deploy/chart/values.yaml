@@ -39,6 +39,7 @@ keycloak:
 mailServers: []
 
 # How the tokens of the provider look. A company provider and Keycloak differ only here.
+# Each access token must name the person in the claim "sub" (RFC 9068, section 2.2). Without it, the settings API answers 401.
 identityProvider:
   # Only for an own provider.
   issuer: ""

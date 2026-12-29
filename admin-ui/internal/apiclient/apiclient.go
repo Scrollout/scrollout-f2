@@ -102,14 +102,25 @@ func (c *Client) GetChange(ctx context.Context, token string, revision int64) (C
 
 // LastChange gives the newest change of a domain, also if it failed. It is empty if the domain never had a change.
 func (c *Client) LastChange(ctx context.Context, token, domain string) (Change, error) {
+	changes, err := c.changes(ctx, token, domain, 1)
+	if err != nil || len(changes) == 0 {
+		return Change{}, err
+	}
+	return changes[0], nil
+}
+
+// NewestChanges gives the newest changes of a domain, the newest one first. The API gives at most 100 of them at once.
+func (c *Client) NewestChanges(ctx context.Context, token, domain string) ([]Change, error) {
+	return c.changes(ctx, token, domain, 100)
+}
+
+func (c *Client) changes(ctx context.Context, token, domain string, count int) ([]Change, error) {
 	var list struct {
 		Changes []Change `json:"changes"`
 	}
-	query := url.Values{"domain": {domain}, "pageSize": {"1"}}
-	if _, err := c.read(ctx, token, "/changes?"+query.Encode(), &list); err != nil || len(list.Changes) == 0 {
-		return Change{}, err
-	}
-	return list.Changes[0], nil
+	query := url.Values{"domain": {domain}, "pageSize": {strconv.Itoa(count)}}
+	_, err := c.read(ctx, token, "/changes?"+query.Encode(), &list)
+	return list.Changes, err
 }
 
 // AddDomain stores a domain that must not exist yet.

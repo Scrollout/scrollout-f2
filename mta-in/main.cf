@@ -69,6 +69,8 @@ smtp_tls_security_level = may
 smtp_tls_protocols = >=TLSv1.2
 smtp_tls_mandatory_protocols = >=TLSv1.2
 smtp_tls_loglevel = 1
+# By default, a sender can switch off the encryption to a next hop with the header "TLS-Required: no" (RFC 8689).
+tls_required_enable = no
 
 # No person reads a local mailbox. The log has all faults.
 notify_classes =

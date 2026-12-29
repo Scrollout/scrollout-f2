@@ -74,6 +74,14 @@ func (a *API) Published() http.Handler {
 	return a.route(mux, mux)
 }
 
+// readSlash lets the domain name "/" reach the check of the name. http.ServeMux takes a coded slash alone for the end of the path,
+// so no pattern finds it. Two slashes are as wrong as one, and a pattern finds them.
+func readSlash(r *http.Request) {
+	if strings.EqualFold(r.URL.EscapedPath(), "/domains/%2F") {
+		r.URL.Path, r.URL.RawPath = "/domains///", "/domains/%2F%2F"
+	}
+}
+
 // route gives also an unknown path or method an answer in the format of all errors. `complete` has each method of the API.
 func (a *API) route(mux, complete *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -81,6 +89,7 @@ func (a *API) route(mux, complete *http.ServeMux) http.Handler {
 		defer cancel()
 		// The log of the answer reads the pattern from the first request, so this one is not a copy.
 		*r = *r.WithContext(ctx)
+		readSlash(r)
 		if _, pattern := mux.Handler(r); pattern != "" {
 			mux.ServeHTTP(w, r)
 			return

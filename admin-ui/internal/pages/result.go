@@ -2,6 +2,7 @@ package pages
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,9 +23,13 @@ func changeAddress(domain string, revision int64) string {
 // confirmationTime is how long the result page waits before it says that a confirmation is missing (FR-030).
 const confirmationTime = time.Minute
 
-// newOutcome is the result with its notes. The list shows only the word.
-func newOutcome(change apiclient.Change) resultView {
+// newOutcome is the result with its notes. The list shows only the word. The function needs the newest changes of the domain only
+// for a failed change.
+func newOutcome(change apiclient.Change, newest []apiclient.Change) resultView {
 	outcome := newResultView(change.Result)
+	outcome.Previous = change.Result == apiclient.Failed && !slices.ContainsFunc(newest, func(other apiclient.Change) bool {
+		return other.Revision > change.Revision && other.Result == apiclient.Applied
+	})
 	outcome.Late = change.Result == apiclient.Waiting && time.Since(change.ChangedAt) > confirmationTime
 	return outcome
 }
@@ -40,15 +45,15 @@ func (p *Pages) changePage(v visit) {
 	if !found {
 		return
 	}
-	last, err := p.api.LastChange(v.r.Context(), v.token, change.Domain)
+	newest, err := p.api.NewestChanges(v.r.Context(), v.token, change.Domain)
 	if err != nil {
 		p.fail(v, err)
 		return
 	}
-	if last.Revision != change.Revision {
-		form.noteFailed(last)
+	if len(newest) > 0 && newest[0].Revision != change.Revision {
+		form.noteFailed(newest[0])
 	}
-	form.Change = &changeView{Result: newOutcome(change), Address: changeAddress(change.Domain, change.Revision)}
+	form.Change = &changeView{Result: newOutcome(change, newest), Address: changeAddress(change.Domain, change.Revision)}
 	p.showForm(v, http.StatusOK, form)
 }
 
@@ -80,9 +85,19 @@ func (p *Pages) formOf(v visit, change apiclient.Change) (formView, bool) {
 
 // result sends only the word and its note, for the script of the page.
 func (p *Pages) result(v visit) {
-	if change, found := p.readChange(v); found {
-		p.render(v.w, v.r, http.StatusOK, p.templates["result"], "outcome", newOutcome(change))
+	change, found := p.readChange(v)
+	if !found {
+		return
 	}
+	var newest []apiclient.Change
+	if change.Result == apiclient.Failed {
+		var err error
+		if newest, err = p.api.NewestChanges(v.r.Context(), v.token, change.Domain); err != nil {
+			p.fail(v, err)
+			return
+		}
+	}
+	p.render(v.w, v.r, http.StatusOK, p.templates["result"], "outcome", newOutcome(change, newest))
 }
 
 // readChange answers itself if the address names no change of this domain.

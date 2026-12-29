@@ -9,6 +9,7 @@ sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
     if (target == "check-docker") return "hadolint"
     if (target == "check-lua") return "Luacheck"
     if (target == "check-helm") return "helm lint"
+    if (target == "check-parts") return "acceptance parts"
     sub(/^check-(go-)?/, "", target)
     return target
   }

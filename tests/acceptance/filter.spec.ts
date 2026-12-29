@@ -18,7 +18,6 @@ import { messageNames, testMessage, type MessageName, type TestMessage } from ".
 import {
   cleanLine,
   clearHeaders,
-  contradictoryHeaders,
   forms,
   gtubeAsOnlyText,
   gtubeInLongText,
@@ -35,6 +34,7 @@ import {
   skippedText,
   textOfType,
   withoutBlankLine,
+  wrongHeaders,
 } from "./lib/mime.ts";
 import { accepted, gtube, gtubeOrTooComplex, spam, tooComplex } from "./lib/replies.ts";
 import { administratorApi, type DomainSettings, type SettingsApi } from "./lib/settings-api.ts";
@@ -211,14 +211,14 @@ for (const level of levels) {
     expect(replies).toEqual(Object.fromEntries([...messages.keys()].map((name) => [name, tooComplex])));
   });
 
-  test(`level ${level} rejects headers that contradict each other (FR-035, FR-036, FR-042, edge case)`, async () => {
+  test(`level ${level} rejects headers of a part that are not valid (FR-035, FR-036, FR-042, edge case)`, async () => {
     const domain = domains[level];
     const recipient = `user@${domain}`;
     const messages = new Map<string, string>();
     const wanted: Record<string, unknown> = {};
     // Rspamd refuses GTUBE with its own reply, if it reads the text.
     for (const [text, reply] of [[gtubeLine, expect.stringMatching(gtubeOrTooComplex)], [phishing, tooComplex], [cleanLine, tooComplex]] as [string, unknown][]) {
-      for (const [name, part] of Object.entries(contradictoryHeaders)) {
+      for (const [name, part] of Object.entries(wrongHeaders)) {
         for (const [place, message] of [["message", partAlone(recipient, part(text))], ["part", partAfterText(recipient, part(text))]] as const) {
           messages.set(`${name}, in the header of the ${place}, ${text}`, message);
           wanted[`${name}, in the header of the ${place}, ${text}`] = reply;

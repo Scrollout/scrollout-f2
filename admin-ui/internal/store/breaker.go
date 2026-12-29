@@ -25,9 +25,17 @@ func newBreaker() *gobreaker.CircuitBreaker[struct{}] {
 	})
 }
 
-// ask sends one question to PostgreSQL through the circuit breaker.
-func (s *Store) ask(question func() error) error {
-	_, err := s.breaker.Execute(func() (struct{}, error) { return struct{}{}, question() })
+// askTime is the limit for one question. PostgreSQL has its own limit, but applies it only while it still answers.
+// After this time, the driver closes the connection, and the next question gets a new one.
+const askTime = 5 * time.Second
+
+// ask sends one question to PostgreSQL through the circuit breaker. The question must use the given context.
+func (s *Store) ask(ctx context.Context, question func(context.Context) error) error {
+	_, err := s.breaker.Execute(func() (struct{}, error) {
+		limited, cancel := context.WithTimeout(ctx, askTime)
+		defer cancel()
+		return struct{}{}, question(limited)
+	})
 	return err
 }
 

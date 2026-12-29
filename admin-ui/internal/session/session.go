@@ -35,7 +35,6 @@ const (
 	// The provider counts its own hour without activity from the last refresh, and does not see each use of a session.
 	// So its session can end earlier by this time.
 	providerDelay = time.Minute
-	databaseTime  = 5 * time.Second
 	// More than one call of the identity provider.
 	providerTime = 8 * time.Second
 	// The provider, and then the time to store the tokens. It is less than the time limit of the database for a transaction.
@@ -190,8 +189,6 @@ func needsRenewal(tokens Tokens, purpose Purpose) bool {
 // read gives the stored session. An action of the person with a valid token extends it at once.
 // Without a valid token, only the renewal does this: a refused action does not extend the session.
 func (s *Sessions) read(ctx context.Context, id string, purpose Purpose) (Session, error) {
-	ctx, cancel := context.WithTimeout(ctx, databaseTime)
-	defer cancel()
 	var opened Session
 	ended := ""
 	err := s.store.UseSession(ctx, HashOf(id), func(found store.Session) (store.Change, error) {

@@ -22,7 +22,7 @@ type ListedDomain struct {
 // Domains gives all hosted domains, sorted by name.
 func (s *Store) Domains(ctx context.Context) ([]ListedDomain, error) {
 	var listed []ListedDomain
-	err := s.transaction(ctx, snapshot(), func(q *queries.Queries) error {
+	err := s.transaction(ctx, snapshot(), func(ctx context.Context, q *queries.Queries) error {
 		current, err := readBase(ctx, q)
 		if err != nil {
 			return err
@@ -52,7 +52,7 @@ func (s *Store) Domains(ctx context.Context) ([]ListedDomain, error) {
 func (s *Store) Domain(ctx context.Context, name domain.DomainName) (domain.Domain, domain.RevisionNumber, error) {
 	var found domain.Domain
 	var tag int64
-	err := s.transaction(ctx, snapshot(), func(q *queries.Queries) error {
+	err := s.transaction(ctx, snapshot(), func(ctx context.Context, q *queries.Queries) error {
 		current, err := readBase(ctx, q)
 		if err != nil {
 			return err
@@ -71,7 +71,7 @@ func (s *Store) Domain(ctx context.Context, name domain.DomainName) (domain.Doma
 
 // Changes gives the changes of a domain with a lower number than before, newest first.
 func (s *Store) Changes(ctx context.Context, name domain.DomainName, before domain.RevisionNumber, size int32) ([]Change, error) {
-	rows, err := askFor(s, func() ([]queries.ListChangesRow, error) {
+	rows, err := askFor(ctx, s, func(ctx context.Context) ([]queries.ListChangesRow, error) {
 		return s.queries.ListChanges(ctx, queries.ListChangesParams{Domain: name.String(), Before: int64(before), PageSize: size})
 	})
 	if err != nil {
@@ -90,7 +90,9 @@ func (s *Store) Changes(ctx context.Context, name domain.DomainName, before doma
 
 // Change gives one change.
 func (s *Store) Change(ctx context.Context, revision domain.RevisionNumber) (Change, error) {
-	row, err := askFor(s, func() (queries.GetChangeRow, error) { return s.queries.GetChange(ctx, int64(revision)) })
+	row, err := askFor(ctx, s, func(ctx context.Context) (queries.GetChangeRow, error) {
+		return s.queries.GetChange(ctx, int64(revision))
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Change{}, ErrNotFound
 	}
