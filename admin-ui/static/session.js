@@ -82,6 +82,23 @@ function useTime({ secondsLeft, canExtend }) {
 }
 
 /**
+ * There is no answer about the time.
+ * @param {"GET" | "POST"} method
+ * @param {number | undefined} status
+ * @returns {void}
+ */
+function useNoTime(method, status) {
+  if (status === 403) {
+    show(ended);
+    return;
+  }
+  if (method === "POST") {
+    show(warning);
+  }
+  askLater(askAgain);
+}
+
+/**
  * @param {"GET" | "POST"} method POST extends the session.
  * @returns {Promise<void>}
  */
@@ -98,15 +115,10 @@ async function ask(method) {
     return;
   }
   showFault(method === "POST" && time === null);
-  if (time !== null) {
-    useTime(time);
-  } else if (answer?.status === 403) {
-    show(ended);
+  if (time === null) {
+    useNoTime(method, answer?.status);
   } else {
-    if (method === "POST") {
-      show(warning);
-    }
-    askLater(askAgain);
+    useTime(time);
   }
 }
 

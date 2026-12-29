@@ -25,16 +25,12 @@ function isFinal(result) {
 }
 
 /**
- * After a failed change, other values are in use. What the person entered in the meantime stays, and so does the focus.
- * @returns {Promise<boolean>} False if there is no new form yet.
+ * What the person entered in the meantime goes into the new form.
+ * @param {Element} old
+ * @param {HTMLFormElement} form
+ * @returns {void}
  */
-async function updateForm() {
-  const answer = await ask("form");
-  const old = document.querySelector("#form");
-  const form = new DOMParser().parseFromString(await answer.text(), "text/html").querySelector("#form");
-  if (!answer.ok || old === null || !(form instanceof HTMLFormElement)) {
-    return false;
-  }
+function keepEntered(old, form) {
   for (const input of old.querySelectorAll("input")) {
     const next = form.elements.namedItem(input.id);
     if (!(next instanceof HTMLInputElement)) {
@@ -48,6 +44,20 @@ async function updateForm() {
       next.checked = true;
     }
   }
+}
+
+/**
+ * After a failed change, other values are in use. What the person entered in the meantime stays, and so does the focus.
+ * @returns {Promise<boolean>} False if there is no new form yet.
+ */
+async function updateForm() {
+  const answer = await ask("form");
+  const old = document.querySelector("#form");
+  const form = new DOMParser().parseFromString(await answer.text(), "text/html").querySelector("#form");
+  if (!answer.ok || old === null || !(form instanceof HTMLFormElement)) {
+    return false;
+  }
+  keepEntered(old, form);
   const focused = old.contains(document.activeElement) ? document.activeElement?.id : undefined;
   old.replaceWith(form);
   const control = form.elements.namedItem(focused ?? "");

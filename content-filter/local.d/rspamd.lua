@@ -53,30 +53,67 @@ end
 -- This also finds a name in a comment, because not each mail program knows comments.
 local name_start = '%f[^%s%c\128-\255()<>@,;:\\"/%[%]?]'
 
--- The value of a parameter in a header as it was sent: a word or a text in quotes, or one piece of it (RFC 2231).
--- In the form with "*" at the end, "%61" is a character. The first piece starts with its character set and language.
-local function read_piece(text, value_start, is_extended, is_first)
+-- The value of a parameter in a header as it was sent, and if it has quotes: a word or a text in quotes.
+local function read_value(text, value_start)
   local quoted = text:match('^"([^"]*)"%s*[;(]', value_start)
-  local value = quoted or text:match('^([^"%s;(]*)%s*[;(]', value_start)
-  if not value or (not quoted and not value:find("^[%w'+_%-.%%]*$")) then
-    return nil
-  end
-  if not is_extended then
-    return value
-  end
+  return quoted or text:match("^([%w'+_%-.%%]*)%s*[;(]", value_start), quoted ~= nil
+end
+
+-- In the form with "*" at the end (RFC 2231), "%61" is a character. The first piece starts with its character set and
+-- language.
+local function decode_piece(value, is_first)
   local character_set, start = '', 1
   if is_first then
     character_set, start = value:match("^([^']*)'[^']*'()")
-  end
-  if quoted or not start then
-    return nil
+    if not start then
+      return nil
+    end
   end
   value = value:sub(start):gsub('%%(%x%x)', function(code) return string.char(tonumber(code, 16)) end)
   -- Not each mail program uses this character set. So the characters must be the same with it and without it.
-  if character_set ~= '' and value ~= '' and tostring(rspamd_util.to_utf8(value, character_set) or '') ~= value then
+  local is_same = character_set == '' or value == ''
+    or tostring(rspamd_util.to_utf8(value, character_set) or '') == value
+  return is_same and value or nil
+end
+
+-- A value, or one piece of it. Gives nil if its form is not valid.
+local function read_piece(text, value_start, is_extended, is_first)
+  local value, is_quoted = read_value(text, value_start)
+  if not value or not is_extended then
+    return value
+  end
+  return not is_quoted and decode_piece(value, is_first) or nil
+end
+
+-- What comes after the name of a parameter: "=", "*=", "*0=" or "*0*=". Gives the number of the piece, if its value is
+-- in the form with "*", and where its value starts. Gives nil for each other form with "*".
+local function read_sign(lower, name_end)
+  local number, star, value_start = lower:match('^%*(%d*)(%*?)%s*=%s*()', name_end)
+  if number then
+    if number == '' and star == '*' then
+      return nil
+    end
+    return number, number == '' or star == '*', value_start
+  end
+  if lower:find('^%s*%*', name_end) then
     return nil
   end
-  return value
+  return '', false, lower:match('^%s*=%s*()', name_end)
+end
+
+-- One value, or one value in pieces: "name*0=", "name*1=" and so on, each one once.
+local function join_pieces(pieces, count)
+  if pieces[''] then
+    return count == 1 and pieces['']
+  end
+  local values = {}
+  for piece = 1, count do
+    values[piece] = pieces[tostring(piece - 1)]
+    if not values[piece] then
+      return false
+    end
+  end
+  return table.concat(values)
 end
 
 -- A parameter that decides how a mail program reads the part. Mail programs read each other value in different ways.
@@ -84,44 +121,24 @@ end
 local function read_parameter(header, name)
   local text = header .. ';'
   local lower = text:lower()
-  local pieces, count, is_whole = {}, 0, false
+  local pieces, count = {}, 0
   for start, name_end in lower:gmatch('()' .. name_start .. name .. '()') do
-    local number, star, value_start = lower:match('^%*(%d*)(%*?)%s*=%s*()', name_end)
+    local number, is_extended, value_start = read_sign(lower, name_end)
     if not number then
-      -- Each other name with "*" is not valid.
-      number, star, value_start = '', '', lower:match('^%s*=%s*()', name_end)
-      if lower:find('^%s*%*', name_end) then
-        return false
-      end
-    elseif number == '' then
-      if star == '*' then
-        return false
-      end
-      star = '*'
+      return false
     end
     if value_start and lower:sub(start - 2, start - 1) ~= '="' then
-      local value = read_piece(text, value_start, star == '*', number == '' or number == '0')
+      local value = read_piece(text, value_start, is_extended, number == '' or number == '0')
       if not value or pieces[number] then
         return false
       end
-      pieces[number], count, is_whole = value, count + 1, is_whole or number == ''
+      pieces[number], count = value, count + 1
     end
   end
   if count == 0 then
     return nil
   end
-  if is_whole then
-    return count == 1 and pieces['']
-  end
-  -- One value in pieces: "name*0=", "name*1=" and so on, each one once.
-  local values = {}
-  for piece = 0, count - 1 do
-    values[piece + 1] = pieces[tostring(piece)]
-    if not values[piece + 1] then
-      return false
-    end
-  end
-  return table.concat(values)
+  return join_pieces(pieces, count)
 end
 
 -- RFC 2046, section 5.1.1. Some mail programs decode an encoded word (RFC 2047) in a parameter.
@@ -143,6 +160,19 @@ local function headers_of(part, name)
   return values
 end
 
+local function has_valid_boundary(part, header)
+  local boundary = read_parameter(header, 'boundary')
+  if boundary == nil then
+    return not part:is_multipart()
+  end
+  return boundary and is_boundary(boundary)
+end
+
+local function has_valid_character_set(header)
+  local character_set = read_parameter(header, 'charset')
+  return character_set == nil or (character_set and is_character_set(character_set))
+end
+
 local function has_valid_content_type(part)
   local first
   for _, value in ipairs(headers_of(part, 'Content-Type')) do
@@ -151,11 +181,7 @@ local function has_valid_content_type(part)
       return false
     end
     first = same
-    local boundary, character_set = read_parameter(value, 'boundary'), read_parameter(value, 'charset')
-    if boundary == false or (boundary and not is_boundary(boundary)) or (not boundary and part:is_multipart()) then
-      return false
-    end
-    if character_set == false or (character_set and not is_character_set(character_set)) then
+    if not has_valid_boundary(part, value) or not has_valid_character_set(value) then
       return false
     end
   end
@@ -166,6 +192,13 @@ end
 local encodings = {
   ['7bit'] = 'same', ['8bit'] = 'same', binary = 'same', ['quoted-printable'] = 'other', base64 = 'other',
 }
+
+-- RFC 2045, section 6.8: "=" stands only at the end of the data. Rspamd stops there, and some mail programs read on.
+local function goes_on_after_end(part)
+  local text = part:get_raw_content()
+  local place = text and text:memchr('=') or -1
+  return place > 0 and tostring(text:sub(place)):find('[%w+/]') ~= nil
+end
 
 local function has_valid_encoding(part)
   local first
@@ -181,13 +214,21 @@ local function has_valid_encoding(part)
     end
     first = word
   end
-  return true
+  return first ~= 'base64' or not goes_on_after_end(part)
 end
 
--- Rspamd starts a part only at a boundary that stands at the start of a line. Some mail programs also do it after
--- other characters.
--- Postfix can also move the end of a long line to the start of the next one.
-local function has_boundary_in_line(task)
+-- For a next hop that does not offer 8BITMIME, Postfix writes "=", control characters and 8-bit characters as "=" and
+-- two digits, and also a space at the end of a line. Gives the text that becomes this boundary, or nil.
+local function text_before_conversion(boundary)
+  local text = boundary:gsub('=([0-9A-F][0-9A-F])', function(code)
+    local character = string.char(tonumber(code, 16))
+    return character:find('[%c\128-\255= ]') and character or nil
+  end)
+  return text ~= boundary and text or nil
+end
+
+-- Each boundary of the message once, then each text that becomes one. Also gives the number of the boundaries.
+local function boundaries_of(task)
   local boundaries, known = {}, {}
   for _, part in ipairs(task:get_parts() or {}) do
     local boundary = part:is_multipart() and part:get_boundary() or ''
@@ -196,15 +237,42 @@ local function has_boundary_in_line(task)
       boundaries[#boundaries + 1] = '--' .. boundary
     end
   end
-  if #boundaries == 0 then
+  local count = #boundaries
+  for index = 1, count do
+    boundaries[#boundaries + 1] = text_before_conversion(boundaries[index])
+  end
+  return boundaries, count
+end
+
+local function is_line_end(character)
+  return character == nil or character == 10 or character == 13
+end
+
+-- Only "--" of the last boundary, spaces and tabs can come after a boundary.
+local function is_alone_in_line(message, before, after)
+  local place = after + 1
+  if message:at(place) == 45 and message:at(place + 1) == 45 then
+    place = place + 2
+  end
+  while message:at(place) == 32 or message:at(place) == 9 do
+    place = place + 1
+  end
+  return is_line_end(message:at(place)) and (before == 0 or is_line_end(message:at(before)))
+end
+
+-- Rspamd starts a part only at a boundary that stands alone in its line. Some mail programs also do it after other
+-- characters. Postfix also does it before other characters (RFC 2046, section 5.1.1), and can move the end of a long
+-- line to the start of the next one. It changes the message after this check.
+local function has_unclear_boundary(task)
+  local boundaries, count = boundaries_of(task)
+  if count == 0 then
     return false
   end
   local message = task:get_content()
   local is_found = false
   -- 0: upper and lower case are different, and no character has a special meaning.
-  rspamd_trie.create(boundaries, 0):match(message, function(_, place)
-    local before = place[1] > 0 and message:at(place[1])
-    is_found = is_found or (before ~= 10 and before ~= 13)
+  rspamd_trie.create(boundaries, 0):match(message, function(number, place)
+    is_found = is_found or number > count or not is_alone_in_line(message, place[1], place[2])
     return is_found and 1 or 0
   end, true)
   return is_found
@@ -297,60 +365,106 @@ local function joined(text)
   return (text:gsub(' \r?\n>* ?', ''))
 end
 
--- Rspamd needs about 130 bytes of memory for each "@" in each reading. The memory of the filter is enough for one
--- reading full of them.
+-- Rspamd keeps about 130 bytes for each start of a link or a mail address in each reading, also if no link follows.
+-- The memory of the filter is enough for one complete message full of them, and for these numbers in all other readings
+-- of the message together. The size is the one of the largest message.
 local most_character_sets = 4
-local most_signs_of_other_readings = 1000000
+local most_link_starts = 1000000
+local most_bytes = 26214400
 
--- Gives each reading of the part to the rules, if it has other ASCII characters than the readings before it.
--- Gives false if it cannot read the part completely.
-local function add_readings(task, part)
-  local read = part:is_text() and part:get_text()
-  local kind = read and read:is_html() and 'html' or 'text'
-  local source = read and read:get_content('raw_parsed') or part:get_content()
-  local join = read and has_joined_lines(part) and joined or not read and unfolded
-  local known, count, is_complete = {}, read and 1 or 0, true
-  local function add(text)
-    local key = ascii_of(text)
-    for _, other in ipairs(known) do
-      if other == key then
-        return
-      end
-    end
-    known[#known + 1], count = key, count + 1
-    if count > 1 and #key - #key:exclude_chars('@', true) > most_signs_of_other_readings then
-      is_complete = false
-    else
-      task:inject_part(kind, text, part)
+-- The starts that Rspamd looks for. The point is for "www.", "ftp." and each known end of a domain name, e.g. ".com".
+-- In HTML, "&" can be the code of each character of them. With only this flag, no character has a special meaning.
+local link_starts = rspamd_trie.create({
+  '@', '&', '.', 'ftp:', 'http:', 'https:', 'tel:', 'mailto:', 'callto:', 'h323:', 'sip:', 'file:', 'news:', 'nntp:',
+  'telnet:', 'webcal:',
+}, rspamd_trie.flags.icase)
+
+-- Counts a reading. Gives false if the other readings of the message are too large.
+local function has_memory_for(used, text)
+  used.bytes = used.bytes + #text
+  if used.bytes <= most_bytes then
+    link_starts:match(text, function()
+      used.links = used.links + 1
+      return used.links > most_link_starts and 1 or 0
+    end)
+  end
+  used.is_full = used.is_full or used.bytes > most_bytes or used.links > most_link_starts
+  return not used.is_full
+end
+
+-- Gives a reading of a part to the rules, if it has other ASCII characters than the readings before it.
+local function add_reading(readings, text)
+  local key = ascii_of(text)
+  for _, other in ipairs(readings.known) do
+    if other == key then
+      return
     end
   end
-  local function add_both(text)
-    local clean = without_gaps(text)
-    add(clean)
-    if join then
-      add(rspamd_text.fromstring(join(tostring(clean))))
-    end
+  readings.known[#readings.known + 1] = key
+  if not readings.has_first or has_memory_for(readings.used, text) then
+    readings.task:inject_part(readings.kind, text, readings.part)
   end
+  readings.has_first = true
+end
 
-  local names = character_sets(part, source)
-  local decoded = read and read:get_content('raw_utf')
+local function add_with_joined_lines(readings, text)
+  local clean = without_gaps(text)
+  add_reading(readings, clean)
+  if readings.join then
+    add_reading(readings, rspamd_text.fromstring(readings.join(tostring(clean))))
+  end
+end
+
+-- The readings of a text that Rspamd reads too, and its source.
+local function readings_of_text(task, part, used)
+  local read = part:get_text()
+  local readings = {
+    task = task, part = part, used = used, known = {}, has_first = true,
+    kind = read:is_html() and 'html' or 'text', join = has_joined_lines(part) and joined,
+  }
+  local decoded = read:get_content('raw_utf')
   if decoded then
     -- The rules know this reading, but a NUL character or an unknown one in a word hides the word from them.
     if not decoded:find('\0', 1, true) and not decoded:find(unknown_sign, 1, true) then
-      known[1] = ascii_of(decoded)
+      readings.known[1] = ascii_of(decoded)
     end
-    add_both(decoded)
+    add_with_joined_lines(readings, decoded)
+  end
+  return readings, read:get_content('raw_parsed'), decoded
+end
+
+-- Gives each reading of the part to the rules. "used" counts for the complete message.
+-- Gives false if it cannot read the part completely.
+local function add_readings(task, part, used)
+  local readings, source, decoded
+  if part:is_text() then
+    readings, source, decoded = readings_of_text(task, part, used)
+  else
+    readings = { task = task, part = part, used = used, known = {}, kind = 'text', join = unfolded }
+    source = part:get_content()
   end
   if source ~= decoded then
-    add_both(source)
+    add_with_joined_lines(readings, source)
   end
+  local names = character_sets(part, source)
   for index = 1, math.min(#names, most_character_sets) do
-    local text = rspamd_util.to_utf8(source, names[index])
+    -- Each further text would need memory, and the message gets the refusal anyway.
+    local text = not used.is_full and rspamd_util.to_utf8(source, names[index])
     if text then
-      add_both(text)
+      add_with_joined_lines(readings, text)
     end
   end
-  return is_complete and #names <= most_character_sets
+  return #names <= most_character_sets and not used.is_full
+end
+
+-- A bounce can have only the header of a multipart, and hides nothing.
+local function has_text_without_parts(part)
+  return #(part:get_children() or {}) == 0 and tostring(part:get_raw_content() or ''):find('%S') ~= nil
+end
+
+local function has_unknown_text(part)
+  local text = part:get_content()
+  return tostring(ascii_of(text)):find('%S') ~= nil and not has_text_format(part, text)
 end
 
 local function is_not_read(part)
@@ -358,18 +472,16 @@ local function is_not_read(part)
     return true
   end
   if part:is_multipart() then
-    -- A text without parts. A bounce can have only the header of a multipart, and hides nothing.
-    return #(part:get_children() or {}) == 0 and tostring(part:get_raw_content() or ''):find('%S') ~= nil
+    return has_text_without_parts(part)
   end
   if is_skipped_text(part) then
-    local text = part:get_content()
-    return tostring(ascii_of(text)):find('%S') ~= nil and not has_text_format(part, text)
+    return has_unknown_text(part)
   end
-  if part:is_text() and has_joined_lines(part) then
+  if part:is_text() then
     -- Postfix would end a line before the space that the mail program removes.
-    return has_long_line(tostring(part:get_raw_content() or ''))
+    return has_joined_lines(part) and has_long_line(tostring(part:get_raw_content() or ''))
   end
-  return not part:is_text() and not has_valid_type(part)
+  return not has_valid_type(part)
 end
 
 rspamd_config:register_symbol({
@@ -384,9 +496,24 @@ rspamd_config:register_symbol({
         return true, 1.0, string.format('%s/%s', main or '', sub or '')
       end
     end
-    return has_boundary_in_line(task), 1.0, 'boundary'
+    return has_unclear_boundary(task), 1.0, 'boundary'
   end,
 })
+
+local function add_all_readings(task)
+  local used = { links = 0, bytes = 0 }
+  for _, part in ipairs(task:get_parts() or {}) do
+    -- After a blank line there is no header, only text. Rspamd still takes the next lines for a header.
+    local header = tostring(part:get_raw_headers() or '')
+    if header:find('^\r?\n') then
+      task:inject_part('text', header, part)
+    end
+    if (part:is_text() or is_skipped_text(part)) and not add_readings(task, part, used) then
+      task:insert_result('F2_PART_NOT_READ', 1.0, 'too many readings')
+      return
+    end
+  end
+end
 
 -- Runs before the rules that read the text and its links.
 rspamd_config:register_symbol({
@@ -395,16 +522,7 @@ rspamd_config:register_symbol({
   group = 'mime',
   score = 0.0,
   callback = function(task)
-    for _, part in ipairs(task:get_parts() or {}) do
-      -- After a blank line there is no header, only text. Rspamd still takes the next lines for a header.
-      local header = tostring(part:get_raw_headers() or '')
-      if header:find('^\r?\n') then
-        task:inject_part('text', header, part)
-      end
-      if (part:is_text() or is_skipped_text(part)) and not add_readings(task, part) then
-        task:insert_result('F2_PART_NOT_READ', 1.0, 'too many readings')
-      end
-    end
+    add_all_readings(task)
     return false
   end,
 })

@@ -4,7 +4,7 @@ import {
   gtubeAsOnlyText, gtubeInLongText, gtubeLine, hiddenText, onlyTextInMail, partAfterText, partAlone, skippedText,
   withoutBlankLine, wrongHeaders, type PartWith,
 } from "../lib/mime.ts";
-import { largeForms, manySignsInSecondReading } from "../lib/large-mail.ts";
+import { largeForms, manySignsInSecondReading, overloads } from "../lib/large-mail.ts";
 import type { Level, Message } from "./check.ts";
 
 const texts: Readonly<Record<string, { readonly text: string; readonly levels: readonly Level[] }>> = {
@@ -19,10 +19,7 @@ const forms: Readonly<Record<string, PartWith>> = {
   ...skippedText,
   ...wrongHeaders,
   "a mail with only text": onlyTextInMail,
-  ...hiddenForms.longLines,
-  ...hiddenForms.characterSets,
-  ...hiddenForms.boundaries,
-  ...hiddenForms.joinedLines,
+  ...Object.fromEntries(Object.values(hiddenForms).flatMap((group) => Object.entries(group))),
 };
 
 /** Each message must get a refusal at these levels. */
@@ -44,7 +41,7 @@ export function hostileMail(recipient: string): Message[] {
       // In a message with one part, Postfix adds the blank line.
       { name: `hostile/${kind}, a part without the blank line`, text: partAfterText(recipient, withoutBlankLine(text)), levels },
     );
-    for (const [name, build] of Object.entries(largeForms)) {
+    for (const [name, build] of Object.entries({ ...largeForms, ...overloads })) {
       messages.push({ name: `hostile/${kind}, ${name}`, text: build(recipient, text), levels });
     }
   }

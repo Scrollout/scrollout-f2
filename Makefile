@@ -90,7 +90,7 @@ check-docker:
 # Rspamd uses LuaJIT, and gives its settings to a file through the global name "rspamd_config".
 check-lua:
 	@echo "== Luacheck"
-	@$(FIND) -name '*.lua' -print0 | xargs -0 docker run --rm -v $(CURDIR):/src:ro -w /src $(LUACHECK_IMAGE) --std luajit --globals rspamd_config --
+	@$(FIND) -name '*.lua' -print0 | xargs -0 docker run --rm -v $(CURDIR):/src:ro -w /src $(LUACHECK_IMAGE) --std luajit --globals rspamd_config --max-cyclomatic-complexity 10 --
 
 check-helm:
 	@echo "== helm lint"

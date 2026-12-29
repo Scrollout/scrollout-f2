@@ -13,7 +13,7 @@ import {
 } from "./lib/admin-ui.ts";
 import { expectDelivery, expectReceived } from "./lib/clean-mail.ts";
 import { afterManyPoints, hiddenForms, similarForms, singleCrInHeader, typesNotRead } from "./lib/hidden-text.ts";
-import { largeForms, manySigns } from "./lib/large-mail.ts";
+import { largeForms, manySigns, mostReadings, overloads } from "./lib/large-mail.ts";
 import { textLines } from "./lib/logs.ts";
 import { rawMail, receivedMails, removeLargeMail, sendMail, sendMails, type Mail } from "./lib/mail.ts";
 import { messageNames, testMessage, type MessageName, type TestMessage } from "./lib/messages.ts";
@@ -303,6 +303,30 @@ for (const level of levels) {
   });
 }
 
+// research.md, R10, "Conversion to quoted-printable": Postfix changes the message after the check.
+test("a next hop without 8BITMIME gets no text that the filter did not see (FR-035, FR-036, edge case)", async () => {
+  const domain = newDomain();
+  const recipient = `user@${domain}`;
+  await api.apply(domain, { nextHop: "next-hop-limited.f2.test:2525", spamLevel: 10 });
+
+  // The conversion takes place, and changes a clean line into the line of the boundary.
+  const id = randomUUID();
+  const clean = partAlone(recipient, similarForms["a boundary with an equals sign and two digits"] ?? "")
+    .replace("Subject: notes for the meeting", `Subject: ${id}`);
+  const sent = await sendMail({ from: "sender@outside.example", recipients: [recipient], message: clean });
+  expect(sent.data).toMatch(accepted);
+  await expectReceived("next-hop-1", id);
+  const [mail] = await receivedMails("next-hop-1", id);
+  const received = await rawMail("next-hop-1", mail?.ID ?? "");
+  expect(received).toContain("Content-Transfer-Encoding: quoted-printable\r\n");
+  expect(received).toContain("caf=C3=A9");
+  expect(received).toContain("\r\n--c=3D1\r\n");
+
+  const messages = new Map(Object.entries(hiddenForms.conversion).map(([name, part]) => [name, partAlone(recipient, part(gtubeLine))]));
+  const replies = await repliesTo(domain, messages);
+  expect(replies).toEqual(Object.fromEntries([...messages.keys()].map((name) => [name, expect.stringMatching(gtubeOrTooComplex)])));
+});
+
 test("the next hop gets a space for a single CR in a header (FR-035, edge case)", async () => {
   const recipient = `user@${domains[1]}`;
   const id = randomUUID();
@@ -503,12 +527,28 @@ test("the filter reads the end of a large HTML text in each character set (FR-04
 });
 
 // research.md, R22: Rspamd looks for a mail address at each "@", and this needs the most memory.
-test("the filter has enough memory for each message under the size limit (FR-042, FR-033)", async () => {
+for (const [name, build] of Object.entries({ "many signs": manySigns, "the most readings": mostReadings })) {
+  test(`the filter has enough memory for a large message with ${name} (FR-042, FR-033)`, async () => {
+    test.setTimeout(120_000);
+    const domain = domains[10];
+    const { result } = await sendTo(domain, "clean", { message: build(`user@${domain}`), timeout: 60_000 });
+    expect(result.data).toMatch(accepted);
+    await removeLargeMail("next-hop-1", domain);
+  });
+}
+
+// research.md, R10, "Limits against overload": they count for the complete message.
+test("the filter refuses a message whose parts need too much memory together (FR-042, FR-033)", async () => {
   test.setTimeout(120_000);
   const domain = domains[10];
-  const { result } = await sendTo(domain, "clean", { message: manySigns(`user@${domain}`), timeout: 60_000 });
-  expect(result.data).toMatch(accepted);
-  await removeLargeMail("next-hop-1", domain);
+  const recipient = `user@${domain}`;
+  const before = await startTimes("content-filter");
+  for (const [name, build] of Object.entries(overloads)) {
+    // oxlint-disable-next-line no-await-in-loop -- one large message after the other.
+    const { result } = await sendTo(domain, "clean", { message: build(recipient, cleanLine), timeout: 60_000 });
+    expect.soft(result.data, name).toBe(tooComplex);
+  }
+  expect(await startTimes("content-filter"), "the filter did not start again").toBe(before);
 });
 
 // research.md, R10: from 8,192 elements on, the filter no longer compares the text and the target of a link.

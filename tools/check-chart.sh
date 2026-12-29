@@ -30,80 +30,91 @@ document() {
   }' "$1"
 }
 
+# has <object> <fault> <text>...: the object has each text.
+has() {
+  local object=$1 fault=$2 wanted
+  shift 2
+  for wanted in "$@"; do
+    [[ ${object} == *"${wanted}"* ]] || fail "${fault}: ${wanted}"
+  done
+}
+
+# refuses <output> <fault> <other fault> <text> [<more values>...]: the chart refuses these values, and its error has the text.
+refuses() {
+  local output=$1 fault=$2 other=$3 text=$4
+  shift 4
+  if render "${output}" "$@"; then
+    fail "${fault}"
+  elif ! grep -q "${text}" "${work}/error"; then
+    fail "${other}: another error: $(<"${work}/error")"
+  fi
+}
+
 own=(--set keycloak.enabled=false --set hosts.login= --set identityProvider.issuer=https://login.example.com/f2)
 networks=(--set 'identityProvider.networks={192.0.2.0/24,2001:db8::/32}')
 
-if render "${work}/own" "${own[@]}" "${networks[@]}"; then
+check_own_provider() {
+  local part
+  if ! render "${work}/own" "${own[@]}" "${networks[@]}"; then
+    fail "own provider: $(<"${work}/error")"
+    return
+  fi
   if grep -nE '^ *(- )?(host|hosts|hostnames|dnsNames|hostname): .*""' "${work}/own"; then fail "own provider: an empty host name"; fi
   for part in admin-ui config-read config-write; do
-    policy=$(document "${work}/own" NetworkPolicy "${part}-out-to-identity-provider")
-    for wanted in "matchLabels: { app: \"${part}\" }" "policyTypes: [Egress]" "cidr: \"192.0.2.0/24\"" "cidr: \"2001:db8::/32\"" "port: 443 }"; do
-      [[ ${policy} == *"${wanted}"* ]] || fail "own provider: the policy of ${part} does not have: ${wanted}"
-    done
+    has "$(document "${work}/own" NetworkPolicy "${part}-out-to-identity-provider")" "own provider: the policy of ${part} does not have" \
+      "matchLabels: { app: \"${part}\" }" "policyTypes: [Egress]" "cidr: \"192.0.2.0/24\"" "cidr: \"2001:db8::/32\"" "port: 443 }"
   done
-else
-  fail "own provider: $(<"${work}/error")"
-fi
+}
 
-if render "${work}/port" "${own[@]}" "${networks[@]}" --set identityProvider.port=8443; then
+check_own_port() {
+  if ! render "${work}/port" "${own[@]}" "${networks[@]}" --set identityProvider.port=8443; then
+    fail "own port: $(<"${work}/error")"
+    return
+  fi
   [[ $(document "${work}/port" NetworkPolicy admin-ui-out-to-identity-provider) == *"port: 8443 }"* ]] || fail "own port: the policy does not have it"
-else
-  fail "own port: $(<"${work}/error")"
-fi
+}
 
-if render "${work}/none" "${own[@]}"; then
-  fail "own provider without its networks: the chart does not refuse it"
-elif ! grep -q 'Set identityProvider.networks' "${work}/error"; then
-  fail "own provider without its networks: another error: $(<"${work}/error")"
-fi
+write_ca() { printf 'identityProvider:\n  certificateAuthority: |\n%s\n' "    ${2//$'\n'/$'\n    '}" >"$1"; }
 
-# A provider whose certificate comes from the CA of the company.
-company_ca='-----BEGIN CERTIFICATE-----
+# check_trust_of <part>: the part has the certificate of the company, and a new one restarts it.
+check_trust_of() {
+  local text
+  text=$(document "${work}/ca" Deployment "$1")
+  has "$(sed -n '/^          name: trusted-certificates$/,/^        -/p' <<<"${text}")" "own CA: the folder of $1 does not have" \
+    "secret: { name: test-ca, items: [{ key: tls.crt, path: test-ca.crt }] }" "configMap: { name: identity-provider-ca }"
+  # Kubernetes replaces the pods only if their template changes. The programs read the folder only at their start.
+  [[ ${text} != "$(document "${work}/other-ca" Deployment "$1")" ]] || fail "own CA: a new certificate does not restart $1"
+}
+
+# A provider whose certificate comes from the CA of the company. It compares with the output of check_own_provider.
+check_own_ca() {
+  local part company_ca='-----BEGIN CERTIFICATE-----
 MIIBcompanyCA+/=
 -----END CERTIFICATE-----'
-other_ca=${company_ca/company/another}
-write_ca() { printf 'identityProvider:\n  certificateAuthority: |\n%s\n' "    ${2//$'\n'/$'\n    '}" >"$1"; }
-write_ca "${work}/ca.yaml" "${company_ca}"
-write_ca "${work}/other-ca.yaml" "${other_ca}"
-if render "${work}/ca" "${own[@]}" "${networks[@]}" --values "${work}/ca.yaml" &&
-  render "${work}/other-ca" "${own[@]}" "${networks[@]}" --values "${work}/other-ca.yaml"; then
+  write_ca "${work}/ca.yaml" "${company_ca}"
+  write_ca "${work}/other-ca.yaml" "${company_ca/company/another}"
+  if ! render "${work}/ca" "${own[@]}" "${networks[@]}" --values "${work}/ca.yaml" ||
+    ! render "${work}/other-ca" "${own[@]}" "${networks[@]}" --values "${work}/other-ca.yaml"; then
+    fail "own CA: $(<"${work}/error")"
+    return
+  fi
   [[ $(document "${work}/ca" ConfigMap identity-provider-ca | sed 's/^ *//') == *"${company_ca}"* ]] || fail "own CA: no ConfigMap has the certificate"
-  for part in admin-ui config-read config-write; do
-    text=$(document "${work}/ca" Deployment "${part}")
-    volume=$(sed -n '/^          name: trusted-certificates$/,/^        -/p' <<<"${text}")
-    for wanted in "secret: { name: test-ca, items: [{ key: tls.crt, path: test-ca.crt }] }" "configMap: { name: identity-provider-ca }"; do
-      [[ ${volume} == *"${wanted}"* ]] || fail "own CA: the folder of ${part} does not have: ${wanted}"
-    done
-    # Kubernetes replaces the pods only if their template changes. The programs read the folder only at their start.
-    [[ ${text} != "$(document "${work}/other-ca" Deployment "${part}")" ]] || fail "own CA: a new certificate does not restart ${part}"
-  done
+  for part in admin-ui config-read config-write; do check_trust_of "${part}"; done
   [[ $(document "${work}/ca" Deployment config-worker) == "$(document "${work}/own" Deployment config-worker)" ]] || fail "own CA: it changes config-worker"
-else
-  fail "own CA: $(<"${work}/error")"
-fi
-if grep -n 'identity-provider-ca' "${work}/own"; then fail "public CA: the chart has a ConfigMap for another one"; fi
-if render "${work}/no-ca" "${own[@]}" "${networks[@]}" --set identityProvider.certificateAuthority=/etc/ssl/ca.crt; then
-  fail "own CA: the chart does not refuse a value that is no certificate"
-elif ! grep -q 'Set identityProvider.certificateAuthority' "${work}/error"; then
-  fail "own CA, no certificate: another error: $(<"${work}/error")"
-fi
+}
 
 # No part needs a volume provider: each volume is a folder on a server that the values name.
-if render "${work}/volumes" --set postgresql.server=database-server; then
-  volume=$(document "${work}/volumes" PersistentVolume f2-database-0)
-  for wanted in "path: /var/lib/f2/database" "name: database-postgresql-0" 'values: ["database-server"]' "persistentVolumeReclaimPolicy: Retain"; do
-    [[ ${volume} == *"${wanted}"* ]] || fail "volumes: the volume of the database does not have: ${wanted}"
-  done
+check_volumes() {
+  local claims
+  if ! render "${work}/volumes" --set postgresql.server=database-server; then
+    fail "volumes: $(<"${work}/error")"
+    return
+  fi
+  has "$(document "${work}/volumes" PersistentVolume f2-database-0)" "volumes: the volume of the database does not have" \
+    "path: /var/lib/f2/database" "name: database-postgresql-0" 'values: ["database-server"]' "persistentVolumeReclaimPolicy: Retain"
   claims=$(grep -c '^  volumeClaimTemplates:$' "${work}/volumes")
   [[ $(grep -c '^        storageClassName: f2-local$' "${work}/volumes") == "${claims}" ]] || fail "volumes: a claim needs a volume provider"
-else
-  fail "volumes: $(<"${work}/error")"
-fi
-if render "${work}/no-server" --set postgresql.server=; then
-  fail "no server for the database: the chart does not refuse it"
-elif ! grep -q 'Set postgresql.server' "${work}/error"; then
-  fail "no server for the database: another error: $(<"${work}/error")"
-fi
+}
 
 # Envoy cannot write the time of its own messages in the format of RFC 3339. Kubernetes writes the correct time before each line.
 # These parts of a log format have no time: thread, level, name of the logger, place in the code, and text.
@@ -166,16 +177,31 @@ check_wait_behind_proxy() {
 }
 
 # The optional Keycloak is behind the admin proxy, so no part needs a way to an outside provider.
-if render "${work}/keycloak"; then
+check_keycloak() {
+  if ! render "${work}/keycloak"; then
+    fail "Keycloak: $(<"${work}/error")"
+    return
+  fi
   if grep -n 'out-to-identity-provider' "${work}/keycloak"; then fail "Keycloak: a way to an outside provider"; fi
   [[ $(document "${work}/keycloak" Certificate admin-hosts) == *'"login.f2.test"'* ]] || fail "Keycloak: its name is not in the certificate"
   check_log_format "${work}/keycloak"
   check_release_id "${work}/keycloak"
   check_proxy_targets "${work}/keycloak"
   check_wait_behind_proxy "${work}/keycloak"
-else
-  fail "Keycloak: $(<"${work}/error")"
-fi
+}
+
+check_own_provider
+check_own_port
+refuses "${work}/none" "own provider without its networks: the chart does not refuse it" "own provider without its networks" \
+  'Set identityProvider.networks' "${own[@]}"
+check_own_ca
+if grep -n 'identity-provider-ca' "${work}/own"; then fail "public CA: the chart has a ConfigMap for another one"; fi
+refuses "${work}/no-ca" "own CA: the chart does not refuse a value that is no certificate" "own CA, no certificate" \
+  'Set identityProvider.certificateAuthority' "${own[@]}" "${networks[@]}" --set identityProvider.certificateAuthority=/etc/ssl/ca.crt
+check_volumes
+refuses "${work}/no-server" "no server for the database: the chart does not refuse it" "no server for the database" \
+  'Set postgresql.server' --set postgresql.server=
+check_keycloak
 
 if ((failed)); then exit 1; fi
 echo "== chart: with an own identity provider, and with Keycloak"

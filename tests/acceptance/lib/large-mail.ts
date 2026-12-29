@@ -45,3 +45,37 @@ export function manySignsInSecondReading(recipient: string, text: string): strin
   const line = `${"a@".repeat(400)}\r\n`;
   return `${headers(recipient, "text/html")}\r\n<meta charset="utf-7"><p>${utf7(text)}</p>\r\n${line.repeat(2600)}`;
 }
+
+/** Four names of character sets, and a line that has other ASCII characters with each of them. */
+const fourNames = `${["utf-7", "hz-gb-2312", "iso-2022-jp", "iso-2022-kr"].map((name) => `<meta charset=${name}>`).join("")}<p>+ADo- ~{!!~} \u001B$B!!\u001B(B \u000E!!\u000F</p>\r\n`;
+const twoWideNames = "<meta charset=utf-16be><meta charset=utf-16le><p>\u0000xy\u0000</p>\r\n";
+
+function htmlPart(start: string, line: string, size: number): string {
+  return `Content-Type: text/html; charset=us-ascii\r\n\r\n${start}${line.repeat(Math.floor(size / line.length))}`;
+}
+
+function htmlMail(recipient: string, parts: readonly string[]): string {
+  return `${headers(recipient, "multipart/mixed; boundary=c1")}\r\n${parts.map((part) => `--c1\r\n${part}\r\n`).join("")}--c1--\r\n`;
+}
+
+const signLine = `${"a@".repeat(400)}\r\n`;
+
+/** Each part is small enough for the filter, but not all of them together (research.md, R10, "Limits against overload"). */
+export const overloads: Readonly<Record<string, (recipient: string, text: string) => string>> = {
+  "six parts with many signs in other readings": (recipient, text) =>
+    htmlMail(recipient, Array.from({ length: 6 }, () => htmlPart(`<p>${text}</p>${fourNames}`, signLine, 1_800_000))),
+  "a large text with many links in other readings": (recipient, text) =>
+    htmlMail(recipient, [htmlPart(`<p>${text}</p>${fourNames}`, `${"www.a ".repeat(130)}\r\n`, 25_800_000)]),
+  "a large text with many names of domains in two readings": (recipient, text) =>
+    htmlMail(recipient, [`Content-Type: text/plain; charset=utf-7\r\n\r\n${text}\r\n+ADo-\r\n${`${"a.co\t".repeat(190)}\r\n`.repeat(26_000)}`]),
+  "a large text that grows in other readings": (recipient, text) =>
+    htmlMail(recipient, [htmlPart(`<p>${text}</p>${twoWideNames}`, signLine, 25_800_000)]),
+};
+
+/** The clean message that needs the most memory (research.md, R22): both numbers are just under the limits. */
+export function mostReadings(recipient: string): string {
+  return htmlMail(recipient, [
+    htmlPart("<meta charset=ibm037><p>", signLine, 24_100_000),
+    htmlPart(fourNames, signLine, 385_000),
+  ]);
+}

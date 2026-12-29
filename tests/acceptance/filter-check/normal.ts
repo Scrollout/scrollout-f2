@@ -1,5 +1,5 @@
 /** Own messages for what the public collections lack: bounces, invitations, signed mail, mail of shops and companies, and many languages. */
-import { manySigns } from "../lib/large-mail.ts";
+import { manySigns, mostReadings } from "../lib/large-mail.ts";
 import { similarForms } from "../lib/hidden-text.ts";
 import { base64, calendar, cleanLine, clearHeaders, normalParts, partAfterText, partAlone, sameHeaderTwice } from "../lib/mime.ts";
 import type { Message } from "./check.ts";
@@ -95,6 +95,9 @@ export function normalMail(recipient: string): Message[] {
   for (const [name, parts] of Object.entries(normalParts)) {
     messages.push({ name: `own/${name}, after a text`, text: partAfterText(recipient, ...parts), levels: [1, 5, 10] });
   }
-  messages.push({ name: "own/a text of 25 MiB with many signs", text: manySigns(recipient), levels: [10] });
+  messages.push(
+    { name: "own/a text of 25 MiB with many signs", text: manySigns(recipient), levels: [10] },
+    { name: "own/a text of 25 MiB with the most readings", text: mostReadings(recipient), levels: [10] },
+  );
   return messages;
 }

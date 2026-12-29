@@ -75,6 +75,17 @@ services:
     <<: *next-hop
     networks: { f2-mail: { ipv4_address: 172.30.25.23 } }
 
+  # Offers STARTTLS but refuses it, or does not offer 8BITMIME. The port decides.
+  next-hop-limited:
+    image: f2-test-runner
+    pull_policy: never
+    init: true
+    restart: unless-stopped
+    command: [node, /tests/lib/limited-next-hop.ts]
+    volumes:
+      - ../../tests/acceptance:/tests:ro
+    networks: { f2-mail: { ipv4_address: 172.30.25.24 } }
+
   # The mail server of the sender. It gets the bounces.
   outside-mail:
     <<: *next-hop

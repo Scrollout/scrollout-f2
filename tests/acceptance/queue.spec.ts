@@ -290,6 +290,21 @@ test("a next hop without encryption gets no mail (FR-058)", async () => {
   expect(await receivedMails("next-hop-plain", sent.id)).toHaveLength(0);
 });
 
+// The next hop refuses the encryption here, not the message (research.md, R23, "Permanent errors").
+test("mail waits if the next hop refuses to start the encryption (FR-058, FR-045)", async () => {
+  await Promise.all([501, 502, 554].map(async (code) => {
+    const domain = newDomain();
+    await api.apply(domain, { nextHop: `next-hop-limited.f2.test:2${code}`, spamLevel: 5 });
+    const sent = await sendAccepted(domain);
+    const reason = new RegExp(`TLS is required, but host \\S+ refused to start TLS: ${code} `, "u");
+    expect(await waitForDelay(sent.queueId)).toMatch(reason);
+    const log = await deliveriesTo(`user@${domain}`);
+    expect(log).toMatch(/dsn=4\.\d+\.\d+, status=deferred /u);
+    expect(log).not.toContain("status=bounced");
+    expect(await receivedMails("outside-mail", sent.sender)).toHaveLength(0);
+  }));
+});
+
 test("a sender cannot switch off the encryption to a next hop (FR-058)", async () => {
   const [domain, encrypted] = [newDomain(), newDomain()];
   await Promise.all([api.apply(domain, plain), api.apply(encrypted, working)]);

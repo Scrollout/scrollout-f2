@@ -106,16 +106,58 @@ const joinedLines: Forms = {
   "a text with joined lines in another order of the parameters": (text) => `Content-Type: text/plain; DelSp="yes"; Format=Flowed\r\n\r\n${split(text, " \r\n")}`,
 };
 
+/** One text with 8-bit letters. Postfix converts it for a next hop that does not offer 8BITMIME. */
+const eightBit = "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\nThe caf\u00C3\u00A9 opens at ten.\r\n";
+
+/** A line in 8 bits before the text. After the conversion, the line starts a part. */
+function eightBitPart(boundary: string, line: string, next: PartWith, later = ""): PartWith {
+  return (text) => `${mixed}="${boundary}"\r\n\r\n--${boundary}\r\n${eightBit}${line}\r\n${next(text)}\r\n${later}--${boundary}--`;
+}
+
+/** Postfix takes this line for a header and does not convert it. A mail program then decodes the text, because it sees no new part. */
+const quotedLine: PartWith = (text) => `X-Note: ${text.replaceAll(/^.|[*:@]/gu, (character) => `=${(character.codePointAt(0) ?? 0).toString(16).toUpperCase()}`)}`;
+
+const base64Text: PartWith = (text) => `Content-Type: text/plain\r\n${base64(text.padEnd(Math.ceil(text.length / 3) * 3))}`;
+
+/** T211: at the delivery, Postfix finds or makes the line of a boundary in a text of 8 bits. */
+const conversion: Forms = {
+  "other text after the boundary": eightBitPart("c1", "--c1x", quotedLine),
+  "other text after the last boundary": eightBitPart("c1", "--c1--x", quotedLine),
+  "the boundary of a later part, which starts with the boundary around it":
+    eightBitPart("c1", "--c1x", quotedLine, `--c1\r\n${mixed}=c1x\r\n\r\n--c1x\r\n${cleanText}--c1x--\r\n`),
+  "an equals sign that becomes a boundary": eightBitPart("c=3D1", "--c=1", base64Text),
+  "a letter of 8 bits that becomes a boundary": eightBitPart("c=E91", "--c\u00E91", base64Text),
+  "a control character that becomes a boundary": eightBitPart("c=071", "--c\u00071", base64Text),
+  "a space at the end of a line that becomes a boundary": eightBitPart("c=20", "--c ", base64Text),
+  "an equals sign after a long line that becomes a boundary": eightBitPart("c=3D1", `${"a".repeat(73)}--c=1`, base64Text),
+};
+
+/** The first 34 bytes of a text. Their Base64 ends with "==". */
+const firstPiece = Buffer.from("Notes for the meeting of today.".padEnd(34)).toString("base64");
+
+/** T212: some mail programs read on after the "=" of Base64. */
+const base64AfterEnd: Forms = {
+  "Base64 with one = between two pieces": (text) => `Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n${firstPiece.slice(0, -1)}\r\n${Buffer.from(text).toString("base64")}`,
+  "Base64 with = in its middle": (text) => {
+    const content = Buffer.from(`Notes for the meeting of today, see below. ${text}`).toString("base64");
+    return `Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n${content.slice(0, 43)}=${content.slice(43)}`;
+  },
+};
+
 /** Rspamd reads no text of such a part, but a mail program can show it (RFC 2045, section 5.2). */
 export const typesNotRead = ["foo", "plain", '"text/plain"', "multipart/mixed", "multipart/mixed; boundary=zz"] as const;
 
-export const hiddenForms = { longLines, characterSets, boundaries, joinedLines } as const;
+export const hiddenForms = { longLines, characterSets, boundaries, joinedLines, conversion, base64AfterEnd } as const;
 
 /** Clean mail that is like the forms above. The filter must not refuse it. */
 export const similarForms: Readonly<Record<string, string>> = {
   "a boundary on its own line": `Content-Type: multipart/mixed;\r\n\tboundary="c1"\r\n\r\n--c1\r\n${cleanText}--c1--`,
   "a boundary of 40 characters in the form of RFC 2231": oneBoundary(`boundary*=us-ascii'en'${"%61".repeat(40)}`, "a".repeat(40))(cleanLine),
   "a boundary of 70 characters with its character set": oneBoundary(`boundary*=us-ascii'en'${"a".repeat(70)}`, "a".repeat(70))(cleanLine),
+  "spaces and tabs after each boundary": `${mixed}=c1\r\n\r\n--c1 \t \r\n${cleanText}--c1-- \t `,
+  "a boundary with an equals sign and two digits": `${mixed}="==20==_c=3D1"\r\n\r\n--==20==_c=3D1\r\n${eightBit}--c=1\r\n--==20==_c=3D1--`,
+  "Base64 with one = and empty lines after it": `Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(cleanLine.padEnd(35)).toString("base64")}\r\n\r\n\r\n`,
+  "Base64 with two = and empty lines after it": `Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(cleanLine.padEnd(34)).toString("base64")}\r\n\r\n\r\n`,
   "a text with joined lines": `${flowed}\r\n\r\n${split(cleanLine, " \r\n")}`,
   "a text with joined lines of 998 bytes": `${flowed}\r\n\r\n${"a".repeat(lineLimit - 1)} \r\n${cleanLine}`,
   "HTML that names four other character sets": `Content-Type: text/html\r\n\r\n${["utf-32", "utf-16be", "bocu-1", "utf-7"].map((name) => `<meta charset="${name}">`).join("")}<p>${cleanLine}</p>`,

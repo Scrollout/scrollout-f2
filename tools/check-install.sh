@@ -54,42 +54,60 @@ lacks() { local text; for text in "${@:2}"; do ! grep -qF -- "${text}" "${work}/
 always=("https://admin.example" "https://api.example" "https://login.example/admin" "For test systems only.")
 account=("WARNING: The temporary account of Keycloak exists." "docker exec node kubectl --namespace f2 get secret keycloak-temporary-account")
 
-echo "== install: the output with the temporary account"
-install exists || fail "with the account" "the installation failed"
-has "with the account" "${always[@]}" "${account[@]}"
+check_with_account() {
+  echo "== install: the output with the temporary account"
+  install exists || fail "with the account" "the installation failed"
+  has "with the account" "${always[@]}" "${account[@]}"
+}
 
-echo "== install: the output without the temporary account"
-install absent || fail "without the account" "the installation failed"
-has "without the account" "${always[@]}"
-lacks "without the account" "temporary account" "keycloak-temporary-account"
+check_without_account() {
+  echo "== install: the output without the temporary account"
+  install absent || fail "without the account" "the installation failed"
+  has "without the account" "${always[@]}"
+  lacks "without the account" "temporary account" "keycloak-temporary-account"
+}
 
 # A silent end would hide that the account still exists.
-echo "== install: no answer of Keycloak"
-if install broken; then fail "no answer" "the installation did not fail"; fi
-has "no answer" "Connection refused"
+check_no_answer() {
+  echo "== install: no answer of Keycloak"
+  if install broken; then fail "no answer" "the installation did not fail"; fi
+  has "no answer" "Connection refused"
+}
 
 # Envoy Gateway replaces the pods only after the end of "helm upgrade". Until then, the old ones are ready.
-echo "== install: the proxies get their new settings"
-install absent || fail "proxies" "the installation failed"
-calls=$(sed -n '/^helm upgrade --install f2 /,$p' "${work}/calls" | grep -F -- "--namespace envoy-gateway-system" || true)
-[[ ${calls} =~ ^[^$'\n']*\ wait\ [^$'\n']*f2-release}=7\ [^$'\n']*$'\n'[^$'\n']*\ rollout\ status\ [^$'\n']*$ ]] ||
-  fail "proxies" "no wait for the new settings, then for the pods: ${calls}"
-for state in old stuck; do
-  if FAKE_PROXY=${state} install absent; then fail "proxy: ${state}" "the installation did not fail"; fi
-  lacks "proxy: ${state}" "All parts are ready"
-done
+check_proxies() {
+  local calls state
+  echo "== install: the proxies get their new settings"
+  install absent || fail "proxies" "the installation failed"
+  calls=$(sed -n '/^helm upgrade --install f2 /,$p' "${work}/calls" | grep -F -- "--namespace envoy-gateway-system" || true)
+  [[ ${calls} =~ ^[^$'\n']*\ wait\ [^$'\n']*f2-release}=7\ [^$'\n']*$'\n'[^$'\n']*\ rollout\ status\ [^$'\n']*$ ]] ||
+    fail "proxies" "no wait for the new settings, then for the pods: ${calls}"
+  for state in old stuck; do
+    if FAKE_PROXY=${state} install absent; then fail "proxy: ${state}" "the installation did not fail"; fi
+    lacks "proxy: ${state}" "All parts are ready"
+  done
+}
 
 # Without its own image, a platform program writes times in a wrong format. So a missing name must not stay silent.
-echo "== install: the platform programs get their own images"
-install absent || fail "images" "the installation failed"
-while read -r name release value; do
-  if [[ -z ${name} || ${name} == "#" ]]; then continue; fi
-  grep -qE "^helm upgrade --install ${release} .*--set-string ${value}.repository=registry.example:5000/program --set-string ${value}.tag=1( |$)" "${work}/calls" ||
-    fail "images" "${release} does not get the image ${name}"
-done <"${root}/deploy/platform/images.txt"
-if FAKE_IMAGE="" install absent; then fail "no image" "the installation did not fail"; fi
-has "no image" "Set images.cert-manager-controller"
-lacks "no image" "All parts are ready"
+check_images() {
+  local name release value
+  echo "== install: the platform programs get their own images"
+  install absent || fail "images" "the installation failed"
+  while read -r name release value; do
+    if [[ -z ${name} || ${name} == "#" ]]; then continue; fi
+    grep -qE "^helm upgrade --install ${release} .*--set-string ${value}.repository=registry.example:5000/program --set-string ${value}.tag=1( |$)" "${work}/calls" ||
+      fail "images" "${release} does not get the image ${name}"
+  done <"${root}/deploy/platform/images.txt"
+  if FAKE_IMAGE="" install absent; then fail "no image" "the installation did not fail"; fi
+  has "no image" "Set images.cert-manager-controller"
+  lacks "no image" "All parts are ready"
+}
+
+check_with_account
+check_without_account
+check_no_answer
+check_proxies
+check_images
 
 if ((failed)); then
   echo "The last output:" >&2

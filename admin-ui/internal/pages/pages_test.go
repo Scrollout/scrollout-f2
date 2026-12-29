@@ -746,6 +746,24 @@ func TestASecondSaveOfTheSameValues(t *testing.T) {
 	}
 }
 
+// One stored change has one line, with the source address of the request that made it (data model, "source address").
+func TestTheLogOfASecondSave(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	const ownPage = "/domains/a.example/changes/7"
+	values := form("a.example", "new.a.example", "5", "")
+	s.api.set("PUT /domains/a.example", http.StatusAccepted, fmt.Sprintf(change, "waiting"))
+	equal(t, "first save", s.post("/domains/new", values).location, ownPage)
+
+	s.api.set("PUT /domains/a.example", http.StatusPreconditionFailed, problem("domain-exists", 412))
+	s.api.set("GET /changes", http.StatusOK, fmt.Sprintf(`{"changes":[{"revision":7,"actor":{"issuer":%q,"subject":"7","name":"A Person"},`+
+		`"domain":"a.example","newValues":{"nextHop":"new.a.example","spamLevel":5},"result":"waiting"}]}`, s.provider.Issuer))
+	second := s.post("/domains/new", values)
+	equal(t, "status of the second save", second.status, http.StatusSeeOther)
+	equal(t, "second save", second.location, ownPage)
+	equal(t, "log lines", strings.Count(s.log.String(), `"msg":"changeStored"`), 1)
+}
+
 // A person saves a domain that waits, but its addition has failed in the meantime. So the domain does not exist.
 func TestTheAdditionFailedBeforeASave(t *testing.T) {
 	t.Parallel()
