@@ -273,10 +273,13 @@ func (s *Sessions) AccountOf(ctx context.Context, id string) (store.Account, err
 	return account, err
 }
 
-// Left gives the time until the end of an open session, or ErrEnded. The question does not extend the session.
-func (s *Sessions) Left(ctx context.Context, id string) (TimeLeft, error) {
+// Left gives the time until the end of an open session, or ErrEnded. With an error, it gives only the account, if known.
+// The question does not extend the session.
+func (s *Sessions) Left(ctx context.Context, id string) (store.Account, TimeLeft, error) {
+	var account store.Account
 	var left TimeLeft
 	err := s.store.UseSession(ctx, HashOf(id), func(found store.Session) (store.Change, error) {
+		account = found.Account
 		if found.Expired {
 			return store.Change{}, ErrEnded
 		}
@@ -293,9 +296,9 @@ func (s *Sessions) Left(ctx context.Context, id string) (TimeLeft, error) {
 		return store.Change{}, nil
 	})
 	if errors.Is(err, store.ErrNotFound) {
-		return TimeLeft{}, ErrEnded
+		return store.Account{}, TimeLeft{}, ErrEnded
 	}
-	return left, err
+	return account, left, err
 }
 
 // askProvider gives the tokens to use, and their encrypted form if they are new.

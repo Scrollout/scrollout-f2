@@ -15,9 +15,10 @@ import {
   resultOf,
   save,
   saveAndWait,
+  spamLevel,
   startLogin,
 } from "./lib/admin-ui.ts";
-import { apiToken, authorizationUrl, fillCode, fillPassword } from "./lib/login.ts";
+import { apiToken, authorizationUrl, fillCode, fillLogin, fillPassword } from "./lib/login.ts";
 import { administratorApi, type SettingsApi } from "./lib/settings-api.ts";
 import { system } from "./lib/system.ts";
 
@@ -249,6 +250,69 @@ test("a session that no action can extend also ends with a warning, and the valu
   await check(page, "end of the session");
   // The person can still copy the values.
   await expect(page.locator("#domain")).toHaveValue(domain);
+});
+
+const typed = "typed.example:2525";
+
+/**
+ * Opens the page of a change that waits, and types other values into its form. The result comes only after the call of the
+ * function that this one gives. Until then, the questions of the script get no answer.
+ */
+async function typeWhileAChangeWaits(page: Page): Promise<() => Promise<void>> {
+  const domain = newDomain();
+  const result = `${adminUi}/domains/${domain}/changes/*/result`;
+  await page.route(result, async () => {
+    await Promise.resolve();
+  });
+  await openNewDomain(page, domain, valid.nextHop);
+  await save(page);
+  await expectChangePage(page, domain);
+  await field(page, "Next hop").fill(typed);
+  await spamLevel(page, 10).check();
+  return async () => {
+    await page.unroute(result);
+  };
+}
+
+/** The script gives up a question after 10 seconds, and asks again one second later. */
+const nextQuestion = { timeout: 20_000 };
+
+test("the page of a waiting change keeps the typed values after the end of the session (FR-016, SC-009)", async ({ page }) => {
+  await logInNewAdministrator(page);
+  const answer = await typeWhileAChangeWaits(page);
+  const address = page.url();
+  const other = await page.context().newPage();
+  await other.goto(`${adminUi}/domains`);
+  await logOutButton(other).click();
+  await expect(logOutButton(other)).toBeHidden();
+  await answer();
+
+  const ended = page.getByRole("alertdialog", { name: "Your session has ended" });
+  await expect(ended).toBeVisible(nextQuestion);
+  // No other question comes: the next one would be a second later.
+  const more = page.waitForRequest(/\/result$/u, { timeout: 3000 });
+  await expect(more).rejects.toThrow(/timeout/iu);
+  await page.keyboard.press("Enter");
+  await expect(ended).toBeHidden();
+  expect(page.url()).toBe(address);
+  await expect(field(page, "Next hop")).toHaveValue(typed);
+  await expect(spamLevel(page, 10)).toBeChecked();
+});
+
+test("the page of a waiting change says that the role is missing (FR-005)", async ({ page, browser }) => {
+  await logInNewAdministrator(page);
+  const answer = await typeWhileAChangeWaits(page);
+  // The session of a person without the role takes the place of the first one.
+  const without = await browser.newContext();
+  const other = await without.newPage();
+  const account = await createAccount({ administrator: false });
+  await startLogin(other);
+  await fillLogin(other, account);
+  await expect(other.getByRole("heading", { name: "Role missing" })).toBeVisible();
+  await page.context().addCookies((await without.cookies(adminUi)).filter(({ name }) => name === "__Host-session"));
+  await without.close();
+  await answer();
+  await expect(page.getByRole("heading", { name: "Role missing" })).toBeVisible(nextQuestion);
 });
 
 /** WCAG 2.2.1 has an exception for a limit of more than 20 hours. */

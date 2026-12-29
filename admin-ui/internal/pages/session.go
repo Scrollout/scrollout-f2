@@ -28,8 +28,9 @@ func (p *Pages) extendSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Pages) writeTime(v visit) {
-	left, err := p.sessions.Left(v.r.Context(), session.IDOf(v.r))
+	account, left, err := p.sessions.Left(v.r.Context(), session.IDOf(v.r))
 	if err != nil {
+		v.account, v.r = account, v.r.WithContext(platform.WithAccount(v.r.Context(), account.Subject))
 		p.failTime(v, err)
 		return
 	}

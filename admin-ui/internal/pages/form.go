@@ -103,10 +103,15 @@ func (p *Pages) changeForm(v visit) {
 		return
 	}
 	form := existingDomainForm(found)
-	if last.Result == apiclient.Failed {
-		form.LastFailed = changeAddress(last.Domain, last.Revision)
-	}
+	form.noteFailed(last)
 	p.showForm(v, http.StatusOK, form)
+}
+
+// noteFailed adds the note about the last change of the domain, if it failed.
+func (f *formView) noteFailed(last apiclient.Change) {
+	if last.Result == apiclient.Failed {
+		f.LastFailed = changeAddress(last.Domain, last.Revision)
+	}
 }
 
 func (p *Pages) showForm(v visit, status int, form formView) {

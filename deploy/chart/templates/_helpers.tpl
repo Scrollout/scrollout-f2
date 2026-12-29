@@ -17,6 +17,14 @@ podSelector:
   matchLabels: { gateway.envoyproxy.io/owning-gateway-name: {{ . | quote }} }
 {{- end }}
 
+{{/* The cluster DNS, as the target of a NetworkPolicy. */}}
+{{- define "f2.toClusterDns" -}}
+to:
+  - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+    podSelector: { matchLabels: { k8s-app: kube-dns } }
+ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+{{- end }}
+
 {{/* A TCP port list for a NetworkPolicy. */}}
 {{- define "f2.tcpPorts" -}}
 {{- range . }}
@@ -193,9 +201,12 @@ fsGroup: 65532
 seccompProfile: { type: RuntimeDefault }
 {{- end }}
 
-{{/* The probes of an own service. */}}
+{{/*
+The probes of an own service. A network rule knows the address of a new pod only a moment after its start,
+so a pod behind a proxy waits before it is ready. Without the wait, its first requests get an error.
+*/}}
 {{- define "f2.probes" -}}
-readinessProbe: { httpGet: { path: /readyz, port: 8082 }, periodSeconds: 2 }
+readinessProbe: { httpGet: { path: /readyz, port: 8082 }, initialDelaySeconds: 3, periodSeconds: 2 }
 livenessProbe: { httpGet: { path: /healthz, port: 8082 }, periodSeconds: 10, timeoutSeconds: 2 }
 {{- end }}
 

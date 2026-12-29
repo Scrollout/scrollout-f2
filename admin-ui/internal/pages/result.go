@@ -29,16 +29,27 @@ func newOutcome(change apiclient.Change) resultView {
 	return outcome
 }
 
-// changePage shows the result of a change, and the form with the values in use (FR-027).
+// changePage shows the result of a change, and the form with the values in use (FR-027). If a newer change failed, the form has
+// a note (FR-049). The page of the failed change says it already.
 func (p *Pages) changePage(v visit) {
 	change, found := p.readChange(v)
 	if !found {
 		return
 	}
-	if form, found := p.formOf(v, change); found {
-		form.Change = &changeView{Result: newOutcome(change), Address: changeAddress(change.Domain, change.Revision)}
-		p.showForm(v, http.StatusOK, form)
+	form, found := p.formOf(v, change)
+	if !found {
+		return
 	}
+	last, err := p.api.LastChange(v.r.Context(), v.token, change.Domain)
+	if err != nil {
+		p.fail(v, err)
+		return
+	}
+	if last.Revision != change.Revision {
+		form.noteFailed(last)
+	}
+	form.Change = &changeView{Result: newOutcome(change), Address: changeAddress(change.Domain, change.Revision)}
+	p.showForm(v, http.StatusOK, form)
 }
 
 // changedForm sends only the form, for the script of the page. After a failed change, other values are in use.

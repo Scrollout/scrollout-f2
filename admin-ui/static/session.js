@@ -128,6 +128,10 @@ warning.addEventListener("cancel", () => {
   current = null;
   void ask("POST");
 });
+// Another script of the page found that the session has ended, so this does not wait for its next question.
+document.addEventListener("session-ended", () => {
+  void ask("GET");
+});
 // A computer that slept, or a tab in the background, can be late.
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {

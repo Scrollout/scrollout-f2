@@ -17,6 +17,14 @@ async function ask(part) {
 }
 
 /**
+ * @param {Element} result
+ * @returns {boolean}
+ */
+function isFinal(result) {
+  return result.querySelector("[data-final]") !== null;
+}
+
+/**
  * After a failed change, other values are in use. What the person entered in the meantime stays, and so does the focus.
  * @returns {Promise<boolean>} False if there is no new form yet.
  */
@@ -50,36 +58,42 @@ async function updateForm() {
 }
 
 /**
+ * The session or the role is gone. Without a session, the answer has no page: session.js then shows its dialog, and this page
+ * stays with all typed values. Without the role, the page itself shows why.
+ * @param {Response} answer
+ * @returns {Promise<boolean>} True if the session has ended.
+ */
+async function explainRefusal(answer) {
+  if ((await answer.text()) === "") {
+    document.dispatchEvent(new Event("session-ended"));
+    return true;
+  }
+  location.reload();
+  return false;
+}
+
+/**
  * The element stays, and only its content changes. So a screen reader announces the new word.
  * @param {Element} result
- * @returns {Promise<void>}
+ * @returns {Promise<boolean>} True if no more questions are necessary.
  */
 async function update(result) {
   const answer = await ask("result");
   if (answer.status === 403) {
-    // The session or the role is gone. The page itself then shows why.
-    location.reload();
-    return;
+    return await explainRefusal(answer);
   }
   if (!answer.ok) {
-    return;
+    return false;
   }
   const { body } = new DOMParser().parseFromString(await answer.text(), "text/html");
   // The form comes first. Without it, the word stays, and the next question tries both again.
   if (body.querySelector("[data-previous]") !== null && !(await updateForm())) {
-    return;
+    return false;
   }
   if (body.textContent.trim() !== result.textContent.trim()) {
     result.replaceChildren(...body.childNodes);
   }
-}
-
-/**
- * @param {Element} result
- * @returns {boolean}
- */
-function isFinal(result) {
-  return result.querySelector("[data-final]") !== null;
+  return isFinal(result);
 }
 
 /**
@@ -87,21 +101,27 @@ function isFinal(result) {
  * @returns {void}
  */
 function askLater(result) {
-  if (isFinal(result)) {
-    return;
-  }
   const wait = Date.now() - start < slowAfter ? everySecond : everyFiveSeconds;
   setTimeout(() => {
-    update(result)
-      // No answer: the result stays as it is, and the next question comes.
-      .catch(() => null)
-      .finally(() => {
-        askLater(result);
-      });
+    void askAgain(result);
   }, wait);
+}
+
+/**
+ * @param {Element} result
+ * @returns {Promise<void>}
+ */
+async function askAgain(result) {
+  // No answer: the result stays as it is, and the next question comes.
+  const isDone = await update(result).catch(() => false);
+  if (!isDone) {
+    askLater(result);
+  }
 }
 
 if (box !== null) {
   document.querySelector("#update-result")?.remove();
-  askLater(box);
+  if (!isFinal(box)) {
+    askLater(box);
+  }
 }

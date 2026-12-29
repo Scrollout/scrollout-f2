@@ -101,7 +101,9 @@ type system struct {
 func newSystem(t *testing.T) *system {
 	t.Helper()
 	s := &system{
-		api:      &settingsAPI{answers: map[string]answer{"GET /users/me": {http.StatusOK, `{"name":"A Person","roles":["Administrator"]}`}}},
+		api: &settingsAPI{answers: map[string]answer{
+			"GET /users/me": {http.StatusOK, `{"name":"A Person","roles":["Administrator"]}`}, "GET /changes": {http.StatusOK, `{"changes":[]}`},
+		}},
 		provider: logintest.New(t), database: storetest.New(t), log: &bytes.Buffer{},
 	}
 	t.Cleanup(func() { sendersAreKnown(t, s.log) })
@@ -235,7 +237,8 @@ func TestWithoutALogin(t *testing.T) {
 	equal(t, "start", s.get("/").location, "/domains")
 	equal(t, "save", s.post("/domains/new", url.Values{"domain": {"a.example"}}).location, "/login")
 	// The script of a page gets no other page.
-	s.get("/domains/a.example/changes/7/result").has(t, "result", http.StatusForbidden, "!<html")
+	result := s.get("/domains/a.example/changes/7/result")
+	equal(t, "result", fmt.Sprint(result.status, result.body), "403")
 	equal(t, "refusals", s.refusals(t, "no login"), len(paths)+2)
 
 	s.id = "an-old-id"
@@ -319,10 +322,11 @@ func TestARefusalNamesTheAccount(t *testing.T) {
 
 	s.id = known
 	s.database.Age(t, 0, 2*time.Hour)
+	s.get("/session").has(t, "question for the time", http.StatusForbidden)
 	_ = s.get("/domains")
 	_ = s.get("/domains")
-	// The first request removes the session, so the second one belongs to nobody.
-	equal(t, "accounts, session ended", fmt.Sprint(s.refusedAccounts(t, "session ended")), "[7 <nil>]")
+	// The question of the script leaves the session. The first page removes it, so the second one belongs to nobody.
+	equal(t, "accounts, session ended", fmt.Sprint(s.refusedAccounts(t, "session ended")), "[7 7 <nil>]")
 }
 
 // refusedAccounts gives the account of each refusal with this reason.
@@ -780,6 +784,25 @@ func TestChangePage(t *testing.T) {
 		s.get(wrong+"/form").has(t, wrong+", form for the script", http.StatusNotFound, "!mail.a.example")
 		s.get(wrong+"/result").has(t, wrong+", for the script", http.StatusNotFound, "!applied")
 	}
+}
+
+// The form on the page of a change has the note too, if a newer change of the domain failed (FR-049).
+func TestChangePageAfterANewerFailedChange(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.api.set("GET /domains/a.example", http.StatusOK, oneDomain)
+	older := strings.Replace(change, `"revision":7`, `"revision":6`, 1)
+	s.api.set("GET /changes/6", http.StatusOK, fmt.Sprintf(older, "applied"))
+	s.api.set("GET /changes/7", http.StatusOK, fmt.Sprintf(change, "failed"))
+	const note, link = "The last change of this domain failed.", `href="/domains/a.example/changes/7"`
+	for result, isNoted := range map[string]string{"failed": "", "applied": "!", "waiting": "!"} {
+		s.api.set("GET /changes", http.StatusOK, `{"changes":[`+fmt.Sprintf(change, result)+`]}`)
+		s.get("/domains/a.example/changes/6").has(t, "newer change "+result, http.StatusOK, "applied", isNoted+note, isNoted+link)
+	}
+	s.api.set("GET /changes", http.StatusOK, `{"changes":[`+fmt.Sprintf(change, "failed")+`]}`)
+	s.get("/domains/a.example/changes/7").has(t, "page of the failed change", http.StatusOK, "failed", previousInUse, "!"+note)
+	s.api.set("GET /changes", http.StatusServiceUnavailable, problem("unavailable", 503))
+	s.get("/domains/a.example/changes/6").has(t, "no answer", http.StatusServiceUnavailable, "Try again")
 }
 
 // After 60 seconds, the page says that no mail server has confirmed the change (FR-030).

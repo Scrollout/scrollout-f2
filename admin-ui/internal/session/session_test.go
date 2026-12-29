@@ -175,7 +175,7 @@ func TestTokensOfAnotherSessionDoNotWork(t *testing.T) {
 	noError(t, s.store.UseSession(t.Context(), session.HashOf(second), func(store.Session) (store.Change, error) {
 		return store.Change{Tokens: stolen}, nil
 	}))
-	_, err := s.sessions.Left(t.Context(), second)
+	_, _, err := s.sessions.Left(t.Context(), second)
 	isError(t, "time of moved tokens", err, session.ErrEnded)
 	_, err = s.sessions.Open(t.Context(), second, session.Use)
 	isError(t, "moved tokens", err, session.ErrEnded)
@@ -216,7 +216,7 @@ func TestTimeLeft(t *testing.T) {
 	id := s.start(t, tokens("a", 48*time.Hour))
 	left := func(what string, want time.Duration, canExtend bool) {
 		t.Helper()
-		got, err := s.sessions.Left(t.Context(), id)
+		_, got, err := s.sessions.Left(t.Context(), id)
 		noError(t, err)
 		if got.Time > want || got.Time < want-10*time.Second || got.CanExtend != canExtend {
 			t.Errorf("%s: %+v, want %s and %t", what, got, want, canExtend)
@@ -234,9 +234,9 @@ func TestTimeLeft(t *testing.T) {
 	s.database.Age(t, 4*time.Minute+30*time.Second, 0)
 	left("the last seconds", 0, false)
 	s.database.Age(t, time.Minute, 0)
-	_, err := s.sessions.Left(t.Context(), id)
+	_, _, err := s.sessions.Left(t.Context(), id)
 	isError(t, "after the end", err, session.ErrEnded)
-	_, err = s.sessions.Left(t.Context(), "an-old-id")
+	_, _, err = s.sessions.Left(t.Context(), "an-old-id")
 	isError(t, "unknown session", err, session.ErrEnded)
 }
 
@@ -279,7 +279,7 @@ func TestASessionWithoutARefreshToken(t *testing.T) {
 	}
 	left := func(what, id string, want time.Duration, canExtend bool) {
 		t.Helper()
-		got, err := s.sessions.Left(t.Context(), id)
+		_, got, err := s.sessions.Left(t.Context(), id)
 		noError(t, err)
 		if got.Time > want || got.Time < want-10*time.Second || got.CanExtend != canExtend {
 			t.Errorf("%s: %+v, want %s and %t", what, got, want, canExtend)
@@ -317,7 +317,7 @@ func TestATokenWithAnUnknownEndAndNoRefreshToken(t *testing.T) {
 	id := s.start(t, given)
 	left := func(what string, want time.Duration, canExtend bool) {
 		t.Helper()
-		got, err := s.sessions.Left(t.Context(), id)
+		_, got, err := s.sessions.Left(t.Context(), id)
 		noError(t, err)
 		if got.Time > want || got.Time < want-10*time.Second || got.CanExtend != canExtend {
 			t.Errorf("%s: %+v, want %s and %t", what, got, want, canExtend)
@@ -442,7 +442,7 @@ func TestAPersonExtendsTheSessionDuringARenewal(t *testing.T) {
 	got, err := s.sessions.Open(t.Context(), id, session.Use)
 	noError(t, err)
 	equal(t, "access token during the renewal", got.Tokens.Access, "access a")
-	left, err := s.sessions.Left(t.Context(), id)
+	_, left, err := s.sessions.Left(t.Context(), id)
 	noError(t, err)
 	if left.Time < 58*time.Minute {
 		t.Errorf("the session ends in %s, want about 59 minutes", left.Time)

@@ -202,6 +202,8 @@ func TestOnlyAdministratorsPass(t *testing.T) {
 		"symmetric key":           {"Bearer " + sign(t, jose.HS256, []byte(strings.Repeat("k", 32)), s.provider.claims(nil)), 401, "unauthenticated"},
 		"no role":                 {bearer(map[string]any{"roles": nil}), 403, "role-missing"},
 		"other role":              {bearer(map[string]any{"roles": []string{"administrator", "User"}}), 403, "role-missing"},
+		"roles as an object":      {bearer(map[string]any{"roles": map[string]any{"Administrator": true}}), 403, "role-missing"},
+		"roles as a number":       {bearer(map[string]any{"roles": 7}), 403, "role-missing"},
 		"role as one text":        {bearer(map[string]any{"roles": "Administrator"}), 200, ""},
 		"scheme in lower case":    {"bearer " + s.provider.token(t, nil), 200, ""},
 	}
@@ -219,7 +221,9 @@ func TestOnlyAdministratorsPass(t *testing.T) {
 	equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 0)
 
 	log := s.log.String()
-	equal(t, "refusals in the log", strings.Count(log, `"msg":"requestRefused"`), 13)
+	equal(t, "refusals in the log", strings.Count(log, `"msg":"requestRefused"`), 15)
+	wrongClaim := `"reason":"the claim with the roles is not text or a list of texts","account":"7","caller":"admin-ui"`
+	equal(t, "refusals because of the type of the claim", strings.Count(log, wrongClaim), 2)
 	for _, text := range []string{`"sourceAddress":"192.0.2.7"`, `"account":"7","caller":"admin-ui"`} {
 		if !strings.Contains(log, text) {
 			t.Errorf("the log does not have %s", text)

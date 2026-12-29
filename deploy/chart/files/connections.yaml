@@ -15,7 +15,7 @@ connections:
   - { from: admin-ui-migrate, to: postgresql, ports: [5432] }
   - { from: keycloak, to: postgresql, ports: [5432] }
 
-# From a proxy to a part. The proxies are outside the mesh.
+# From a proxy to a part. The proxies are outside the mesh. Each proxy also needs Envoy Gateway and the cluster DNS.
 fromProxy:
   - { proxy: mail, to: mta-in, ports: [25] }
   - { proxy: admin, to: admin-ui, ports: [8080] }

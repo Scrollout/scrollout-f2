@@ -35,10 +35,7 @@ spec:
     matchExpressions: [{ key: app, operator: In, values: {{ $list.usesDns | toJson }} }]
   policyTypes: [Egress]
   egress:
-    - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
-          podSelector: { matchLabels: { k8s-app: kube-dns } }
-      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+    - {{ include "f2.toClusterDns" . | nindent 6 | trim }}
 {{- range $list.connections }}
 ---
 apiVersion: networking.k8s.io/v1
@@ -150,7 +147,8 @@ spec:
 {{- end }}
 {{- range $name, $port := dict "mail" 10025 "admin" 10443 }}
 ---
-# A proxy takes traffic only on its own port.
+# A proxy takes traffic only on its own port. It connects only to its parts, and to Envoy Gateway for its configuration.
+# It finds Envoy Gateway by its host name.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -160,7 +158,19 @@ metadata:
 spec:
   podSelector:
     matchLabels: { gateway.envoyproxy.io/owning-gateway-name: {{ $name }} }
-  policyTypes: [Ingress]
+  policyTypes: [Ingress, Egress]
   ingress:
     - ports: [{ protocol: TCP, port: {{ $port }} }]
+  egress:
+    - to: [{ podSelector: { matchLabels: { control-plane: envoy-gateway } } }]
+      ports: [{ protocol: TCP, port: 18000 }]
+    - {{ include "f2.toClusterDns" $ | nindent 6 | trim }}
+    {{- range $list.fromProxy }}
+    {{- if eq .proxy $name }}
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ $.Release.Namespace }} } }
+          podSelector: {{- include "f2.pods" .to | nindent 12 }}
+      ports: {{- include "f2.tcpPorts" .ports | nindent 8 }}
+    {{- end }}
+    {{- end }}
 {{- end }}

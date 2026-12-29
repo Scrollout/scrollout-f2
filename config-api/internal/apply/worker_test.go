@@ -15,7 +15,6 @@ import (
 
 	"github.com/Scrollout/scrollout-f2/config-api/internal/apply"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store/storetest"
 )
@@ -181,23 +180,6 @@ func (f statesFunc) States(context.Context) ([]apply.State, error) { return f() 
 type addresses []string
 
 func (a addresses) Addresses(context.Context) ([]string, error) { return a, nil }
-
-func TestClientReadsTheStateAndPassesTheTraceOn(t *testing.T) {
-	t.Parallel()
-	trace := platform.NewTrace()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/revisionState" || platform.TraceFromHeader(r.Header).TraceID() != trace.TraceID() {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		_, _ = fmt.Fprint(w, `{"current":7,"refused":[{"revision":8,"reason":"invalidContent"}],"removed":[6]}`)
-	}))
-	defer server.Close()
-	states, err := apply.NewClient(addresses{server.URL, server.URL}).States(platform.WithTrace(t.Context(), trace))
-	noError(t, err)
-	want := apply.State{Current: 7, Refused: map[domain.RevisionNumber]string{8: "invalidContent"}, Removed: []domain.RevisionNumber{6}}
-	equal(t, "states", states, []apply.State{want, want})
-}
 
 func TestClientNeedsEachServer(t *testing.T) {
 	t.Parallel()

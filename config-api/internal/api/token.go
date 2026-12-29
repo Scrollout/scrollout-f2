@@ -194,7 +194,8 @@ func withPublicKey(algorithms []string) []string {
 	return slices.DeleteFunc(algorithms, func(name string) bool { return name == "none" || strings.HasPrefix(name, "HS") })
 }
 
-// check verifies signature, issuer, audience and time, then reads the role.
+// check verifies signature, issuer, audience and time, then reads the role. With errRoleClaimInvalid, the token is correct,
+// so it gives the caller too.
 func (t *Tokens) check(ctx context.Context, header string) (caller, error) {
 	scheme, text, found := strings.Cut(header, " ")
 	if !found || !strings.EqualFold(scheme, "Bearer") || text == "" {
@@ -227,9 +228,6 @@ func (t *Tokens) read(token *oidc.IDToken) (caller, error) {
 		return caller{}, fmt.Errorf("read the claims: %w", err)
 	}
 	roles, err := readRoles(all[t.rules.RoleClaim])
-	if err != nil {
-		return caller{}, err
-	}
 	name := token.Subject
 	for _, candidate := range []string{claims.UserName, claims.Name} {
 		if candidate != "" {
@@ -240,10 +238,10 @@ func (t *Tokens) read(token *oidc.IDToken) (caller, error) {
 		actor:         store.Actor{Issuer: token.Issuer, Subject: token.Subject, Name: name},
 		program:       claims.Program,
 		administrator: slices.Contains(roles, t.rules.Role),
-	}, nil
+	}, err
 }
 
-// readRoles accepts one text or a list, because providers use both. An absent claim means no role.
+// readRoles accepts one text or a list, because providers use both. An absent claim means no role, and so does another type.
 func readRoles(claim json.RawMessage) ([]string, error) {
 	if claim == nil {
 		return nil, nil
@@ -274,6 +272,8 @@ func (a *API) authenticate(next http.Handler) http.Handler {
 		case errors.Is(err, errProviderIsAway):
 			a.logger.WarnContext(r.Context(), "check of a token failed", slog.Any("error", err))
 			a.writeProblem(w, r, kindUnavailable, "")
+		case errors.Is(err, errRoleClaimInvalid):
+			a.refuseRole(w, r, who, err.Error())
 		case err != nil:
 			a.logRefusal(r, who, err.Error())
 			challenge := "Bearer"
@@ -283,13 +283,17 @@ func (a *API) authenticate(next http.Handler) http.Handler {
 			w.Header().Set("WWW-Authenticate", challenge)
 			a.writeProblem(w, r, kindUnauthenticated, "Send a valid access token.")
 		case !who.administrator:
-			a.logRefusal(r, who, "role missing")
-			a.writeProblem(w, r, kindRoleMissing, "Ask an administrator of the identity provider for this role.")
+			a.refuseRole(w, r, who, "role missing")
 		default:
 			*r = *r.WithContext(context.WithValue(platform.WithAccount(r.Context(), who.actor.Subject), callerKey{}, who))
 			next.ServeHTTP(w, r)
 		}
 	})
+}
+
+func (a *API) refuseRole(w http.ResponseWriter, r *http.Request, who caller, reason string) {
+	a.logRefusal(r, who, reason)
+	a.writeProblem(w, r, kindRoleMissing, "Ask an administrator of the identity provider for this role.")
 }
 
 func (a *API) logRefusal(r *http.Request, who caller, reason string) {

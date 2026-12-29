@@ -269,6 +269,18 @@ VALUES (500, 'i', 's', 'n', 'b.example', 'add', '{}');
 INSERT INTO change_record (revision_number, actor_issuer, actor_subject, actor_name, domain, action, new_values)
 VALUES (400, 'i', 's', 'n', 'b.example', 'add', '{}');
 
+-- attempt: config-read | 42501 | publishes
+INSERT INTO publication (revision_number) VALUES (500);
+
+-- attempt: config-read | 42501 | stores a refusal
+INSERT INTO refusal (revision_number, reason) VALUES (400, 'x');
+
+-- attempt: config-read | 42501 | stores a result
+INSERT INTO apply_result (revision_number, result) VALUES (400, 'applied');
+
+-- attempt: config-read | 42501 | adds a current number
+INSERT INTO current_publication (single, number) VALUES (true, 100);
+
 -- attempt: config-write | 42501 | publishes
 INSERT INTO publication (revision_number) VALUES (500);
 
@@ -278,6 +290,9 @@ INSERT INTO refusal (revision_number, reason) VALUES (400, 'x');
 -- attempt: config-write | 42501 | stores a result
 INSERT INTO apply_result (revision_number, result) VALUES (400, 'applied');
 
+-- attempt: config-write | 42501 | adds a current number
+INSERT INTO current_publication (single, number) VALUES (true, 100);
+
 -- attempt: config-worker | 42501 | reads the content of a revision
 SELECT content FROM revision;
 
@@ -286,6 +301,9 @@ SELECT revision_number FROM change_record;
 
 -- attempt: config-worker | 42501 | calls the function of config-write
 SELECT newest_revision();
+
+-- attempt: config-worker | 42501 | publishes a failed revision
+INSERT INTO publication (revision_number) VALUES (200);
 
 -- attempt: config-worker | 42501 | stores failed without a refusal
 INSERT INTO apply_result (revision_number, result) VALUES (400, 'failed');

@@ -31,6 +31,9 @@ export type Part =
   | "postgresql"
   | "smtp-access";
 
+/** The proxies in front of F2. They are outside the mesh and in the namespace of Envoy Gateway. */
+export type Proxy = "mail-proxy" | "admin-proxy";
+
 /** Mail does not depend on these parts. */
 export const controlPlane = ["admin-ui", "config-read", "config-worker", "config-write", "keycloak", "postgresql"] as const satisfies readonly Part[];
 
@@ -138,13 +141,21 @@ export async function startControlPlane(): Promise<void> {
   }));
 }
 
-/** Process IDs of a part on the node. */
-async function processesOf(part: Part): Promise<string[]> {
+/** Options of kubectl for the pods of a part or a proxy. */
+function podsOf(owner: Part | Proxy): string[] {
+  if (owner === "mail-proxy" || owner === "admin-proxy") {
+    const gateway = owner.replace("-proxy", "");
+    return ["--namespace", "envoy-gateway-system", "--selector", `gateway.envoyproxy.io/owning-gateway-name=${gateway}`];
+  }
+  return ["--selector", `app=${owner}`];
+}
+
+/** Process IDs of a part or a proxy on the node. */
+async function processesOf(owner: Part | Proxy): Promise<string[]> {
   const ids = await kubectl([
     "get",
     "pods",
-    "--selector",
-    `app=${part}`,
+    ...podsOf(owner),
     "--output",
     "jsonpath={.items[*].metadata.uid}",
   ]);
@@ -153,18 +164,18 @@ async function processesOf(part: Part): Promise<string[]> {
     .filter((id) => id !== "")
     .map((id) => id.replaceAll("-", "[-_]"));
   if (patterns.length === 0) {
-    throw new Error(`${part} has no pod`);
+    throw new Error(`${owner} has no pod`);
   }
   const script = `grep -lE '${patterns.join("|")}' /proc/[0-9]*/cgroup 2>/dev/null | cut -d/ -f3`;
   const output = await runIn("node", ["sh", "-c", script]);
   return output.split("\n").filter((id) => id !== "");
 }
 
-/** Runs a program of the node in the network of a part. For the mesh and the NetworkPolicies, the part itself calls. */
-export async function runInNetworkOf(part: Part, command: readonly string[]): Promise<string> {
-  const [process] = await processesOf(part);
+/** Runs a program of the node in the network of a part or a proxy. For the mesh and the NetworkPolicies, the part itself calls. */
+export async function runInNetworkOf(owner: Part | Proxy, command: readonly string[]): Promise<string> {
+  const [process] = await processesOf(owner);
   if (process === undefined) {
-    throw new Error(`${part} has no process`);
+    throw new Error(`${owner} has no process`);
   }
   return await runIn("node", ["nsenter", `--net=/proc/${process}/ns/net`, ...command]);
 }

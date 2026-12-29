@@ -1,7 +1,7 @@
 import { connect, type ConnectionOptions } from "node:tls";
 import { expect, test } from "@playwright/test";
 import { sendMail, sendMails } from "./lib/mail.ts";
-import { kubectl, runIn, runInNetworkOf, system, type TestClient } from "./lib/system.ts";
+import { kubectl, runIn, runInNetworkOf, system, type Proxy, type TestClient } from "./lib/system.ts";
 
 /** Changes the routes of a client, so only this file uses this client in the parallel parts. */
 const client: TestClient = "client-2";
@@ -77,6 +77,63 @@ test.describe("pod network", () => {
     expect(refused).not.toContain("HTTP/1.1 ");
     expect(refused).toContain("Connection reset by peer");
   });
+});
+
+/** Address of the first pod with a label. */
+async function podAddress(namespace: string, label: string): Promise<string> {
+  return await kubectl(["get", "pods", "--namespace", namespace, "--selector", label, "--output", "jsonpath={.items[0].status.podIP}"]);
+}
+
+/** Targets that take a connection from the node: the parts behind the proxies, and others that no proxy needs. */
+async function targetsOfTheProxies(): Promise<Map<string, string>> {
+  const [envoyGateway, dns, mesh, outside] = await Promise.all([
+    podAddress("envoy-gateway-system", "control-plane=envoy-gateway"),
+    podAddress("kube-system", "k8s-app=kube-dns"),
+    podAddress("istio-system", "app=istiod"),
+    runIn("next-hop-1", ["hostname", "-i"]),
+  ]);
+  const parts = { "mta-in": 25, "admin-ui": 8080, "config-read": 8080, "config-write": 8080, keycloak: 8080 };
+  const behindProxies = await Promise.all(
+    Object.entries(parts).map(async ([part, port]) => [part, `${await podAddress("f2", `app=${part}`)}:${port}`] as const),
+  );
+  return new Map([
+    ...behindProxies,
+    ["Envoy Gateway", `${envoyGateway}:18000`],
+    ["Envoy Gateway, metrics", `${envoyGateway}:19001`],
+    ["cluster DNS", `${dns}:53`],
+    ["cluster DNS, metrics", `${dns}:9153`],
+    ["control of the mesh", `${mesh}:15012`],
+    ["Kubernetes API", `${system.adminAddress}:6443`],
+    ["Kubernetes node", `${system.adminAddress}:10250`],
+    ["server outside the cluster", `${outside.trim()}:1025`],
+  ]);
+}
+
+/** Names of the targets that take a connection. The function runs the command in the network to test. */
+async function reachable(targets: ReadonlyMap<string, string>, runThere: (command: readonly string[]) => Promise<string>): Promise<string[]> {
+  const script = `
+    for target; do
+      (timeout 5 busybox telnet "\${target%:*}" "\${target##*:}" </dev/null 2>&1 | grep -q "^Connected" && echo "$target") &
+    done
+    wait`;
+  const answers = new Set((await runThere(["sh", "-c", script, "sh", ...targets.values()])).split("\n"));
+  return [...targets].filter(([, address]) => answers.has(address)).map(([name]) => name);
+}
+
+test.describe("network of the proxies", () => {
+  const ownParts: Record<Proxy, readonly string[]> = {
+    "mail-proxy": ["mta-in"],
+    "admin-proxy": ["admin-ui", "config-read", "config-write", "keycloak"],
+  };
+  for (const proxy of ["mail-proxy", "admin-proxy"] as const) {
+    test(`the ${proxy} reaches only its parts, Envoy Gateway and the cluster DNS`, async () => {
+      const targets = await targetsOfTheProxies();
+      // Without these answers, the refusals below would prove nothing.
+      expect(await reachable(targets, async (command) => await runIn("node", command))).toEqual([...targets.keys()]);
+      const reached = await reachable(targets, async (command) => await runInNetworkOf(proxy, command));
+      expect(reached).toEqual([...ownParts[proxy], "Envoy Gateway", "cluster DNS"]);
+    });
+  }
 });
 
 test.describe("port 25", () => {

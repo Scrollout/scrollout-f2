@@ -132,12 +132,47 @@ check_release_id() {
   done
 }
 
+# A proxy connects only to its own parts, to Envoy Gateway for its configuration, and to the cluster DNS for the address of Envoy Gateway.
+# targets <file> <policy>: each target of the outgoing rules with its ports, e.g. "mta-in:25".
+targets() {
+  document "$1" NetworkPolicy "$2" | awk '
+    /^  egress:$/ { on = 1; next }
+    on && /^    - to:/ { if (target) print target; target = "" }
+    on && /ipBlock/ { target = target "ipBlock" }
+    on && match($0, /(app|k8s-app|control-plane): "?[a-z-]+/) { name = substr($0, RSTART, RLENGTH); sub(/.*[ "]/, "", name); target = target name }
+    on { rest = $0; while (match(rest, /port: [0-9]+/)) { target = target ":" substr(rest, RSTART + 6, RLENGTH - 6); rest = substr(rest, RSTART + RLENGTH) } }
+    END { if (target) print target }' | sort | tr '\n' ' '
+}
+check_proxy_targets() {
+  local policy wanted found
+  while read -r policy wanted; do
+    if [[ $(document "$1" NetworkPolicy "${policy}") != *"policyTypes: [Ingress, Egress]"* ]]; then fail "${policy}: its outgoing traffic has no limit"; fi
+    found=$(targets "$1" "${policy}")
+    if [[ ${found% } != "${wanted}" ]]; then fail "${policy}: it can connect to: ${found:-nothing on a list}"; fi
+  done <<'POLICIES'
+mail-proxy envoy-gateway:18000 kube-dns:53:53 mta-in:25
+admin-proxy admin-ui:8080 config-read:8080 config-write:8080 envoy-gateway:18000 keycloak:8080 kube-dns:53:53
+POLICIES
+}
+
+# Kubernetes adds a new pod to the targets of a proxy a moment after its start. A part that is ready earlier gets no connection.
+check_wait_behind_proxy() {
+  local part probes
+  for part in admin-ui config-read config-write keycloak mta-in; do
+    probes=$(document "$1" Deployment "${part}" && document "$1" StatefulSet "${part}")
+    # Keycloak needs many seconds for its start, so its other probes wait for the first one.
+    [[ ${probes} == *"initialDelaySeconds: 3"* || ${probes} == *"startupProbe:"* ]] || fail "${part}: it is ready before its proxy can reach it"
+  done
+}
+
 # The optional Keycloak is behind the admin proxy, so no part needs a way to an outside provider.
 if render "${work}/keycloak"; then
   if grep -n 'out-to-identity-provider' "${work}/keycloak"; then fail "Keycloak: a way to an outside provider"; fi
   [[ $(document "${work}/keycloak" Certificate admin-hosts) == *'"login.f2.test"'* ]] || fail "Keycloak: its name is not in the certificate"
   check_log_format "${work}/keycloak"
   check_release_id "${work}/keycloak"
+  check_proxy_targets "${work}/keycloak"
+  check_wait_behind_proxy "${work}/keycloak"
 else
   fail "Keycloak: $(<"${work}/error")"
 fi
