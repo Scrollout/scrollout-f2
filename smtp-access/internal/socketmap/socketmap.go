@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions"
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/tcp"
 )
@@ -22,10 +23,18 @@ type Maps struct {
 }
 
 // New takes the function that gives the revision in use, or nil.
-func New(current func() *revisions.Revision) *Maps { return &Maps{current} }
+func New(current func() *revisions.Revision) (*Maps, error) {
+	if err := assert.Present("current", current); err != nil {
+		return nil, err
+	}
+	return &Maps{current}, nil
+}
 
 // Answer is a tcp.Answer.
 func (m *Maps) Answer(_ context.Context, reader *bufio.Reader) ([]byte, error) {
+	if err := assert.Present("reader", reader); err != nil {
+		return nil, err
+	}
 	text, err := readNetstring(reader)
 	if err != nil {
 		return nil, err

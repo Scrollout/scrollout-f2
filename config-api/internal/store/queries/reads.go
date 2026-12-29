@@ -6,6 +6,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/Scrollout/scrollout-f2-shared/postgres"
 )
 
 //go:embed last_changes.sql
@@ -20,7 +22,7 @@ type LastChangesRow struct {
 
 // LastChanges gives the last change of each domain, also if it failed.
 func (q *Queries) LastChanges(ctx context.Context) ([]LastChangesRow, error) {
-	return many(ctx, q, lastChanges, nil, pgx.RowToStructByName[LastChangesRow])
+	return postgres.Many(ctx, q.sender, lastChanges, nil, pgx.RowToStructByName[LastChangesRow])
 }
 
 //go:embed list_changes.sql
@@ -51,7 +53,7 @@ type ChangeRow struct {
 
 // ListChanges gives one page of the changes of a domain, the newest first.
 func (q *Queries) ListChanges(ctx context.Context, page ListChangesParams) ([]ChangeRow, error) {
-	return many(ctx, q, listChanges, values{"domain": page.Domain, "before": page.Before, "page_size": page.PageSize}, pgx.RowToStructByName[ChangeRow])
+	return postgres.Many(ctx, q.sender, listChanges, postgres.Values{"domain": page.Domain, "before": page.Before, "page_size": page.PageSize}, pgx.RowToStructByName[ChangeRow])
 }
 
 //go:embed get_change.sql
@@ -59,7 +61,7 @@ var getChange embed.FS
 
 // GetChange gives the change of one revision.
 func (q *Queries) GetChange(ctx context.Context, revisionNumber int64) (ChangeRow, error) {
-	return one(ctx, q, getChange, values{"revision_number": revisionNumber}, pgx.RowToStructByName[ChangeRow])
+	return postgres.One(ctx, q.sender, getChange, postgres.Values{"revision_number": revisionNumber}, pgx.RowToStructByName[ChangeRow])
 }
 
 //go:embed published_list.sql
@@ -75,7 +77,7 @@ type PublishedListRow struct {
 
 // PublishedList gives the revisions that a mail server needs to know.
 func (q *Queries) PublishedList(ctx context.Context) (PublishedListRow, error) {
-	return one(ctx, q, publishedList, nil, pgx.RowToStructByName[PublishedListRow])
+	return postgres.One(ctx, q.sender, publishedList, nil, pgx.RowToStructByName[PublishedListRow])
 }
 
 //go:embed published_revision.sql
@@ -90,5 +92,5 @@ type Revision struct {
 
 // PublishedRevision gives a revision only if it is published.
 func (q *Queries) PublishedRevision(ctx context.Context, number int64) (Revision, error) {
-	return one(ctx, q, publishedRevision, values{"number": number}, pgx.RowToStructByName[Revision])
+	return postgres.One(ctx, q.sender, publishedRevision, postgres.Values{"number": number}, pgx.RowToStructByName[Revision])
 }

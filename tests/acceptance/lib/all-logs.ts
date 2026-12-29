@@ -30,7 +30,7 @@ function programLines(text: string): string[] {
     if (found !== undefined) {
       start += found["content"] ?? "";
       if (found["kind"] === "F") {
-        lines.push(start);
+        void lines.push(start);
         start = "";
       }
     }
@@ -49,13 +49,13 @@ function nameOf(path: string): Pick<LogFile, "pod" | "container"> {
 export async function readAllLogs(): Promise<AllLogs> {
   const source = await mkdtemp(join(tmpdir(), "f2-node-logs-"));
   const folder = await mkdtemp(join(tmpdir(), "f2-logs-"));
-  await runIn("node", ["mkdir", "-p", keptLogs]);
+  void await runIn("node", ["mkdir", "-p", keptLogs]);
   // Kubernetes compresses the older files.
   const script = `
     set -euo pipefail
     docker exec f2-node-1 tar -c -C /var/log pods ${keptLogs.replace("/var/log/", "")} | tar -x -C "$1"
     find "$1" -name '*.gz' -exec gunzip {} +`;
-  await run("bash", ["-c", script, "bash", source]);
+  void await run("bash", ["-c", script, "bash", source]);
   const entries = await readdir(source, { recursive: true, withFileTypes: true });
   const paths = entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name).slice(source.length + 1));
   const files = await Promise.all(paths.map(async (path) => {
@@ -64,7 +64,7 @@ export async function readAllLogs(): Promise<AllLogs> {
     const { pod, container } = nameOf(path);
     return { pod, container, lines };
   }));
-  await run("rm", ["-rf", source]);
+  void await run("rm", ["-rf", source]);
   return { folder, files };
 }
 
@@ -83,7 +83,7 @@ export async function causeWrongHandshake(): Promise<void> {
 }
 
 export async function removeCopy(logs: AllLogs): Promise<void> {
-  await run("rm", ["-rf", logs.folder]);
+  void await run("rm", ["-rf", logs.folder]);
 }
 
 /** The lines of a container. `pod` is a part of the name of its pod. */

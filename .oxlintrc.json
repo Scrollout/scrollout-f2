@@ -12,6 +12,8 @@
     "complexity": ["error", { "max": 10 }],
     // The default forbids "return await", and "require-await" then refuses the same function.
     "typescript/return-await": ["error", "always"],
+    // It also refuses "void await call()", the only way to discard this result. tools/ignored-values checks "void" too.
+    "typescript/no-meaningless-void-operator": "off",
     // Playwright gives each test a changeable object, e.g. `page`. No test can meet this rule.
     "typescript/prefer-readonly-parameter-types": "off"
   },
@@ -20,5 +22,6 @@
     "denyWarnings": true,
     "reportUnusedDisableDirectives": "error"
   },
-  "ignorePatterns": ["**/node_modules/**", ".cache/**"]
+  // The examples have the faults that the check must find.
+  "ignorePatterns": ["**/node_modules/**", ".cache/**", "tools/ignored-values/testdata/**"]
 }

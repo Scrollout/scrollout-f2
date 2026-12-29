@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -66,13 +67,23 @@ type Domain struct {
 	SpamLevel SpamLevel
 }
 
+// IsComplete is false if a part is a zero value, because such a part never passed its check.
+func (d Domain) IsComplete() bool {
+	return d.Name != DomainName{} && d.NextHop != NextHop{} && d.SpamLevel != SpamLevel{}
+}
+
+var errIncomplete = errors.New("a domain needs a name, a next hop and a spam level")
+
 // Settings are all hosted domains, sorted by name. Each name occurs once. A value never changes.
 type Settings struct {
 	domains []Domain
 }
 
-// NewSettings refuses a name that occurs twice.
+// NewSettings refuses an incomplete domain, and a name that occurs twice.
 func NewSettings(domains []Domain) (Settings, error) {
+	if slices.ContainsFunc(domains, func(d Domain) bool { return !d.IsComplete() }) {
+		return Settings{}, errIncomplete
+	}
 	sorted := slices.SortedFunc(slices.Values(domains), compareNames)
 	for i := 1; i < len(sorted); i++ {
 		if sorted[i].Name == sorted[i-1].Name {
@@ -85,7 +96,7 @@ func NewSettings(domains []Domain) (Settings, error) {
 // Domains gives a copy.
 func (s Settings) Domains() []Domain { return slices.Clone(s.domains) }
 
-// Find looks for a hosted domain.
+// Find looks for a hosted domain. No domain has the zero value as its name.
 func (s Settings) Find(name DomainName) (Domain, bool) {
 	i, found := slices.BinarySearchFunc(s.domains, Domain{Name: name}, compareNames)
 	if !found {
@@ -95,14 +106,17 @@ func (s Settings) Find(name DomainName) (Domain, bool) {
 }
 
 // With gives new settings in which this domain is added or replaced.
-func (s Settings) With(domain Domain) Settings {
+func (s Settings) With(domain Domain) (Settings, error) {
+	if !domain.IsComplete() {
+		return Settings{}, errIncomplete
+	}
 	domains := s.Domains()
 	i, found := slices.BinarySearchFunc(domains, domain, compareNames)
 	if found {
 		domains[i] = domain
-		return Settings{domains}
+		return Settings{domains}, nil
 	}
-	return Settings{slices.Insert(domains, i, domain)}
+	return Settings{slices.Insert(domains, i, domain)}, nil
 }
 
 func compareNames(a, b Domain) int { return strings.Compare(a.Name.name, b.Name.name) }

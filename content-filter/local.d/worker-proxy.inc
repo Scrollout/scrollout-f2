@@ -1,5 +1,5 @@
 milter = yes;
-bind_socket = "*:11332";
+bind_socket = "*:{= env.MILTER_PORT =}";
 timeout = 10s;
 upstream "local" {
   default = yes;

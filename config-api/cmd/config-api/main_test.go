@@ -1,79 +1,35 @@
 package main
 
 import (
-	"encoding/json"
-	"errors"
-	"os"
-	"os/exec"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/Scrollout/scrollout-f2-shared/expect"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
+	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
 )
 
-// With this setting, the test program is config-api itself. So a test sees the output and the exit code of main.
-const runMain = "F2_TEST_RUN_MAIN"
-
-func TestMain(m *testing.M) {
-	if os.Getenv(runMain) != "" {
-		main()
-		return
-	}
-	os.Exit(m.Run())
-}
-
-// start runs the program only with these settings, until it ends with an error. It gives all output.
-func start(t *testing.T, settings []string, arguments ...string) string {
-	t.Helper()
-	command := exec.CommandContext(t.Context(), os.Args[0], arguments...) //nolint:gosec // The test program itself.
-	command.Env = append([]string{runMain + "=yes"}, settings...)
-	output, err := command.CombinedOutput()
-	if ended, found := errors.AsType[*exec.ExitError](err); !found || ended.ExitCode() != 1 {
-		t.Fatalf("%v ended with %v: %s", arguments, err, output)
-	}
-	return string(output)
-}
+func TestMain(m *testing.M) { expect.Program(m, main) }
 
 // Each line is one JSON object, also the last one (constitution XVI and XXIX).
 func TestTheLastErrorIsALogLine(t *testing.T) {
 	t.Parallel()
-	tests := map[string]struct {
-		service   string
-		arguments []string
-		settings  []string
-		faults    []string
-	}{
-		"read, no settings":         {"config-read", []string{"read"}, nil, []string{"F2_ISSUER", "F2_AUDIENCE", "F2_ROLE_CLAIM", "F2_ADMINISTRATOR_ROLE"}},
-		"write, no settings":        {"config-write", []string{"write"}, nil, []string{"F2_GATEWAY_ADDRESSES", "F2_CLUSTER_NETWORKS"}},
-		"worker, no settings":       {"config-worker", []string{"worker"}, nil, []string{"F2_NAMESPACE", "F2_MAIL_SERVERS"}},
-		"worker, wrong log level":   {"config-worker", []string{"worker"}, []string{"F2_LOG_LEVEL=x"}, []string{"F2_LOG_LEVEL", "F2_NAMESPACE"}},
-		"migration, wrong setting":  {"config-migrate", []string{"migrate"}, []string{"F2_LOG_LEVEL=x"}, []string{"F2_LOG_LEVEL"}},
-		"migration, wrong database": {"config-migrate", []string{"migrate"}, []string{"PGPORT=x"}, []string{"PostgreSQL"}},
+	tests := map[string]expect.Start{
+		"read, no settings":       {Service: "config-read", Arguments: []string{"read"}, Faults: []string{"F2_ISSUER", "F2_AUDIENCE", "F2_ROLE_CLAIM", "F2_ADMINISTRATOR_ROLE", "F2_SETTINGS_PORT", "F2_PUBLISHED_PORT", "F2_HEALTH_PORT", "F2_CERTIFICATE_FILE", "F2_KEY_FILE"}},
+		"write, no settings":      {Service: "config-write", Arguments: []string{"write"}, Faults: []string{"F2_GATEWAY_ADDRESSES", "F2_CLUSTER_NETWORKS"}},
+		"worker, no settings":     {Service: "config-worker", Arguments: []string{"worker"}, Faults: []string{"F2_NAMESPACE", "F2_MAIL_SERVERS", "F2_STATE_PORT", "F2_HEALTH_PORT"}},
+		"worker, wrong log level": {Service: "config-worker", Arguments: []string{"worker"}, Settings: []string{"F2_LOG_LEVEL=x"}, Faults: []string{"F2_LOG_LEVEL", "F2_NAMESPACE"}},
+		"read, issuer without https": {Service: "config-read", Arguments: []string{"read"}, Settings: []string{
+			"F2_ISSUER=login.example", "F2_AUDIENCE=a", "F2_ROLE_CLAIM=b", "F2_ADMINISTRATOR_ROLE=c",
+			"F2_CERTIFICATE_FILE=d", "F2_KEY_FILE=e", "F2_SETTINGS_PORT=1", "F2_PUBLISHED_PORT=2", "F2_HEALTH_PORT=3",
+		}, Faults: []string{"Issuer"}},
+		"migration, wrong setting":  {Service: "config-migrate", Arguments: []string{"migrate"}, Settings: []string{"F2_LOG_LEVEL=x"}, Faults: []string{"F2_LOG_LEVEL"}},
+		"migration, wrong database": {Service: "config-migrate", Arguments: []string{"migrate"}, Settings: []string{"PGPORT=x"}, Faults: []string{"PostgreSQL"}},
 	}
 	for name, test := range tests {
 		_ = t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			output := start(t, test.settings, test.arguments...)
-			var errorText string
-			for line := range strings.Lines(output) {
-				var entry struct {
-					Time    time.Time `json:"time"`
-					Level   string    `json:"level"`
-					Service string    `json:"service"`
-					Error   string    `json:"error"`
-				}
-				if err := json.Unmarshal([]byte(line), &entry); err != nil {
-					t.Fatalf("%q is not a JSON object: %v", line, err)
-				}
-				if entry.Time.IsZero() || entry.Level != "ERROR" || entry.Service != test.service {
-					t.Errorf("got the line %s", line)
-				}
-				errorText += entry.Error
-			}
-			for _, fault := range test.faults {
-				if !strings.Contains(errorText, fault) {
-					t.Errorf("%q does not name %s", errorText, fault)
-				}
-			}
+			test.LogsItsFaults(t)
 		})
 	}
 }
@@ -81,7 +37,25 @@ func TestTheLastErrorIsALogLine(t *testing.T) {
 // A person gives the arguments, so this answer stays plain text.
 func TestAWrongArgumentGetsPlainText(t *testing.T) {
 	t.Parallel()
-	if got := start(t, nil, "x"); !strings.HasPrefix(got, "config-api: ") {
+	if got := (expect.Start{Arguments: []string{"x"}}).Output(t); !strings.HasPrefix(got, "config-api: ") {
 		t.Errorf("got %q", got)
+	}
+}
+
+// A site with its own identity provider has no login host, so the chart gives an empty name for it.
+func TestAnAbsentHostIsNoNameOfTheGateway(t *testing.T) {
+	t.Parallel()
+	settings := map[string]string{
+		"F2_GATEWAY_NAMES": ",admin.gateway.example,mx.gateway.example", "F2_GATEWAY_ADDRESSES": "192.0.2.10", "F2_CLUSTER_NETWORKS": "10.42.0.0/16",
+	}
+	gateway, err := readGateway(platform.NewConfig(func(name string) (string, bool) {
+		value, found := settings[name]
+		return value, found
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = domain.ParseNextHop("mx.gateway.example", gateway); err == nil {
+		t.Error("the gateway is its own next hop")
 	}
 }

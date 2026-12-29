@@ -1,0 +1,4 @@
+# For Lua: npx ast-grep test, and npx ast-grep scan <file> ...
+ruleDirs: [lua]
+testConfigs:
+  - testDir: lua-tests

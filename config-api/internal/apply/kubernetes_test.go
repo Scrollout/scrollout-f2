@@ -1,24 +1,49 @@
 package apply
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
 
-	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
 
 func testPod(name, address string) *corev1.Pod {
 	labels := map[string]string{"app": "smtp-access"}
 	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "f2", Labels: labels}, Status: corev1.PodStatus{PodIP: address}}
+}
+
+// kubernetesWith answers with these objects, and only for the label of the set.
+func kubernetesWith(set *appsv1.StatefulSet, pods []*corev1.Pod) http.Handler {
+	list := corev1.PodList{TypeMeta: metav1.TypeMeta{Kind: "PodList", APIVersion: "v1"}}
+	for _, pod := range pods {
+		list.Items = append(list.Items, *pod)
+	}
+	known := *set
+	known.TypeMeta = metav1.TypeMeta{Kind: "StatefulSet", APIVersion: "apps/v1"}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var answer any
+		switch r.URL.Path + "?" + r.URL.Query().Get("labelSelector") {
+		case "/apis/apps/v1/namespaces/f2/statefulsets/smtp-access?":
+			answer = known
+		case "/api/v1/namespaces/f2/pods?app=smtp-access":
+			answer = list
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(answer)
+	})
 }
 
 func TestAddressesNeedEachPodOfTheSet(t *testing.T) {
@@ -39,14 +64,13 @@ func TestAddressesNeedEachPodOfTheSet(t *testing.T) {
 		"one of an other": {[]*corev1.Pod{first, testPod("smtp-access-canary-0", "192.0.2.3")}, nil},
 	}
 	for name, test := range tests {
-		client := fake.NewClientset(set)
-		for _, pod := range test.pods {
-			if err := client.Tracker().Add(pod); err != nil {
-				t.Fatal(err)
-			}
+		server := httptest.NewServer(kubernetesWith(set, test.pods))
+		pods, err := newPods(&rest.Config{Host: server.URL}, "f2", "smtp-access", "8081")
+		if err != nil {
+			t.Fatal(err)
 		}
-		pods := &Pods{client: client, namespace: "f2", set: "smtp-access", port: "8081"}
 		got, err := pods.Addresses(t.Context())
+		server.Close()
 		if !slices.Equal(got, test.want) || (err == nil) != (test.want != nil) {
 			t.Errorf("%s: %v, %v", name, got, err)
 		}
@@ -89,6 +113,34 @@ func TestCallsOfKubernetesCarryTheTrace(t *testing.T) {
 			if platform.TraceFromHeader(header).TraceID() != trace.TraceID() || header.Get("Tracestate") != state {
 				t.Errorf("%s: traceparent %q, tracestate %q", path, header.Get("Traceparent"), header.Get("Tracestate"))
 			}
+		}
+	}
+}
+
+// Only the worker asks again, with a random and growing wait. So the client of Kubernetes asks once.
+func TestCallsOfKubernetesHaveNoOwnRetry(t *testing.T) {
+	t.Parallel()
+	for name, fail := range map[string]func(w http.ResponseWriter){
+		"overload":            func(w http.ResponseWriter) { w.WriteHeader(http.StatusTooManyRequests) },
+		"fault of the API":    func(w http.ResponseWriter) { w.WriteHeader(http.StatusInternalServerError) },
+		"the connection ends": func(http.ResponseWriter) { panic(http.ErrAbortHandler) },
+	} {
+		var calls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = calls.Add(1)
+			w.Header().Set("Retry-After", "0")
+			fail(w)
+		}))
+		pods, err := newPods(&rest.Config{Host: server.URL}, "f2", "smtp-access", "8081")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = pods.Addresses(t.Context()); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+		server.Close()
+		if got := calls.Load(); got != 1 {
+			t.Errorf("%s: %d calls, want 1", name, got)
 		}
 	}
 }

@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"slices"
@@ -39,13 +41,44 @@ func (n NextHop) String() string {
 }
 
 // Gateway has the names and addresses of the gateway itself. Mail to them would go in a circle.
+// The zero value knows only the names and addresses of each machine, e.g. localhost.
 type Gateway struct {
 	// Names in lower case, without a final dot.
-	Names     []string
-	Addresses []netip.Addr
-	// Networks of the pods and services.
-	Networks []netip.Prefix
+	names     []string
+	addresses []netip.Addr
+	networks  []netip.Prefix
 }
+
+// NewGateway needs the names, the addresses, and the networks of the pods and services.
+func NewGateway(names []string, addresses []netip.Addr, networks []netip.Prefix) (Gateway, error) {
+	if len(names) == 0 || len(addresses) == 0 || len(networks) == 0 {
+		return Gateway{}, errors.New("the gateway needs a name, an address and a network")
+	}
+	gateway := Gateway{networks: slices.Clone(networks)}
+	for _, text := range names {
+		name, valid := normalName(text)
+		if !valid {
+			return Gateway{}, fmt.Errorf("%q is not a name of the gateway", text)
+		}
+		gateway.names = append(gateway.names, name)
+	}
+	for _, address := range addresses {
+		if !address.IsValid() || address.Zone() != "" {
+			return Gateway{}, fmt.Errorf("%s is not an address of the gateway", address)
+		}
+		gateway.addresses = append(gateway.addresses, address.Unmap())
+	}
+	if wrong := slices.IndexFunc(networks, matchesNothing); wrong >= 0 {
+		return Gateway{}, fmt.Errorf("%s is not a network of the cluster", networks[wrong])
+	}
+	return gateway, nil
+}
+
+// matchesNothing also finds the IPv6 form of an IPv4 network. A next hop never has such an address.
+func matchesNothing(network netip.Prefix) bool { return !network.IsValid() || network.Addr().Is4In6() }
+
+// IsEmpty is true for the zero value.
+func (g Gateway) IsEmpty() bool { return len(g.names) == 0 }
 
 // ParseNextHop checks a host name, an IPv4 or an IPv6 address with an optional port. IPv6 with a port needs brackets.
 func ParseNextHop(text string, gateway Gateway) (NextHop, error) {
@@ -118,11 +151,11 @@ func (g Gateway) hasAddress(address netip.Addr) bool {
 	if address.IsLoopback() || address.IsUnspecified() || address.IsMulticast() || address.IsLinkLocalUnicast() {
 		return true
 	}
-	return slices.Contains(g.Addresses, address) ||
-		slices.ContainsFunc(g.Networks, func(network netip.Prefix) bool { return network.Contains(address) })
+	return slices.Contains(g.addresses, address) ||
+		slices.ContainsFunc(g.networks, func(network netip.Prefix) bool { return network.Contains(address) })
 }
 
 // hasName also covers the names that always mean the own machine (RFC 6761, section 6.3).
 func (g Gateway) hasName(name string) bool {
-	return name == "localhost" || strings.HasSuffix(name, ".localhost") || slices.Contains(g.Names, name)
+	return name == "localhost" || strings.HasSuffix(name, ".localhost") || slices.Contains(g.names, name)
 }

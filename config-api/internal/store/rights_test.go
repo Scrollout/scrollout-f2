@@ -3,11 +3,13 @@ package store_test
 import (
 	_ "embed"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store/storetest"
 )
 
@@ -53,28 +55,47 @@ func TestRightsOfTheRoles(t *testing.T) {
 	}
 }
 
-func TestOnlyTheOwnerOpensADatabase(t *testing.T) {
+// openings tries each role on one database. All other roles than the named ones get a refusal.
+func openings(t *testing.T, name string, open func(role string) error, permitted ...string) {
+	t.Helper()
+	for _, role := range []string{"config-read", "config-write", "config-worker", "config-migrate", "admin-ui", "admin-ui-migrate", "keycloak"} {
+		want := "42501"
+		if slices.Contains(permitted, role) {
+			want = allowed
+		}
+		_ = t.Run(role+" opens "+name, func(t *testing.T) {
+			t.Parallel()
+			if got := errorCode(open(role)); got != want {
+				t.Errorf("got %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+func TestBeforeTheMigrationsOnlyTheOwnerOpensADatabase(t *testing.T) {
 	t.Parallel()
 	server := storetest.New(t)
-	tests := map[string]map[string]string{
-		"settings": {"config-read": allowed, "config-write": allowed, "config-worker": allowed, "config-migrate": allowed},
-		"admin_ui": {"admin-ui": allowed, "admin-ui-migrate": allowed},
-		"keycloak": {"keycloak": allowed},
-		"postgres": {},
+	for name, owner := range map[string]string{"settings": "config-migrate", "admin_ui": "admin-ui-migrate", "keycloak": "keycloak", "postgres": "", "template1": ""} {
+		openings(t, name, func(role string) error { return server.Connect(t.Context(), role, name) }, owner)
 	}
-	roles := []string{"config-read", "config-write", "config-worker", "config-migrate", "admin-ui", "admin-ui-migrate", "keycloak"}
-	for name, owners := range tests {
-		for _, role := range roles {
-			_ = t.Run(role+" opens "+name, func(t *testing.T) {
-				t.Parallel()
-				want := owners[role]
-				if want == "" {
-					want = "42501"
-				}
-				if got := errorCode(server.Connect(t.Context(), role, name)); got != want {
-					t.Errorf("got %s, want %s", got, want)
-				}
-			})
-		}
+}
+
+func TestTheMigrationsOpenTheDatabaseForTheServices(t *testing.T) {
+	t.Parallel()
+	database := storetest.New(t)
+	openings(t, "its database", func(role string) error { return database.Run(t.Context(), role, "") },
+		storetest.Reader, storetest.Writer, storetest.Worker, storetest.Migration)
+}
+
+// The services can start before the first migration. Their callers must get "try again later" then.
+func TestBeforeTheMigrationsTheStoreIsAway(t *testing.T) {
+	t.Parallel()
+	reader, err := store.Open(t.Context(), storetest.New(t).Address(storetest.Reader, "settings"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if _, err := reader.Domains(t.Context()); !store.IsUnavailable(err) {
+		t.Errorf("got %v, want an unavailable store", err)
 	}
 }

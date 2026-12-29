@@ -8,8 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Scrollout/scrollout-f2-shared/expect"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/messagesettings"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/platform"
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions/revisionstest"
 )
 
@@ -18,7 +19,7 @@ func TestEachCaseOfTheContract(t *testing.T) {
 	settings := &revisionstest.Settings{}
 	settings.Use(t, 7, "a.example", "b.example")
 	logger := slog.New(slog.DiscardHandler)
-	handler := platform.Observe(logger, messagesettings.Handler(logger, settings.Get))
+	handler := expect.Must(platform.Observe(logger, platform.ConnectionAddress, expect.Must(messagesettings.Handler(logger, settings.Get)), http.NotFound))
 	// The limit of level 5 is 7.0. smtp-access.md says why the answer is a little lower.
 	const settingsOfLevel5 = `{"actions":{"reject":6.999999},"symbols":["F2_SETTINGS"]}`
 	for name, test := range map[string]struct {
@@ -32,13 +33,19 @@ func TestEachCaseOfTheContract(t *testing.T) {
 		"no recipient":           {`{"revision":"7","recipients":[]}`, 409, "/problems/domains-not-in-revision"},
 		"recipients absent":      {`{"revision":"7"}`, 409, "/problems/domains-not-in-revision"},
 		"domain not hosted":      {`{"revision":"7","recipients":["u@c.example"]}`, 409, "/problems/domains-not-in-revision"},
+		"domain as a recipient":  {`{"revision":"7","recipients":["a.example"]}`, 409, "/problems/domains-not-in-revision"},
+		"one without a domain":   {`{"revision":"7","recipients":["u@a.example","a.example"]}`, 409, "/problems/domains-not-in-revision"},
 		"empty recipient":        {`{"revision":"7","recipients":[""]}`, 409, "/problems/domains-not-in-revision"},
 		"unknown revision":       {`{"revision":"8","recipients":["u@a.example"]}`, 404, "/problems/not-found"},
 		"revision is no number":  {`{"revision":"07","recipients":["u@a.example"]}`, 404, "/problems/not-found"},
 		"revision absent":        {`{"recipients":["u@a.example"]}`, 404, "/problems/not-found"},
 		"revision is JSON null":  {`{"revision":null,"recipients":["u@a.example"]}`, 404, "/problems/not-found"},
-		"revision is not a text": {`{"revision":7,"recipients":["u@a.example"]}`, 404, "/problems/not-found"},
-		"no JSON":                {`x`, 404, "/problems/not-found"},
+		"revision is not a text": {`{"revision":7,"recipients":["u@a.example"]}`, 400, "/problems/malformed"},
+		"no JSON":                {`x`, 400, "/problems/malformed"},
+		"no body":                {``, 400, "/problems/malformed"},
+		"text after the JSON":    {`{"revision":"7","recipients":["u@a.example"]} x`, 400, "/problems/malformed"},
+		"a recipient is no text": {`{"revision":"7","recipients":["u@a.example",1]}`, 400, "/problems/malformed"},
+		"too large":              {`{"revision":"7","recipients":["u@a.example"],"x":"` + strings.Repeat("x", 1<<20) + `"}`, 400, "/problems/malformed"},
 	} {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/messageSettings", strings.NewReader(test.body)))

@@ -1,3 +1,5 @@
+github.com/Scrollout/scrollout-f2-shared v0.1.0 h1:VaYPYu+LswZQ1ideIEIpwhBnp10WjvAfyMrR5aB+EY4=
+github.com/Scrollout/scrollout-f2-shared v0.1.0/go.mod h1:nGUbTlfzbZwilZcNZ1Yf8aWeBILzmEQq43JIQBDzJEo=
 github.com/coreos/go-oidc/v3 v3.22.0 h1:y8M77qLxyngarwgF2GyM8BNksxlcvofh5o/47cZNA+s=
 github.com/coreos/go-oidc/v3 v3.22.0/go.mod h1:hXahH/nlbP1Mi2E5FvVsIQVa6ZM2UlLSDizduhbtoDw=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=

@@ -38,6 +38,7 @@
   "notFound.text": "This address does not exist. Look for the domain in the list.",
   "providerAway.title": "No answer from the login service",
   "providerAway.text": "The login service does not answer. Try again later.",
+  "unexpected.text": "The request failed. Try again in a moment.",
   "unavailable.title": "The settings are not available",
   "unavailable.text": "The gateway did not answer. Mail still flows with the settings in use. Try again in a moment.",
   "tooLarge.title": "The form is too large",

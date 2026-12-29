@@ -13,7 +13,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
+	"github.com/Scrollout/scrollout-f2-shared/postgres"
+	"github.com/Scrollout/scrollout-f2/admin-ui/db"
 )
 
 func main() {
@@ -56,7 +58,7 @@ func run(service string, config *platform.Config, logger *slog.Logger) error {
 		if err := config.Err(); err != nil {
 			return err
 		}
-		return migrate(ctx, logger)
+		return postgres.Migrate(ctx, logger, "", db.Files())
 	}
 	return serve(ctx, config, logger)
 }

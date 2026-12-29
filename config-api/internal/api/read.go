@@ -168,8 +168,6 @@ type changeQuery struct {
 	pageSize int32
 }
 
-const maxPageSize = 100
-
 // readChangeQuery gives a text for the caller if a value is wrong.
 func readChangeQuery(values url.Values) (query changeQuery, detail string) {
 	query = changeQuery{before: math.MaxInt64, pageSize: 20}
@@ -184,7 +182,7 @@ func readChangeQuery(values url.Values) (query changeQuery, detail string) {
 	}
 	if values.Has("pageSize") {
 		size, err := strconv.ParseInt(values.Get("pageSize"), 10, 32)
-		if err != nil || size < 1 || size > maxPageSize {
+		if err != nil || size < 1 || size > store.MaxPageSize {
 			return query, "Set the parameter pageSize to a number from 1 to 100."
 		}
 		query.pageSize = int32(size)

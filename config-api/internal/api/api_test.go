@@ -17,8 +17,9 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 
+	"github.com/Scrollout/scrollout-f2-shared/expect"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
@@ -26,30 +27,30 @@ func TestOneDomainFromAddToApplied(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	stored := s.as(t, put("/domains/A.Example", goodBody, "If-None-Match", "*"))
-	expect(t, "add", stored, http.StatusAccepted, "")
-	equal(t, "domain", stored.body["domain"], any("a.example"))
-	equal(t, "next hop", fmt.Sprint(stored.body["newValues"]), "map[nextHop:mail.a.example spamLevel:5]")
+	wantAnswer(t, "add", stored, http.StatusAccepted, "")
+	expect.Equal(t, "domain", stored.body["domain"], any("a.example"))
+	expect.Equal(t, "next hop", fmt.Sprint(stored.body["newValues"]), "map[nextHop:mail.a.example spamLevel:5]")
 
 	location := stored.header.Get("Location")
-	equal(t, "result", s.as(t, get(location)).body["result"], any("waiting"))
+	expect.Equal(t, "result", s.as(t, get(location)).body["result"], any("waiting"))
 	_, err := s.worker.Publish(t.Context())
-	noError(t, err)
+	expect.NoError(t, err)
 	revision, err := domain.ParseRevisionNumber(strings.TrimPrefix(location, "/changes/"))
-	noError(t, err)
+	expect.NoError(t, err)
 	_, err = s.worker.StoreAnswer(t.Context(), store.Answer{Used: revision})
-	noError(t, err)
-	equal(t, "result", s.as(t, get(location)).body["result"], any("applied"))
+	expect.NoError(t, err)
+	expect.Equal(t, "result", s.as(t, get(location)).body["result"], any("applied"))
 
 	found := s.as(t, get("/domains/a.example."))
-	expect(t, "get", found, http.StatusOK, "")
-	equal(t, "ETag", found.header.Get("ETag"), `"`+revision.String()+`"`)
-	expect(t, "change", s.as(t, put("/domains/a.example", goodBody, "If-Match", found.header.Get("ETag"))), http.StatusAccepted, "")
-	expect(t, "change with the old tag", s.as(t, put("/domains/a.example", goodBody, "If-Match", found.header.Get("ETag"))), http.StatusPreconditionFailed, "domain-changed")
+	wantAnswer(t, "get", found, http.StatusOK, "")
+	expect.Equal(t, "ETag", found.header.Get("ETag"), `"`+revision.String()+`"`)
+	wantAnswer(t, "change", s.as(t, put("/domains/a.example", goodBody, "If-Match", found.header.Get("ETag"))), http.StatusAccepted, "")
+	wantAnswer(t, "change with the old tag", s.as(t, put("/domains/a.example", goodBody, "If-Match", found.header.Get("ETag"))), http.StatusPreconditionFailed, "domain-changed")
 
-	equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 1)
-	equal(t, "number of changes", s.as(t, get("/changes?domain=a.example")).count(t, "changes"), 2)
-	equal(t, "one older change", s.as(t, get("/changes?domain=a.example&pageSize=1")).count(t, "changes"), 1)
-	equal(t, "name", s.as(t, get("/users/me")).body["name"], any("A Person"))
+	expect.Equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 1)
+	expect.Equal(t, "number of changes", s.as(t, get("/changes?domain=a.example")).count(t, "changes"), 2)
+	expect.Equal(t, "one older change", s.as(t, get("/changes?domain=a.example&pageSize=1")).count(t, "changes"), 1)
+	expect.Equal(t, "name", s.as(t, get("/users/me")).body["name"], any("A Person"))
 }
 
 // The proxy adds the address of its caller at the end. So a value that the client sends stands before it.
@@ -58,7 +59,7 @@ func TestTheLogNamesTheSourceOfAChange(t *testing.T) {
 	s := newSystem(t)
 	sent := put("/domains/a.example", goodBody, "If-None-Match", "*")
 	sent.header["X-Forwarded-For"] = "198.51.100.9, 192.0.2.7"
-	expect(t, "change", s.as(t, sent), http.StatusAccepted, "")
+	wantAnswer(t, "change", s.as(t, sent), http.StatusAccepted, "")
 	for line := range strings.Lines(s.log.String()) {
 		if strings.Contains(line, `"msg":"changeStored"`) {
 			if !strings.Contains(line, `"account":"7","sourceAddress":"192.0.2.7"`) || strings.Contains(line, "198.51.100.9") {
@@ -73,7 +74,7 @@ func TestTheLogNamesTheSourceOfAChange(t *testing.T) {
 func TestAnswersToWrongRequests(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
-	expect(t, "add", s.as(t, put("/domains/a.example", goodBody, "If-None-Match", "*")), http.StatusAccepted, "")
+	wantAnswer(t, "add", s.as(t, put("/domains/a.example", goodBody, "If-None-Match", "*")), http.StatusAccepted, "")
 	large := `{"nextHop":"` + strings.Repeat("a", 20000) + `","spamLevel":5}`
 	withType := put("/domains/b.example", goodBody, "If-None-Match", "*")
 	withType.header["Content-Type"] = "text/plain"
@@ -115,7 +116,7 @@ func TestAnswersToWrongRequests(t *testing.T) {
 		"unknown method":            {call{method: http.MethodDelete, path: "/domains/a.example"}, 405, "method-not-allowed"},
 	}
 	for name, test := range tests {
-		expect(t, name, s.as(t, test.call), test.status, test.problem)
+		wantAnswer(t, name, s.as(t, test.call), test.status, test.problem)
 	}
 	// RFC 9110, section 15.5.6: the answer names all methods of the path, also those of the other process.
 	for request, methods := range map[string]string{
@@ -124,12 +125,12 @@ func TestAnswersToWrongRequests(t *testing.T) {
 	} {
 		method, path, _ := strings.Cut(request, " ")
 		got := s.as(t, call{method: method, path: path})
-		expect(t, request, got, http.StatusMethodNotAllowed, "method-not-allowed")
-		equal(t, request+", Allow", got.header.Get("Allow"), methods)
+		wantAnswer(t, request, got, http.StatusMethodNotAllowed, "method-not-allowed")
+		expect.Equal(t, request+", Allow", got.header.Get("Allow"), methods)
 	}
-	expect(t, "unknown path and method", s.as(t, call{method: http.MethodPost, path: "/x"}), http.StatusNotFound, "not-found")
-	equal(t, "number of changes", s.as(t, get("/changes?domain=a.example")).count(t, "changes"), 1)
-	equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 1)
+	wantAnswer(t, "unknown path and method", s.as(t, call{method: http.MethodPost, path: "/x"}), http.StatusNotFound, "not-found")
+	expect.Equal(t, "number of changes", s.as(t, get("/changes?domain=a.example")).count(t, "changes"), 1)
+	expect.Equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 1)
 }
 
 func TestWrongValuesNameEachField(t *testing.T) {
@@ -166,7 +167,7 @@ func TestWrongValuesNameEachField(t *testing.T) {
 	}
 	for name, test := range tests {
 		got := s.as(t, put("/domains/"+test.domain, test.body, "If-None-Match", "*"))
-		expect(t, name, got, http.StatusUnprocessableEntity, "invalid-values")
+		wantAnswer(t, name, got, http.StatusUnprocessableEntity, "invalid-values")
 		faults, _ := got.body["errors"].([]any)
 		texts := make([]string, 0, len(faults))
 		for _, fault := range faults {
@@ -176,9 +177,9 @@ func TestWrongValuesNameEachField(t *testing.T) {
 				t.Errorf("%s: no detail", name)
 			}
 		}
-		equal(t, name, strings.Join(texts, ", "), test.want)
+		expect.Equal(t, name, strings.Join(texts, ", "), test.want)
 	}
-	equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 0)
+	expect.Equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 0)
 }
 
 // The contract has the type "number", and in JSON Schema 5.0 equals 5.
@@ -188,8 +189,8 @@ func TestASpamLevelCanHaveEachFormOfANumber(t *testing.T) {
 	for form, want := range map[string]string{"1.0": "1", "5": "5", "5.0": "5", "50e-1": "5", "1e1": "10"} {
 		name := "l" + strings.NewReplacer(".", "-").Replace(form) + ".example"
 		got := s.as(t, put("/domains/"+name, `{"nextHop":"h","spamLevel":`+form+`}`, "If-None-Match", "*"))
-		expect(t, form, got, http.StatusAccepted, "")
-		equal(t, form, fmt.Sprint(got.body["newValues"]), "map[nextHop:h spamLevel:"+want+"]")
+		wantAnswer(t, form, got, http.StatusAccepted, "")
+		expect.Equal(t, form, fmt.Sprint(got.body["newValues"]), "map[nextHop:h spamLevel:"+want+"]")
 	}
 }
 
@@ -201,23 +202,23 @@ func TestAStoredNumberCanBeCorrected(t *testing.T) {
 	name, nameErr := domain.ParseDomainName("a.example")
 	hop, hopErr := domain.ParseNextHop(old, domain.Gateway{})
 	level, levelErr := domain.ParseSpamLevel(5)
-	noError(t, errors.Join(nameErr, hopErr, levelErr))
+	expect.NoError(t, errors.Join(nameErr, hopErr, levelErr))
 	_, err := s.writer.Save(t.Context(), store.SaveRequest{
 		Actor:  store.Actor{Issuer: "https://login.example", Subject: "7", Name: "A Person"},
 		Domain: domain.Domain{Name: name, NextHop: hop, SpamLevel: level},
 	})
-	noError(t, err)
+	expect.NoError(t, err)
 
 	list, _ := s.as(t, get("/domains")).body["domains"].([]any)
 	if len(list) != 1 {
 		t.Fatalf("domains = %v", list)
 	}
 	item, _ := list[0].(map[string]any)
-	equal(t, "next hop in the list", item["nextHop"], any(old))
+	expect.Equal(t, "next hop in the list", item["nextHop"], any(old))
 	tag := s.as(t, get("/domains/a.example")).header.Get("ETag")
 	again := put("/domains/a.example", `{"nextHop":"`+old+`","spamLevel":10}`, "If-Match", tag)
-	expect(t, "the same value again", s.as(t, again), http.StatusUnprocessableEntity, "invalid-values")
-	expect(t, "correction", s.as(t, put("/domains/a.example", goodBody, "If-Match", tag)), http.StatusAccepted, "")
+	wantAnswer(t, "the same value again", s.as(t, again), http.StatusUnprocessableEntity, "invalid-values")
+	wantAnswer(t, "correction", s.as(t, put("/domains/a.example", goodBody, "If-Match", tag)), http.StatusAccepted, "")
 }
 
 func TestOnlyAdministratorsPass(t *testing.T) {
@@ -252,20 +253,20 @@ func TestOnlyAdministratorsPass(t *testing.T) {
 		sent := get("/domains")
 		sent.header = map[string]string{"Authorization": test.authorization, "X-Forwarded-For": "192.0.2.7"}
 		got := s.settings.send(t, sent)
-		expect(t, name, got, test.status, test.problem)
-		equal(t, name+", challenge", got.header.Get("WWW-Authenticate") != "", test.status == http.StatusUnauthorized)
+		wantAnswer(t, name, got, test.status, test.problem)
+		expect.Equal(t, name+", challenge", got.header.Get("WWW-Authenticate") != "", test.status == http.StatusUnauthorized)
 	}
 	sent := put("/domains/a.example", goodBody, "If-None-Match", "*")
-	expect(t, "change without a token", s.settings.send(t, sent), http.StatusUnauthorized, "unauthenticated")
+	wantAnswer(t, "change without a token", s.settings.send(t, sent), http.StatusUnauthorized, "unauthenticated")
 	sent.header["Authorization"] = bearer(map[string]any{"roles": nil})
-	expect(t, "change without the role", s.settings.send(t, sent), http.StatusForbidden, "role-missing")
-	equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 0)
+	wantAnswer(t, "change without the role", s.settings.send(t, sent), http.StatusForbidden, "role-missing")
+	expect.Equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 0)
 
 	log := s.log.String()
-	equal(t, "refusals in the log", strings.Count(log, `"msg":"requestRefused"`), 17)
-	equal(t, "refusals without a person", strings.Count(log, `"reason":"the token names no person: the claim sub is absent or empty"`), 2)
+	expect.Equal(t, "refusals in the log", strings.Count(log, `"msg":"requestRefused"`), 17)
+	expect.Equal(t, "refusals without a person", strings.Count(log, `"reason":"the token names no person: the claim sub is absent or empty"`), 2)
 	wrongClaim := `"reason":"the claim with the roles is not text or a list of texts","account":"7","caller":"admin-ui"`
-	equal(t, "refusals because of the type of the claim", strings.Count(log, wrongClaim), 2)
+	expect.Equal(t, "refusals because of the type of the claim", strings.Count(log, wrongClaim), 2)
 	for _, text := range []string{`"sourceAddress":"192.0.2.7"`, `"account":"7","caller":"admin-ui"`} {
 		if !strings.Contains(log, text) {
 			t.Errorf("the log does not have %s", text)
@@ -280,11 +281,11 @@ func TestProviderIsAway(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	s.provider.away.Store(true)
-	expect(t, "before the first contact", s.as(t, get("/domains")), http.StatusServiceUnavailable, "unavailable")
+	wantAnswer(t, "before the first contact", s.as(t, get("/domains")), http.StatusServiceUnavailable, "unavailable")
 	s.provider.away.Store(false)
-	expect(t, "the provider is back", s.as(t, get("/domains")), http.StatusOK, "")
+	wantAnswer(t, "the provider is back", s.as(t, get("/domains")), http.StatusOK, "")
 	s.provider.away.Store(true)
-	expect(t, "known keys", s.as(t, get("/domains")), http.StatusOK, "")
+	wantAnswer(t, "known keys", s.as(t, get("/domains")), http.StatusOK, "")
 }
 
 // events gives the text of each log entry to a test that waits for one.
@@ -329,7 +330,7 @@ func (s *system) start(t *testing.T) events {
 			t.Errorf("the task ended before the service: %v", err)
 		default:
 			stop()
-			noError(t, <-ended)
+			expect.NoError(t, <-ended)
 		}
 	})
 	return log
@@ -341,7 +342,7 @@ func TestProviderGoesAwayBeforeTheFirstRequest(t *testing.T) {
 	s := newSystem(t)
 	s.start(t).wait(t, "keys of the identity provider loaded")
 	s.provider.away.Store(true)
-	expect(t, "first request", s.as(t, get("/domains")), http.StatusOK, "")
+	wantAnswer(t, "first request", s.as(t, get("/domains")), http.StatusOK, "")
 }
 
 func TestProviderIsAwayAtTheStart(t *testing.T) {
@@ -353,7 +354,7 @@ func TestProviderIsAwayAtTheStart(t *testing.T) {
 	s.provider.away.Store(false)
 	log.wait(t, "keys of the identity provider loaded")
 	s.provider.away.Store(true)
-	expect(t, "first request", s.as(t, get("/domains")), http.StatusOK, "")
+	wantAnswer(t, "first request", s.as(t, get("/domains")), http.StatusOK, "")
 }
 
 // The provider can start after this service. Its tries until then must not delay the first request after the return.
@@ -371,7 +372,7 @@ func TestTheTriesAtTheStartDoNotStopARequest(t *testing.T) {
 	// The request must not share the end of the fifth try.
 	time.Sleep(100 * time.Millisecond)
 	s.provider.away.Store(false)
-	expect(t, "first request", s.as(t, get("/domains")), http.StatusOK, "")
+	wantAnswer(t, "first request", s.as(t, get("/domains")), http.StatusOK, "")
 }
 
 // The provider takes each connection and does not answer. The time limit of one call is 5 seconds.
@@ -385,14 +386,14 @@ func TestAllRequestsShareOneAttempt(t *testing.T) {
 	var requests sync.WaitGroup
 	for range 12 {
 		requests.Go(func() {
-			expect(t, "no answer", s.settings.send(t, sent), http.StatusServiceUnavailable, "unavailable")
+			wantAnswer(t, "no answer", s.settings.send(t, sent), http.StatusServiceUnavailable, "unavailable")
 		})
 	}
 	requests.Wait()
 	if duration := time.Since(began); duration > 8*time.Second {
 		t.Errorf("the requests took %s", duration)
 	}
-	equal(t, "calls of the provider", s.provider.calls.Load(), int32(1))
+	expect.Equal(t, "calls of the provider", s.provider.calls.Load(), int32(1))
 }
 
 // A caller that goes away does not end the attempt for the other ones.
@@ -415,22 +416,22 @@ func TestACallerThatGoesAwayDoesNotWait(t *testing.T) {
 func TestAWrongTokenAfterAFaultOfTheProvider(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
-	expect(t, "first contact", s.as(t, get("/domains")), http.StatusOK, "")
+	wantAnswer(t, "first contact", s.as(t, get("/domains")), http.StatusOK, "")
 	other, err := rsa.GenerateKey(rand.Reader, 2048)
-	noError(t, err)
+	expect.NoError(t, err)
 	unknownKey := sign(t, jose.RS256, other, s.provider.claims(nil))
 	wrong := map[string]string{"no token": "abc", "other audience": s.provider.token(t, map[string]any{"aud": "admin-ui"})}
 	ask := func(what, token string, status int, problem string) {
 		t.Helper()
 		sent := get("/domains")
 		sent.header = map[string]string{"Authorization": "Bearer " + token}
-		expect(t, what, s.settings.send(t, sent), status, problem)
+		wantAnswer(t, what, s.settings.send(t, sent), status, problem)
 	}
 	refusals := func() int { return strings.Count(s.log.String(), `"msg":"requestRefused"`) }
 
 	s.provider.away.Store(true)
 	ask("unknown key, the provider is away", unknownKey, http.StatusServiceUnavailable, "unavailable")
-	equal(t, "refusals after the fault", refusals(), 0)
+	expect.Equal(t, "refusals after the fault", refusals(), 0)
 	for what, token := range wrong {
 		ask(what+", the provider is away", token, http.StatusUnauthorized, "unauthenticated")
 	}
@@ -439,7 +440,7 @@ func TestAWrongTokenAfterAFaultOfTheProvider(t *testing.T) {
 	for what, token := range wrong {
 		ask(what+", the provider is back", token, http.StatusUnauthorized, "unauthenticated")
 	}
-	equal(t, "refusals", refusals(), 2*len(wrong))
+	expect.Equal(t, "refusals", refusals(), 2*len(wrong))
 	ask("unknown key, the provider is back", unknownKey, http.StatusUnauthorized, "unauthenticated")
 }
 
@@ -449,20 +450,20 @@ func TestCallsOfTheProviderCarryTheTrace(t *testing.T) {
 	const first, second = "0af7651916cd43dd8448eb211c80319c", "4bf92f3577b34da6a3ce929d0e0e4736"
 	sent := get("/domains")
 	sent.header = map[string]string{"Traceparent": "00-" + first + "-b7ad6b7169203331-01", "Tracestate": "a=1,b=2"}
-	expect(t, "first request", s.as(t, sent), http.StatusOK, "")
+	wantAnswer(t, "first request", s.as(t, sent), http.StatusOK, "")
 	id, state := s.provider.trace(t, "/.well-known/openid-configuration")
-	equal(t, "trace of the settings of the provider", id+" "+state, first+" a=1,b=2")
+	expect.Equal(t, "trace of the settings of the provider", id+" "+state, first+" a=1,b=2")
 
 	// An unknown key makes the library load the keys again. It must not use the trace of the first request.
 	other, err := rsa.GenerateKey(rand.Reader, 2048)
-	noError(t, err)
+	expect.NoError(t, err)
 	sent.header = map[string]string{
 		"Traceparent":   "00-" + second + "-b7ad6b7169203331-01",
 		"Authorization": "Bearer " + sign(t, jose.RS256, other, s.provider.claims(nil)),
 	}
 	loads := s.provider.calls.Load()
-	expect(t, "unknown key", s.settings.send(t, sent), http.StatusUnauthorized, "unauthenticated")
-	equal(t, "new loads of the keys", s.provider.calls.Load()-loads, int32(1))
+	wantAnswer(t, "unknown key", s.settings.send(t, sent), http.StatusUnauthorized, "unauthenticated")
+	expect.Equal(t, "new loads of the keys", s.provider.calls.Load()-loads, int32(1))
 	if id, _ := s.provider.trace(t, "/keys"); id == first {
 		t.Error("the keys have the trace of an old request")
 	}
@@ -471,15 +472,15 @@ func TestCallsOfTheProviderCarryTheTrace(t *testing.T) {
 func TestStoreIsAway(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
-	noError(t, s.database.Drop(t.Context()))
+	expect.NoError(t, s.database.Drop(t.Context()))
 	for _, sent := range []call{get("/domains"), get("/domains/a.example"), get("/changes/1"), put("/domains/a.example", goodBody, "If-None-Match", "*")} {
-		expect(t, sent.method+" "+sent.path, s.as(t, sent), http.StatusServiceUnavailable, "unavailable")
+		wantAnswer(t, sent.method+" "+sent.path, s.as(t, sent), http.StatusServiceUnavailable, "unavailable")
 	}
-	expect(t, "published list", s.published.send(t, get("/publishedRevisions")), http.StatusServiceUnavailable, "unavailable")
-	equal(t, "entries that name the account", strings.Count(s.log.String(), `"account":"7"`), 4)
+	wantAnswer(t, "published list", s.published.send(t, get("/publishedRevisions")), http.StatusServiceUnavailable, "unavailable")
+	expect.Equal(t, "entries that name the account, one warning and one answer for each request", strings.Count(s.log.String(), `"account":"7"`), 8)
 	// The circuit breaker opens, and the answer stays the same.
 	for range 6 {
-		expect(t, "circuit breaker", s.as(t, get("/domains")), http.StatusServiceUnavailable, "unavailable")
+		wantAnswer(t, "circuit breaker", s.as(t, get("/domains")), http.StatusServiceUnavailable, "unavailable")
 	}
 	if !strings.Contains(s.log.String(), "circuit breaker is open") {
 		t.Error("the circuit breaker did not open")
@@ -489,22 +490,22 @@ func TestStoreIsAway(t *testing.T) {
 func TestPublishedRevisions(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
-	expect(t, "empty list", s.published.send(t, get("/publishedRevisions")), http.StatusOK, "")
+	wantAnswer(t, "empty list", s.published.send(t, get("/publishedRevisions")), http.StatusOK, "")
 	stored := s.as(t, put("/domains/a.example", goodBody, "If-None-Match", "*"))
 	number := strings.TrimPrefix(stored.header.Get("Location"), "/changes/")
-	expect(t, "before the publication", s.published.send(t, get("/publishedRevisions/"+number)), http.StatusNotFound, "not-found")
+	wantAnswer(t, "before the publication", s.published.send(t, get("/publishedRevisions/"+number)), http.StatusNotFound, "not-found")
 	_, err := s.worker.Publish(t.Context())
-	noError(t, err)
+	expect.NoError(t, err)
 
 	list := s.published.send(t, get("/publishedRevisions"))
-	equal(t, "revisions", list.count(t, "revisions"), 1)
+	expect.Equal(t, "revisions", list.count(t, "revisions"), 1)
 	again := get("/publishedRevisions")
 	again.header = map[string]string{"If-None-Match": list.header.Get("ETag")}
-	expect(t, "unchanged", s.published.send(t, again), http.StatusNotModified, "")
+	wantAnswer(t, "unchanged", s.published.send(t, again), http.StatusNotModified, "")
 	revision := s.published.send(t, get("/publishedRevisions/"+number))
-	expect(t, "revision", revision, http.StatusOK, "")
-	equal(t, "domains", revision.count(t, "domains"), 1)
-	expect(t, "no number", s.published.send(t, get("/publishedRevisions/x")), http.StatusNotFound, "not-found")
+	wantAnswer(t, "revision", revision, http.StatusOK, "")
+	expect.Equal(t, "domains", revision.count(t, "domains"), 1)
+	wantAnswer(t, "no number", s.published.send(t, get("/publishedRevisions/x")), http.StatusNotFound, "not-found")
 }
 
 // Without the circuit breaker, each request waits for the time limit of a provider that does not answer.
@@ -513,11 +514,11 @@ func TestTheCircuitBreakerOpens(t *testing.T) {
 	s := newSystem(t)
 	s.provider.away.Store(true)
 	for range 10 {
-		expect(t, "no answer", s.as(t, get("/domains")), http.StatusServiceUnavailable, "unavailable")
+		wantAnswer(t, "no answer", s.as(t, get("/domains")), http.StatusServiceUnavailable, "unavailable")
 	}
-	equal(t, "calls of the provider", s.provider.calls.Load(), int32(5))
+	expect.Equal(t, "calls of the provider", s.provider.calls.Load(), int32(5))
 	s.provider.away.Store(false)
-	expect(t, "open circuit breaker", s.as(t, get("/domains")), http.StatusServiceUnavailable, "unavailable")
-	equal(t, "calls while the circuit breaker is open", s.provider.calls.Load(), int32(5))
-	equal(t, "refusals in the log", strings.Count(s.log.String(), `"msg":"requestRefused"`), 0)
+	wantAnswer(t, "open circuit breaker", s.as(t, get("/domains")), http.StatusServiceUnavailable, "unavailable")
+	expect.Equal(t, "calls while the circuit breaker is open", s.provider.calls.Load(), int32(5))
+	expect.Equal(t, "refusals in the log", strings.Count(s.log.String(), `"msg":"requestRefused"`), 0)
 }

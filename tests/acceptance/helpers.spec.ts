@@ -42,8 +42,8 @@ async function expectNormalResult(message: TestMessage): Promise<void> {
 test.beforeAll(async () => {
   test.setTimeout(90_000);
   const api = await administratorApi();
-  await api.apply(domain, { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 });
-  await api.apply(otherDomain, { nextHop: "next-hop-2.f2.test:1025", spamLevel: 5 });
+  void await api.apply(domain, { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 });
+  void await api.apply(otherDomain, { nextHop: "next-hop-2.f2.test:1025", spamLevel: 5 });
 });
 
 test.beforeEach(() => {
@@ -217,14 +217,14 @@ test("a message over the size limit gets a permanent reply (FR-042)", async () =
   expect(limit).toBeGreaterThan(0);
   const announced = await send(small, { announcedSize: limit + 1 });
   expect(announced.mail).toMatch(/^552 5\.3\.4 /u);
-  refusalOf(announced);
+  void refusalOf(announced);
 
   const large = await testMessage("clean", recipient);
   const line = "The meeting starts at ten, and each person brings one page of notes.\r\n";
   const text = large.text + line.repeat(Math.ceil(limit / line.length));
   const sent = await send({ ...large, text });
   expect(sent.data).toMatch(/^552 5\.3\.4 /u);
-  refusalOf(sent);
+  void refusalOf(sent);
   expect(await receivedMails("next-hop-1", large.id)).toHaveLength(0);
 });
 
@@ -233,7 +233,7 @@ test("without disk space for a message, the sender gets a 4xx reply (edge case, 
   await fillQueueDisk();
   const refused = await send(message);
   expect(refused.mail).toMatch(/^452 4\.3\.1 /u);
-  refusalOf(refused);
+  void refusalOf(refused);
   await freeQueueDisk();
   await expectNormalResult(message);
 });

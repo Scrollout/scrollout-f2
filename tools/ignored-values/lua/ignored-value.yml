@@ -1,0 +1,34 @@
+# Lua has no types, so this rule reports each call that is a complete statement. "local _ = call()" discards a result.
+# It knows two sorts of functions that give nothing: a local function without "return <value>", and the list below.
+# No standard tool does this: lua-language-server and selene report only the functions of a list, and Luacheck has no such rule.
+id: ignored-value
+language: Lua
+severity: error
+message: "The result of this call is ignored: use it, or write local _ = before the call."
+rule:
+  all:
+    - kind: function_call
+    # Only a statement is directly in a block.
+    - any:
+        - inside: { kind: block }
+        - inside: { kind: chunk }
+    - not: { matches: function of the file without a value }
+    - not: { matches: function of Lua or Rspamd without a value }
+utils:
+  function of the file without a value:
+    all:
+      - has: { field: name, kind: identifier, pattern: $NAME }
+      - inside:
+          stopBy: end
+          has:
+            kind: function_declaration
+            regex: ^local
+            all:
+              - has: { field: name, pattern: $NAME }
+              - not: { has: { stopBy: end, kind: return_statement, has: { kind: expression_list } } }
+  # The source of Rspamd shows it for its functions. A fault in them is an error of Lua. "error" never comes back.
+  function of Lua or Rspamd without a value:
+    any:
+      - pattern: $TASK:insert_result($$$)
+      - pattern: rspamd_logger.errx($$$)
+      - pattern: error($$$)

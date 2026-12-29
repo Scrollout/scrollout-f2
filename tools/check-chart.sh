@@ -14,13 +14,20 @@ fail() { echo "$1" >&2; failed=1; }
 images=()
 for name in config-api smtp-access admin-ui keycloak mta-in content-filter; do images+=(--set "images.${name}=x"); done
 
-# render <output> [<more values>...]
+# render <output> [<more values>...]: sets "rendered" to "yes", or to "no" if the chart refuses the values.
 render() {
   local output=$1
   shift
-  helm template f2 "${root}/deploy/chart" --namespace f2 --values "${root}/deploy/local/values.yaml" "${images[@]}" "$@" \
-    >"${output}" 2>"${work}/error"
+  if helm template f2 "${root}/deploy/chart" --namespace f2 --values "${root}/deploy/local/values.yaml" "${images[@]}" "$@" \
+    >"${output}" 2>"${work}/error"; then
+    rendered=yes
+  else
+    rendered=no
+  fi
 }
+
+# count <pattern> [<file>]: the number of lines with the pattern. "grep" ends with 1 for no line, and with 2 for a fault.
+count() { grep -c -- "$1" "${@:2}" || [[ $? == 1 ]]; }
 
 # document <file> <kind> <name>: one object of the output.
 document() {
@@ -44,7 +51,8 @@ has() {
 refuses() {
   local output=$1 fault=$2 other=$3 text=$4
   shift 4
-  if render "${output}" "$@"; then
+  render "${output}" "$@"
+  if [[ ${rendered} == yes ]]; then
     fail "${fault}"
   elif ! grep -q "${text}" "${work}/error"; then
     fail "${other}: another error: $(<"${work}/error")"
@@ -55,66 +63,83 @@ own=(--set keycloak.enabled=false --set hosts.login= --set identityProvider.issu
 networks=(--set 'identityProvider.networks={192.0.2.0/24,2001:db8::/32}')
 
 check_own_provider() {
-  local part
-  if ! render "${work}/own" "${own[@]}" "${networks[@]}"; then
+  local part policy
+  render "${work}/own" "${own[@]}" "${networks[@]}"
+  if [[ ${rendered} == no ]]; then
     fail "own provider: $(<"${work}/error")"
     return
   fi
   if grep -nE '^ *(- )?(host|hosts|hostnames|dnsNames|hostname): .*""' "${work}/own"; then fail "own provider: an empty host name"; fi
   for part in admin-ui config-read config-write; do
-    has "$(document "${work}/own" NetworkPolicy "${part}-out-to-identity-provider")" "own provider: the policy of ${part} does not have" \
+    policy=$(document "${work}/own" NetworkPolicy "${part}-out-to-identity-provider")
+    has "${policy}" "own provider: the policy of ${part} does not have" \
       "matchLabels: { app: \"${part}\" }" "policyTypes: [Egress]" "cidr: \"192.0.2.0/24\"" "cidr: \"2001:db8::/32\"" "port: 443 }"
   done
 }
 
 check_own_port() {
-  if ! render "${work}/port" "${own[@]}" "${networks[@]}" --set identityProvider.port=8443; then
+  local policy
+  render "${work}/port" "${own[@]}" "${networks[@]}" --set identityProvider.port=8443
+  if [[ ${rendered} == no ]]; then
     fail "own port: $(<"${work}/error")"
     return
   fi
-  [[ $(document "${work}/port" NetworkPolicy admin-ui-out-to-identity-provider) == *"port: 8443 }"* ]] || fail "own port: the policy does not have it"
+  policy=$(document "${work}/port" NetworkPolicy admin-ui-out-to-identity-provider)
+  [[ ${policy} == *"port: 8443 }"* ]] || fail "own port: the policy does not have it"
 }
 
 write_ca() { printf 'identityProvider:\n  certificateAuthority: |\n%s\n' "    ${2//$'\n'/$'\n    '}" >"$1"; }
 
 # check_trust_of <part>: the part has the certificate of the company, and a new one restarts it.
 check_trust_of() {
-  local text
+  local text other folder
   text=$(document "${work}/ca" Deployment "$1")
-  has "$(sed -n '/^          name: trusted-certificates$/,/^        -/p' <<<"${text}")" "own CA: the folder of $1 does not have" \
+  other=$(document "${work}/other-ca" Deployment "$1")
+  folder=$(sed -n '/^          name: trusted-certificates$/,/^        -/p' <<<"${text}")
+  has "${folder}" "own CA: the folder of $1 does not have" \
     "secret: { name: test-ca, items: [{ key: tls.crt, path: test-ca.crt }] }" "configMap: { name: identity-provider-ca }"
   # Kubernetes replaces the pods only if their template changes. The programs read the folder only at their start.
-  [[ ${text} != "$(document "${work}/other-ca" Deployment "$1")" ]] || fail "own CA: a new certificate does not restart $1"
+  [[ ${text} != "${other}" ]] || fail "own CA: a new certificate does not restart $1"
 }
 
 # A provider whose certificate comes from the CA of the company. It compares with the output of check_own_provider.
 check_own_ca() {
-  local part company_ca='-----BEGIN CERTIFICATE-----
+  local part name map worker own_worker company_ca='-----BEGIN CERTIFICATE-----
 MIIBcompanyCA+/=
 -----END CERTIFICATE-----'
   write_ca "${work}/ca.yaml" "${company_ca}"
   write_ca "${work}/other-ca.yaml" "${company_ca/company/another}"
-  if ! render "${work}/ca" "${own[@]}" "${networks[@]}" --values "${work}/ca.yaml" ||
-    ! render "${work}/other-ca" "${own[@]}" "${networks[@]}" --values "${work}/other-ca.yaml"; then
-    fail "own CA: $(<"${work}/error")"
-    return
-  fi
-  [[ $(document "${work}/ca" ConfigMap identity-provider-ca | sed 's/^ *//') == *"${company_ca}"* ]] || fail "own CA: no ConfigMap has the certificate"
+  for name in ca other-ca; do
+    render "${work}/${name}" "${own[@]}" "${networks[@]}" --values "${work}/${name}.yaml"
+    if [[ ${rendered} == no ]]; then
+      fail "own CA: $(<"${work}/error")"
+      return
+    fi
+  done
+  map=$(document "${work}/ca" ConfigMap identity-provider-ca | sed 's/^ *//')
+  [[ ${map} == *"${company_ca}"* ]] || fail "own CA: no ConfigMap has the certificate"
   for part in admin-ui config-read config-write; do check_trust_of "${part}"; done
-  [[ $(document "${work}/ca" Deployment config-worker) == "$(document "${work}/own" Deployment config-worker)" ]] || fail "own CA: it changes config-worker"
+  worker=$(document "${work}/ca" Deployment config-worker)
+  own_worker=$(document "${work}/own" Deployment config-worker)
+  if [[ -z ${worker} ]]; then fail "own CA: no Deployment config-worker"; fi
+  [[ ${worker} == "${own_worker}" ]] || fail "own CA: it changes config-worker"
 }
 
 # No part needs a volume provider: each volume is a folder on a server that the values name.
 check_volumes() {
-  local claims
-  if ! render "${work}/volumes" --set postgresql.server=database-server; then
+  local volume claims own_claims
+  render "${work}/volumes" --set postgresql.server=database-server
+  if [[ ${rendered} == no ]]; then
     fail "volumes: $(<"${work}/error")"
     return
   fi
-  has "$(document "${work}/volumes" PersistentVolume f2-database-0)" "volumes: the volume of the database does not have" \
+  volume=$(document "${work}/volumes" PersistentVolume f2-database-0)
+  has "${volume}" "volumes: the volume of the database does not have" \
     "path: /var/lib/f2/database" "name: database-postgresql-0" 'values: ["database-server"]' "persistentVolumeReclaimPolicy: Retain"
-  claims=$(grep -c '^  volumeClaimTemplates:$' "${work}/volumes")
-  [[ $(grep -c '^        storageClassName: f2-local$' "${work}/volumes") == "${claims}" ]] || fail "volumes: a claim needs a volume provider"
+  claims=$(count '^  volumeClaimTemplates:$' "${work}/volumes")
+  own_claims=$(count '^        storageClassName: f2-local$' "${work}/volumes")
+  if [[ ${claims} == 0 ]]; then fail "volumes: no claim"; fi
+  [[ ${own_claims} == "${claims}" ]] || fail "volumes: a claim needs a volume provider"
 }
 
 # Envoy cannot write the time of its own messages in the format of RFC 3339. Kubernetes writes the correct time before each line.
@@ -135,10 +160,11 @@ check_log_format() {
 
 # The installation waits for this number, see install.sh. Only the DaemonSet has it: in its pods, each new release would restart them.
 check_release_id() {
-  local proxy text
+  local proxy text found
   for proxy in admin mail; do
     text=$(document "$1" EnvoyProxy "${proxy}")
-    if [[ $(grep -c 'f2-release' <<<"${text}") != 1 ]] || ! grep -qE '^ {12}metadata: \{ annotations: \{ f2-release: "1" \} \}$' <<<"${text}"; then
+    found=$(count 'f2-release' <<<"${text}")
+    if [[ ${found} != 1 ]] || ! grep -qE '^ {12}metadata: \{ annotations: \{ f2-release: "1" \} \}$' <<<"${text}"; then
       fail "proxy ${proxy}: its DaemonSet does not have the release ID, or its pods have it"
     fi
   done
@@ -156,14 +182,15 @@ targets() {
     END { if (target) print target }' | sort | tr '\n' ' '
 }
 check_proxy_targets() {
-  local policy wanted found
+  local policy wanted text found
   while read -r policy wanted; do
-    if [[ $(document "$1" NetworkPolicy "${policy}") != *"policyTypes: [Ingress, Egress]"* ]]; then fail "${policy}: its outgoing traffic has no limit"; fi
+    text=$(document "$1" NetworkPolicy "${policy}")
+    if [[ ${text} != *"policyTypes: [Ingress, Egress]"* ]]; then fail "${policy}: its outgoing traffic has no limit"; fi
     found=$(targets "$1" "${policy}")
     if [[ ${found% } != "${wanted}" ]]; then fail "${policy}: it can connect to: ${found:-nothing on a list}"; fi
   done <<'POLICIES'
 mail-proxy envoy-gateway:18000 kube-dns:53:53 mta-in:25
-admin-proxy admin-ui:8080 config-read:8080 config-write:8080 envoy-gateway:18000 keycloak:8080 kube-dns:53:53
+admin-proxy admin-ui:8443 config-read:8443 config-write:8443 envoy-gateway:18000 keycloak:8443 kube-dns:53:53
 POLICIES
 }
 
@@ -171,24 +198,58 @@ POLICIES
 check_wait_behind_proxy() {
   local part probes
   for part in admin-ui config-read config-write keycloak mta-in; do
-    probes=$(document "$1" Deployment "${part}" && document "$1" StatefulSet "${part}")
+    probes=$(document "$1" Deployment "${part}")
+    probes+=$(document "$1" StatefulSet "${part}")
     # Keycloak needs many seconds for its start, so its other probes wait for the first one.
     [[ ${probes} == *"initialDelaySeconds: 3"* || ${probes} == *"startupProbe:"* ]] || fail "${part}: it is ready before its proxy can reach it"
   done
 }
 
+# BCP 195: TLS from the first byte comes before a plain start with an upgrade. Both forms: environment of an own service, address of Keycloak.
+check_database_tls() {
+  local wanted found
+  wanted=$(count 'name: PGSSLMODE\|sslmode=' "$1")
+  found=$(count 'name: PGSSLNEGOTIATION, value: direct }\|[?&]sslNegotiation=direct' "$1")
+  [[ ${wanted} -ge 6 && ${found} == "${wanted}" ]] || fail "database: ${found} of ${wanted} clients start with TLS"
+}
+
+# The admin proxy speaks HTTPS with each part behind it, and checks its certificate. Each target of a route needs a policy with its own name.
+check_https_behind_proxy() {
+  local part parts policy workload
+  parts=$(sed -n 's/^      backendRefs: \[{ name: \([a-z-]*\), port: 8443 }\]$/\1/p' "$1" | sort -u)
+  if grep -E '^      backendRefs: ' "$1" | grep -v 'port: 8443 }\]$'; then fail "a route to a part has no HTTPS"; fi
+  [[ ${parts//$'\n'/ } == "admin-ui config-read config-write keycloak" ]] || fail "HTTPS: the routes go to: ${parts}"
+  for part in ${parts}; do
+    policy=$(document "$1" BackendTLSPolicy "${part}")
+    has "${policy}" "HTTPS: the policy of ${part} does not have" \
+      "targetRefs: [{ group: \"\", kind: Service, name: ${part} }]" "hostname: ${part}.f2.svc" "caCertificateRefs: [{ group: \"\", kind: Secret, name: service-ca }]"
+    workload=$(document "$1" Deployment "${part}")
+    has "${workload}" "HTTPS: the certificate of ${part} does not have" \
+      "csi.cert-manager.io/issuer-name: service-ca" "csi.cert-manager.io/dns-names: ${part}.f2.svc" "csi.cert-manager.io/key-size: \"384\"" \
+      "csi.cert-manager.io/key-usages: digital signature,server auth"
+  done
+  policy=$(document "$1" EnvoyProxy admin)
+  has "${policy}" "HTTPS: the admin proxy does not have" 'backendTLS: { minVersion: "1.2", maxVersion: "1.3", ecdhCurves: [X25519MLKEM768, P-384] }'
+  if grep -nE 'KC_HTTP_ENABLED|- \{ containerPort: 8080 \}' "$1"; then fail "HTTPS: Keycloak has a port without TLS"; fi
+}
+
 # The optional Keycloak is behind the admin proxy, so no part needs a way to an outside provider.
 check_keycloak() {
-  if ! render "${work}/keycloak"; then
+  local certificate
+  render "${work}/keycloak"
+  if [[ ${rendered} == no ]]; then
     fail "Keycloak: $(<"${work}/error")"
     return
   fi
   if grep -n 'out-to-identity-provider' "${work}/keycloak"; then fail "Keycloak: a way to an outside provider"; fi
-  [[ $(document "${work}/keycloak" Certificate admin-hosts) == *'"login.f2.test"'* ]] || fail "Keycloak: its name is not in the certificate"
+  certificate=$(document "${work}/keycloak" Certificate admin-hosts)
+  [[ ${certificate} == *'"login.f2.test"'* ]] || fail "Keycloak: its name is not in the certificate"
   check_log_format "${work}/keycloak"
   check_release_id "${work}/keycloak"
   check_proxy_targets "${work}/keycloak"
   check_wait_behind_proxy "${work}/keycloak"
+  check_database_tls "${work}/keycloak"
+  check_https_behind_proxy "${work}/keycloak"
 }
 
 check_own_provider

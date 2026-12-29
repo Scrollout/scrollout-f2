@@ -18,6 +18,7 @@ Scrollout F2 is an email gateway. There is no release yet.
 | `make remove` | Stops the system and deletes all data. It asks first. |
 | `make check` | Runs static analysis, contract checks and the fast tests |
 | `make test` | Runs only the Go tests, without the other checks |
+| `make mutation-check` | Changes one condition of the Go code at a time and checks that a test fails. It needs minutes. `BASE=<commit>` checks only the lines that are new since then. |
 | `make acceptance` | Runs all acceptance tests. `PART=<name>` runs one part, `PART="<name> <name>"` several. |
 | `make filter-check` | Sends about 7,600 normal and hostile messages to the filter and compares each reply. `STEP=40` takes only each 40th message of the public collections. |
 | `make send TO=<address> MESSAGE=<name>` | Sends one test message: `clean`, `low`, `high` or `gtube` |
@@ -45,8 +46,10 @@ Each other check also runs alone, e.g. `make check-chart`.
 | `keycloak/` | Realm and login pages of the optional identity provider |
 | `log-filter/` | Removes times in a wrong format from the logs of some platform programs |
 | `deploy/` | Helm chart, platform versions and the local test system |
-| `tools/` | Fixed versions of the Go tools, the checks, and an own checker for ignored values |
+| `tools/` | Fixed versions of the Go tools, the check scripts, and a checker for ignored values in TypeScript, JavaScript and Lua |
 | `tests/acceptance/` | Tests of the complete system |
+
+The Go code that several services use is in the repository [scrollout-f2-shared](https://github.com/Scrollout/scrollout-f2-shared).
 
 ## License
 

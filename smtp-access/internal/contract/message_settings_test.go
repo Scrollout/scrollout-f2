@@ -1,0 +1,67 @@
+package contract_test
+
+import (
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/getkin/kin-openapi/openapi3filter"
+
+	"github.com/Scrollout/scrollout-f2-shared/expect"
+	"github.com/Scrollout/scrollout-f2/smtp-access/internal/messagesettings"
+	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions/revisionstest"
+)
+
+func askSettings(t *testing.T, body string) *http.Request {
+	t.Helper()
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/messageSettings", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	return request
+}
+
+// The filter check compares the call of the real Rspamd with the same example, so both sides follow one contract.
+func TestMessageSettings(t *testing.T) {
+	t.Parallel()
+	example, err := os.ReadFile("../../../contracts/message-settings.example.json")
+	expect.NoError(t, err)
+	router := loadContract(t, "message-settings")
+	settings := &revisionstest.Settings{}
+	settings.Use(t, 1, "level-10.example", "b.example")
+	handler, err := messagesettings.Handler(slog.New(slog.DiscardHandler), settings.Get)
+	expect.NoError(t, err)
+
+	for name, test := range map[string]struct {
+		body   string
+		status int
+		// The contract permits this request.
+		isValid bool
+	}{
+		"example of the contract": {string(example), http.StatusOK, true},
+		"no field":                {`{}`, http.StatusNotFound, true},
+		"unknown revision":        {`{"revision":"2","recipients":["u@b.example"]}`, http.StatusNotFound, true},
+		"two domains":             {`{"revision":"1","recipients":["u@b.example","u@level-10.example"]}`, http.StatusConflict, true},
+		"revision is a number":    {`{"revision":1,"recipients":["u@b.example"]}`, http.StatusBadRequest, false},
+		"recipients are a text":   {`{"revision":"1","recipients":"u@b.example"}`, http.StatusBadRequest, false},
+		"no JSON":                 {`x`, http.StatusBadRequest, false},
+	} {
+		_ = t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			request := askSettings(t, test.body)
+			route, parameters, err := router.FindRoute(request)
+			expect.NoError(t, err)
+			call := &openapi3filter.RequestValidationInput{Request: request, PathParams: parameters, Route: route, Options: options()}
+			if err = openapi3filter.ValidateRequest(t.Context(), call); (err == nil) != test.isValid {
+				t.Errorf("the contract permits the request: %t, want %t: %v", err == nil, test.isValid, err)
+			}
+			answer := httptest.NewRecorder()
+			handler.ServeHTTP(answer, askSettings(t, test.body))
+			if answer.Code != test.status {
+				t.Errorf("status %d, want %d", answer.Code, test.status)
+			}
+			checkAnswer(t, call, answer)
+		})
+	}
+}

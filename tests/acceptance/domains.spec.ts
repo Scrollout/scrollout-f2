@@ -20,6 +20,7 @@ import {
 } from "./lib/admin-ui.ts";
 import { apiToken } from "./lib/login.ts";
 import { logLines, newTrace } from "./lib/logs.ts";
+import { openPage } from "./lib/pages.ts";
 import { administratorApi, expectProblem, SettingsApi } from "./lib/settings-api.ts";
 import { system } from "./lib/system.ts";
 
@@ -47,7 +48,7 @@ async function expectNotStored(domain: string): Promise<void> {
 
 test("a new domain is waiting, then applied, and the list shows it (1.1, FR-010, FR-020, FR-051)", async ({ page }) => {
   const domain = newDomain();
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   // Contract of the admin UI: the list has the button "Add domain".
   const add = { name: "Add domain" };
   await page.getByRole("button", add).or(page.getByRole("link", add)).click();
@@ -68,8 +69,8 @@ test("a new domain is waiting, then applied, and the list shows it (1.1, FR-010,
 
 test("the same form changes the next hop, and the domain name is fixed (FR-011, FR-051)", async ({ page }) => {
   const domain = newDomain();
-  await api.apply(domain, valid);
-  await logInNewAdministrator(page);
+  void await api.apply(domain, valid);
+  void await logInNewAdministrator(page);
   await openDomain(page, domain);
   await expect(field(page, "Domain")).toHaveValue(domain);
   // Contract of the admin UI: read-only for an existing domain.
@@ -81,8 +82,8 @@ test("the same form changes the next hop, and the domain name is fixed (FR-011, 
 });
 
 test("each field has a label and a help text in plain words (FR-012, Q-126)", async ({ page }) => {
-  await logInNewAdministrator(page);
-  await page.goto(`${adminUi}/domains/new`);
+  void await logInNewAdministrator(page);
+  await openPage(page, `${adminUi}/domains/new`);
   // Contract of the admin UI, table "Form": an example of a domain, and that its name cannot change later.
   await expect(field(page, "Domain")).toHaveAccessibleDescription(/[a-z0-9-]+\.[a-z]{2,}/iu);
   await expect(field(page, "Domain")).toHaveAccessibleDescription(/change/iu);
@@ -93,7 +94,7 @@ test("each field has a label and a help text in plain words (FR-012, Q-126)", as
 
 test("a wrong next hop shows problem and solution next to the field (1.4, FR-013, FR-021, Q-126)", async ({ page }) => {
   const domain = newDomain();
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   const help = await helpOf(page, "Next hop");
   // "Valid values": the examples of refused next hops.
   for (const wrong of ["", "http://mx.example", "mx.example:70000", system.mailAddress]) {
@@ -113,7 +114,7 @@ test("a wrong next hop shows problem and solution next to the field (1.4, FR-013
 });
 
 test("two wrong values have a message each (FR-013, FR-021, Q-126)", async ({ page }) => {
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   const helpDomain = await helpOf(page, "Domain");
   const helpNextHop = await helpOf(page, "Next hop");
   // "Valid values": the examples of refused domains.
@@ -134,8 +135,8 @@ test("two wrong values have a message each (FR-013, FR-021, Q-126)", async ({ pa
 
 test("a domain that exists in other case is refused, with a link to it (FR-013, FR-021)", async ({ page }) => {
   const domain = newDomain();
-  await api.apply(domain, valid);
-  await logInNewAdministrator(page);
+  void await api.apply(domain, valid);
+  void await logInNewAdministrator(page);
   const help = await helpOf(page, "Domain");
   await openNewDomain(page, domain.toUpperCase(), nextHop2);
   await save(page);
@@ -164,7 +165,7 @@ async function saveFirst(page: Page): Promise<void> {
 
 test("two saves of the same form store one change, and the page shows its result (FR-022, FR-027, FR-051, SC-011)", async ({ page }) => {
   const domain = newDomain();
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   await openNewDomain(page, domain, nextHop1);
   let saved = Date.now();
   await saveFirst(page);
@@ -188,13 +189,13 @@ test("two saves of the same form store one change, and the page shows its result
 
 test("the second of two administrators sees the change of the first (1.5, FR-022, Q-43)", async ({ browser }) => {
   const domain = newDomain();
-  await api.apply(domain, valid);
+  void await api.apply(domain, valid);
   const contexts = await Promise.all([browser.newContext(), browser.newContext()]);
   try {
     const [first, second] = await Promise.all(
       contexts.map(async (context) => {
         const page = await context.newPage();
-        await logInNewAdministrator(page);
+        void await logInNewAdministrator(page);
         await openDomain(page, domain);
         return page;
       }),
@@ -221,7 +222,7 @@ test("the second of two administrators sees the change of the first (1.5, FR-022
     await saveAndWait(second, domain, "applied");
     expect((await api.changes(domain))[0]).toMatchObject({ oldValues: { nextHop: nextHop2 }, newValues: valid });
   } finally {
-    await Promise.all(contexts.map(async (context) => {
+    void await Promise.all(contexts.map(async (context) => {
       await context.close();
     }));
   }
@@ -229,7 +230,7 @@ test("the second of two administrators sees the change of the first (1.5, FR-022
 
 test("a value with script code is only text (FR-024, Q-03)", async ({ page }) => {
   const code = `"><script>window.name="ran"</script><img src=x onerror="window.name='ran'">`;
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   const help = await helpOf(page, "Next hop");
   await openNewDomain(page, code, code);
   await save(page);
@@ -263,7 +264,7 @@ test("the UI and the API give the same check, result and record (1.10, FR-017)",
     body: { ...valid, nextHop: wrong },
   });
   expect(refused.status).toBe(422);
-  await direct.apply(inApi, valid);
+  void await direct.apply(inApi, valid);
 
   const [uiRecord] = await api.changes(inUi);
   const [apiRecord] = await api.changes(inApi);
@@ -274,8 +275,8 @@ test("the UI and the API give the same check, result and record (1.10, FR-017)",
 
 test("a change of the API appears in the list and in the form (FR-010, FR-017)", async ({ page }) => {
   const domain = newDomain();
-  await api.apply(domain, valid);
-  await logInNewAdministrator(page);
+  void await api.apply(domain, valid);
+  void await logInNewAdministrator(page);
   await expect(await openEntry(page, domain)).toContainText(nextHop1);
   await openDomain(page, domain);
   await field(page, "Next hop").fill(nextHop2);
@@ -295,8 +296,8 @@ test("the record of a change says who, what and when (1.11, FR-020, FR-026, Q-13
   const account = await createAccount({ administrator: true });
   const own = new SettingsApi(await apiToken(page, account));
   const before = Date.now();
-  await own.apply(domain, valid);
-  await own.apply(domain, { nextHop: nextHop2, spamLevel: 10 });
+  void await own.apply(domain, valid);
+  void await own.apply(domain, { nextHop: nextHop2, spamLevel: 10 });
   const after = Date.now();
 
   const records = await api.changes(domain);
@@ -339,7 +340,7 @@ test("each wrong value is refused with its field and reason (FR-017, FR-021, FR-
     { values: { spamLevel: 7 }, field: "spamLevel", code: "not-an-offered-level" },
     { values: { spamLevel: "high" }, field: "spamLevel" },
   ];
-  await Promise.all(
+  void await Promise.all(
     cases.map(async (wrong) => {
       const domain = wrong.domain ?? newDomain();
       const answer = await api.call("PUT", `/domains/${encodeURIComponent(domain)}`, {
@@ -377,18 +378,18 @@ test("one answer names each wrong field (FR-021)", async () => {
 
 test("a change needs the version on which it is based (FR-022, FR-023, Q-43)", async () => {
   const domain = newDomain();
-  await api.apply(domain, valid);
+  void await api.apply(domain, valid);
   const path = `/domains/${domain}`;
   const old = (await api.call("GET", path)).headers.get("etag") ?? "";
-  await api.apply(domain, { ...valid, nextHop: nextHop2 });
+  void await api.apply(domain, { ...valid, nextHop: nextHop2 });
   const body = { ...valid, nextHop: "192.0.2.1" };
 
   const stale = await api.call("PUT", path, { headers: { "if-match": old }, body });
-  await expectProblem(stale, 412, "domain-changed");
-  await expectProblem(await api.call("PUT", path, { body }), 428, "precondition-required");
+  void await expectProblem(stale, 412, "domain-changed");
+  void await expectProblem(await api.call("PUT", path, { body }), 428, "precondition-required");
   // Upper and lower case are equal.
   const again = await api.call("PUT", `/domains/${domain.toUpperCase()}`, { headers: { "if-none-match": "*" }, body });
-  await expectProblem(again, 412, "domain-exists");
+  void await expectProblem(again, 412, "domain-exists");
 
   expect(await api.changes(domain)).toHaveLength(2);
   expect(await (await api.call("GET", path)).json()).toEqual({ domain, nextHop: nextHop2, spamLevel: 5 });

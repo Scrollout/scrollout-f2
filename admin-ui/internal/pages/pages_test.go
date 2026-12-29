@@ -18,11 +18,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-shared/expect"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
+	"github.com/Scrollout/scrollout-f2-shared/postgrestest"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/apiclient"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/login"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/login/logintest"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/pages"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store/storetest"
@@ -93,7 +95,7 @@ type system struct {
 	api      *settingsAPI
 	provider *logintest.Provider
 	database *storetest.Database
-	proxy    *storetest.Proxy
+	proxy    *postgrestest.Proxy
 	sessions *session.Sessions
 	handler  http.Handler
 	log      *bytes.Buffer
@@ -109,36 +111,24 @@ func newSystem(t *testing.T) *system {
 		}},
 		provider: logintest.New(t), database: storetest.New(t), log: &bytes.Buffer{},
 	}
-	t.Cleanup(func() { sendersAreKnown(t, s.log) })
+	t.Cleanup(func() { expect.KnownSenders(t, s.log.String()) })
 	server := httptest.NewServer(s.api)
 	t.Cleanup(server.Close)
 	logger := platform.NewLogger(s.log, "admin-ui", slog.LevelInfo)
-	provider := login.NewProvider(login.Settings{Issuer: s.provider.Issuer, ClientID: logintest.ClientID, ClientSecret: logintest.ClientSecret, Address: origin})
-	s.proxy = storetest.NewProxy(t, s.database)
+	provider := expect.Must(login.NewProvider(login.Settings{Issuer: s.provider.Issuer, ClientID: logintest.ClientID, ClientSecret: logintest.ClientSecret, Scopes: []string{"openid"}, Address: origin}))
+	s.proxy = postgrestest.NewProxy(t, s.database.Database)
 	data := s.database.OpenThrough(t, s.proxy.Address)
 	sessions, err := session.New(logger, data, provider, bytes.Repeat([]byte{7}, 32))
-	noError(t, err)
+	expect.NoError(t, err)
 	s.sessions = sessions
 	handler, err := pages.New(pages.Parts{
-		Logger: logger, Sessions: sessions, Login: login.New(logger, data, sessions, provider),
-		API: apiclient.New(server.URL),
+		Logger: logger, Sessions: sessions, Login: expect.Must(login.New(logger, data, sessions, provider)),
+		API: expect.Must(apiclient.New(server.URL)),
 	})
-	noError(t, err)
-	s.handler = platform.Observe(logger, handler)
+	expect.NoError(t, err)
+	s.handler = expect.Must(platform.Observe(logger, platform.ForwardedAddress, handler, handler.Fault))
 	s.logIn(t, time.Hour)
 	return s
-}
-
-// sendersAreKnown checks each warning and error of a request.
-func sendersAreKnown(t *testing.T, log *bytes.Buffer) {
-	t.Helper()
-	for text := range strings.Lines(log.String()) {
-		var line map[string]any
-		noError(t, json.Unmarshal([]byte(text), &line))
-		if (line["level"] == "WARN" || line["level"] == "ERROR") && line["sourceAddress"] == nil {
-			t.Errorf("the entry does not name the sender: %s", text)
-		}
-	}
 }
 
 func (s *system) logIn(t *testing.T, lifetime time.Duration) {
@@ -151,7 +141,7 @@ func (s *system) person(t *testing.T, lifetime, ago time.Duration) string {
 	t.Helper()
 	id, err := s.sessions.Start(t.Context(), store.Account{Issuer: s.provider.Issuer, Subject: "7", Name: "A Person"},
 		session.Tokens{Access: "access", Refresh: "refresh", Expires: time.Now().Add(lifetime), Received: time.Now().Add(-ago)})
-	noError(t, err)
+	expect.NoError(t, err)
 	return id
 }
 
@@ -190,24 +180,10 @@ func (s *system) post(path string, values url.Values) page {
 	return s.send(r)
 }
 
-func noError(t *testing.T, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func equal[T comparable](t *testing.T, what string, got, want T) {
-	t.Helper()
-	if got != want {
-		t.Errorf("%s = %v, want %v", what, got, want)
-	}
-}
-
 // has checks the status and the texts of a page. A text with "!" before it must not be there.
 func (p page) has(t *testing.T, what string, status int, texts ...string) {
 	t.Helper()
-	equal(t, what+", status", p.status, status)
+	expect.Equal(t, what+", status", p.status, status)
 	for _, text := range texts {
 		unwanted, absent := strings.CutPrefix(text, "!")
 		if strings.Contains(p.body, unwanted) == absent {
@@ -221,7 +197,7 @@ func (s *system) refusals(t *testing.T, reason string) int {
 	count := 0
 	for text := range strings.Lines(s.log.String()) {
 		var line map[string]any
-		noError(t, json.Unmarshal([]byte(text), &line))
+		expect.NoError(t, json.Unmarshal([]byte(text), &line))
 		if line["msg"] == "requestRefused" && line["reason"] == reason && line["sourceAddress"] == "192.0.2.7" {
 			count++
 		}
@@ -236,19 +212,19 @@ func TestWithoutALogin(t *testing.T) {
 	s := newSystem(t)
 	s.id = ""
 	for _, path := range paths {
-		equal(t, path, s.get(path).location, "/login")
+		expect.Equal(t, path, s.get(path).location, "/login")
 	}
-	equal(t, "start", s.get("/").location, "/domains")
-	equal(t, "save", s.post("/domains/new", url.Values{"domain": {"a.example"}}).location, "/login")
-	// The script of a page gets no other page.
+	expect.Equal(t, "start", s.get("/").location, "/domains")
+	expect.Equal(t, "save", s.post("/domains/new", url.Values{"domain": {"a.example"}}).location, "/login")
+	// The script of a page gets plain text and no other page.
 	result := s.get("/domains/a.example/changes/7/result")
-	equal(t, "result", fmt.Sprint(result.status, result.body), "403")
-	equal(t, "refusals", s.refusals(t, "no login"), len(paths)+2)
+	expect.Equal(t, "result", fmt.Sprint(result.status, " ", result.body), "403 Your session has ended. Log in again. Changes that you did not save are lost.\n")
+	expect.Equal(t, "refusals", s.refusals(t, "no login"), len(paths)+2)
 
 	s.id = "an-old-id"
-	equal(t, "ended session", s.get("/domains").location, "/login?reason=session-ended")
-	equal(t, "refusals", s.refusals(t, "session ended"), 1)
-	equal(t, "calls", len(s.api.calls), 0)
+	expect.Equal(t, "ended session", s.get("/domains").location, "/login?reason=session-ended")
+	expect.Equal(t, "refusals", s.refusals(t, "session ended"), 1)
+	expect.Equal(t, "calls", len(s.api.calls), 0)
 }
 
 func TestLoginPage(t *testing.T) {
@@ -273,8 +249,8 @@ func TestTheLoginAndTheLogoutGoOnToTheProvider(t *testing.T) {
 	check := func(what string, got page, address string) {
 		t.Helper()
 		target, atOnce := strings.CutPrefix(got.header.Get("Refresh"), "0; url=")
-		equal(t, what+", at once", atOnce, true)
-		equal(t, what+", redirect", got.location, "")
+		expect.Equal(t, what+", at once", atOnce, true)
+		expect.Equal(t, what+", redirect", got.location, "")
 		if !strings.HasPrefix(target, address) || !strings.Contains(target, "&") {
 			t.Errorf("%s goes to %q", what, target)
 		}
@@ -282,11 +258,11 @@ func TestTheLoginAndTheLogoutGoOnToTheProvider(t *testing.T) {
 		got.has(t, what, http.StatusOK, `<html lang="en">`, "<title>Login service", "!"+target)
 		_, rest, _ := strings.Cut(got.body, `<p><a href="`)
 		link, _, _ := strings.Cut(rest, `"`)
-		equal(t, what+", link", html.UnescapeString(link), target)
+		expect.Equal(t, what+", link", html.UnescapeString(link), target)
 	}
 	check("login with a session", s.post("/login", nil), s.provider.Issuer+"/auth?")
 	check("logout", s.post("/logout", nil), s.provider.Issuer+"/logout?")
-	equal(t, "logout without a session", s.post("/logout", nil).location, "/login")
+	expect.Equal(t, "logout without a session", s.post("/logout", nil).location, "/login")
 	s.id = ""
 	check("login", s.post("/login", nil), s.provider.Issuer+"/auth?")
 }
@@ -316,13 +292,13 @@ func TestARefusalNamesTheAccount(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		s.handler.ServeHTTP(w, r)
-		equal(t, "status", w.Code, http.StatusForbidden)
+		expect.Equal(t, "status", w.Code, http.StatusForbidden)
 	}
 	known := s.id
 	for _, s.id = range []string{known, "an-old-id", ""} {
 		refuse()
 	}
-	equal(t, "accounts, wrong origin", fmt.Sprint(s.refusedAccounts(t, "wrong origin")), "[7 <nil> <nil>]")
+	expect.Equal(t, "accounts, wrong origin", fmt.Sprint(s.refusedAccounts(t, "wrong origin")), "[7 <nil> <nil>]")
 
 	s.id = known
 	s.database.Age(t, 0, 2*time.Hour)
@@ -330,7 +306,7 @@ func TestARefusalNamesTheAccount(t *testing.T) {
 	_ = s.get("/domains")
 	_ = s.get("/domains")
 	// The question of the script leaves the session. The first page removes it, so the second one belongs to nobody.
-	equal(t, "accounts, session ended", fmt.Sprint(s.refusedAccounts(t, "session ended")), "[7 7 <nil>]")
+	expect.Equal(t, "accounts, session ended", fmt.Sprint(s.refusedAccounts(t, "session ended")), "[7 7 <nil>]")
 }
 
 // refusedAccounts gives the account of each refusal with this reason.
@@ -339,7 +315,7 @@ func (s *system) refusedAccounts(t *testing.T, reason string) []any {
 	var accounts []any
 	for text := range strings.Lines(s.log.String()) {
 		var line map[string]any
-		noError(t, json.Unmarshal([]byte(text), &line))
+		expect.NoError(t, json.Unmarshal([]byte(text), &line))
 		if line["msg"] == "requestRefused" && line["reason"] == reason {
 			accounts = append(accounts, line["account"])
 		}
@@ -355,8 +331,8 @@ func TestWithoutTheRole(t *testing.T) {
 		s.get(path).has(t, path, http.StatusForbidden, "Role missing", "A Person", "Log out", "!<table", "!<input")
 	}
 	s.post("/domains/new", url.Values{"domain": {"b.example"}}).has(t, "save", http.StatusForbidden, "Role missing")
-	equal(t, "refusals", s.refusals(t, "role missing"), len(paths)+2)
-	equal(t, "changes", len(s.api.changes()), 0)
+	expect.Equal(t, "refusals", s.refusals(t, "role missing"), len(paths)+2)
+	expect.Equal(t, "changes", len(s.api.changes()), 0)
 	if !strings.Contains(s.log.String(), `"account":"7"`) {
 		t.Error("the log does not name the account")
 	}
@@ -366,9 +342,9 @@ func TestATokenThatTheAPIRefusesEndsTheSession(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	s.api.set("GET /users/me", http.StatusUnauthorized, problem("unauthenticated", 401))
-	equal(t, "first page", s.get("/domains").location, "/login?reason=session-ended")
+	expect.Equal(t, "first page", s.get("/domains").location, "/login?reason=session-ended")
 	s.api.set("GET /users/me", http.StatusOK, `{"name":"A Person"}`)
-	equal(t, "next page", s.get("/domains").location, "/login?reason=session-ended")
+	expect.Equal(t, "next page", s.get("/domains").location, "/login?reason=session-ended")
 }
 
 func TestAPartDoesNotAnswer(t *testing.T) {
@@ -376,19 +352,19 @@ func TestAPartDoesNotAnswer(t *testing.T) {
 	s := newSystem(t)
 	s.api.set("GET /domains", http.StatusServiceUnavailable, problem("unavailable", 503))
 	s.get("/domains").has(t, "settings API", http.StatusServiceUnavailable, "Try again", "Log out", "!<table")
-	equal(t, "entries that name the account", strings.Count(s.log.String(), `"account":"7"`), 1)
+	expect.Equal(t, "entries that name the account", strings.Count(s.log.String(), `"account":"7"`), 1)
 
 	s.logIn(t, -time.Second)
 	s.provider.Away.Store(true)
 	s.get("/domains/new").has(t, "identity provider", http.StatusServiceUnavailable, "The login service does not answer. Try again later.", "A Person", "Log out")
 	s.post("/domains/new", url.Values{"domain": {"a.example"}}).has(t, "save", http.StatusServiceUnavailable, "The login service does not answer.", "A Person", "Log out")
-	equal(t, "changes", len(s.api.changes()), 0)
-	equal(t, "entries that name the account", strings.Count(s.log.String(), `"account":"7"`), 3)
+	expect.Equal(t, "changes", len(s.api.changes()), 0)
+	expect.Equal(t, "entries that name the account", strings.Count(s.log.String(), `"account":"7"`), 3)
 	// The session stays.
 	s.provider.Away.Store(false)
 	s.get("/domains/new").has(t, "after that", http.StatusOK, "<form")
 
-	noError(t, s.database.Drop(t.Context()))
+	expect.NoError(t, s.database.Drop(t.Context()))
 	for range 6 {
 		s.get("/domains").has(t, "database", http.StatusServiceUnavailable, "Try again")
 	}
@@ -423,7 +399,7 @@ func TestADatabaseConnectionGoesSilent(t *testing.T) {
 			if took := time.Since(start); took > 7*time.Second {
 				t.Errorf("the answer took %s", took)
 			}
-			equal(t, "status", got.status, status)
+			expect.Equal(t, "status", got.status, status)
 			s.get("/login").has(t, "the next request, with a new connection", http.StatusOK, "A Person")
 		})
 	}
@@ -565,9 +541,9 @@ func (p page) hasLevels(t *testing.T, name, selected string) {
 	for _, level := range []string{"1", "5", "10"} {
 		button := fmt.Sprintf(`type="radio" id="spam-level-%s" name="spamLevel" value="%s"`, level, level)
 		p.has(t, name, p.status, button)
-		equal(t, name+", level "+level+" is on", strings.Contains(p.body, button+" checked"), level == selected)
+		expect.Equal(t, name+", level "+level+" is on", strings.Contains(p.body, button+" checked"), level == selected)
 	}
-	equal(t, name+", levels", strings.Count(p.body, `name="spamLevel"`), 3)
+	expect.Equal(t, name+", levels", strings.Count(p.body, `name="spamLevel"`), 3)
 }
 
 // One control sets the level, and its help text names both risks (FR-011, FR-012).
@@ -599,17 +575,17 @@ func TestSave(t *testing.T) {
 	s.api.set("PUT /domains/A.Example", http.StatusAccepted, fmt.Sprintf(change, "waiting"))
 	s.api.set("PUT /domains/a.example", http.StatusAccepted, fmt.Sprintf(change, "waiting"))
 	added := s.post("/domains/new", form("A.Example", "new.a.example", "5", ""))
-	equal(t, "status", added.status, http.StatusSeeOther)
-	equal(t, "address", added.location, "/domains/a.example/changes/7")
+	expect.Equal(t, "status", added.status, http.StatusSeeOther)
+	expect.Equal(t, "address", added.location, "/domains/a.example/changes/7")
 	// The name of an existing domain comes from the address, not from the form.
 	changed := s.post("/domains/a.example", form("b.example", "new.a.example", "10", `"6"`))
-	equal(t, "address", changed.location, "/domains/a.example/changes/7")
+	expect.Equal(t, "address", changed.location, "/domains/a.example/changes/7")
 	made := s.api.changes()
-	equal(t, "add", made[0], call{"PUT /domains/A.Example", "", "*", `{"nextHop":"new.a.example","spamLevel":5}`})
-	equal(t, "change", made[1], call{"PUT /domains/a.example", `"6"`, "", `{"nextHop":"new.a.example","spamLevel":10}`})
+	expect.Equal(t, "add", made[0], call{"PUT /domains/A.Example", "", "*", `{"nextHop":"new.a.example","spamLevel":5}`})
+	expect.Equal(t, "change", made[1], call{"PUT /domains/a.example", `"6"`, "", `{"nextHop":"new.a.example","spamLevel":10}`})
 	// The settings API gets the call from the admin UI. So only this log has the address of the person, and the revision joins both.
 	line := `"msg":"changeStored","service":"admin-ui","revision":"7","account":"7","sourceAddress":"192.0.2.7"`
-	equal(t, "log lines of both changes", strings.Count(s.log.String(), line), 2)
+	expect.Equal(t, "log lines of both changes", strings.Count(s.log.String(), line), 2)
 }
 
 func TestWrongValues(t *testing.T) {
@@ -624,7 +600,7 @@ func TestWrongValues(t *testing.T) {
 		`value="a..example"`, `value="&#34;&gt;&lt;script&gt;x&lt;/script&gt;"`, "!<script>x",
 		// The admin UI has its own text for each known code, and shows the text of the API for a new one.
 		"!Detail 1.", "Enter a name such as", "Detail &lt;2&gt;.")
-	equal(t, "wrong fields", strings.Count(got.body, `aria-invalid="true"`), 2)
+	expect.Equal(t, "wrong fields", strings.Count(got.body, `aria-invalid="true"`), 2)
 
 	// Only a changed form can send such a level. No button is on, and the message is at the control.
 	s.api.set("PUT /domains/b.example", http.StatusUnprocessableEntity,
@@ -633,7 +609,7 @@ func TestWrongValues(t *testing.T) {
 	level.has(t, "level", http.StatusUnprocessableEntity, "Use 1, 5 or 10", `href="#spam-level-1"`, `id="spam-level-error"`,
 		`aria-describedby="spam-level-help spam-level-error" aria-invalid="true"`, `value="mail.b.example"`)
 	level.hasLevels(t, "level", "")
-	equal(t, "wrong fields", strings.Count(level.body, `aria-invalid="true"`), 1)
+	expect.Equal(t, "wrong fields", strings.Count(level.body, `aria-invalid="true"`), 1)
 }
 
 func TestASaveThatFails(t *testing.T) {
@@ -644,7 +620,7 @@ func TestASaveThatFails(t *testing.T) {
 	s.api.set(request, http.StatusServiceUnavailable, problem("unavailable", 503))
 	s.post("/domains/a.example", values).has(t, "no answer", http.StatusServiceUnavailable, "The change was not saved. Try again.", `value="entered.a.example"`)
 	s.api.set(request, http.StatusUnauthorized, problem("unauthenticated", 401))
-	equal(t, "ended session", s.post("/domains/a.example", values).location, "/login?reason=session-ended")
+	expect.Equal(t, "ended session", s.post("/domains/a.example", values).location, "/login?reason=session-ended")
 
 	s.logIn(t, time.Hour)
 	large := form("a.example", strings.Repeat("a", 20000), "5", "")
@@ -666,11 +642,11 @@ func TestASaveWithoutTheAnswerAboutTheRole(t *testing.T) {
 	changed.has(t, "existing domain", http.StatusServiceUnavailable, notSaved, `action="/domains/a.example"`, "readonly",
 		`value="entered.a.example"`, `name="etag" value="&#34;5&#34;"`, "!mail.a.example")
 	changed.hasLevels(t, "existing domain", "1")
-	equal(t, "changes", len(s.api.changes()), 0)
+	expect.Equal(t, "changes", len(s.api.changes()), 0)
 	s.get("/domains/a.example").has(t, "a page without entered values", http.StatusServiceUnavailable, "Try again", "!<input", "!mail.a.example")
 
 	s.api.set("GET /users/me", http.StatusUnauthorized, problem("unauthenticated", 401))
-	equal(t, "ended session", s.post("/domains/new", form("b.example", "x", "1", "")).location, "/login?reason=session-ended")
+	expect.Equal(t, "ended session", s.post("/domains/new", form("b.example", "x", "1", "")).location, "/login?reason=session-ended")
 }
 
 // The page shows the current values next to the entered ones, and the next save uses the new version (FR-022).
@@ -693,7 +669,7 @@ func TestAnotherPersonChangedTheDomain(t *testing.T) {
 	s.post("/domains/a.example", values).has(t, "no current values", http.StatusServiceUnavailable,
 		"The change was not saved. Try again.", `value="entered.a.example"`, `name="etag" value="&#34;5&#34;"`, "!next-hop-current")
 	s.api.set("GET /domains/a.example", http.StatusUnauthorized, problem("unauthenticated", 401))
-	equal(t, "ended session", s.post("/domains/a.example", values).location, "/login?reason=session-ended")
+	expect.Equal(t, "ended session", s.post("/domains/a.example", values).location, "/login?reason=session-ended")
 }
 
 // The second click of a double click finds the change of the first one (contract, table "Form").
@@ -737,8 +713,8 @@ func TestASecondSaveOfTheSameValues(t *testing.T) {
 			s.api.set("PUT /domains/a.example", http.StatusPreconditionFailed, problem(kind, 412))
 			got := s.post(path, form("a.example", test.entered, "5", etag))
 			if test.found {
-				equal(t, name+", "+kind+", status", got.status, http.StatusSeeOther)
-				equal(t, name+", "+kind+", address", got.location, ownPage)
+				expect.Equal(t, name+", "+kind+", status", got.status, http.StatusSeeOther)
+				expect.Equal(t, name+", "+kind+", address", got.location, ownPage)
 			} else {
 				got.has(t, name+", "+kind, http.StatusConflict, message)
 			}
@@ -753,15 +729,15 @@ func TestTheLogOfASecondSave(t *testing.T) {
 	const ownPage = "/domains/a.example/changes/7"
 	values := form("a.example", "new.a.example", "5", "")
 	s.api.set("PUT /domains/a.example", http.StatusAccepted, fmt.Sprintf(change, "waiting"))
-	equal(t, "first save", s.post("/domains/new", values).location, ownPage)
+	expect.Equal(t, "first save", s.post("/domains/new", values).location, ownPage)
 
 	s.api.set("PUT /domains/a.example", http.StatusPreconditionFailed, problem("domain-exists", 412))
 	s.api.set("GET /changes", http.StatusOK, fmt.Sprintf(`{"changes":[{"revision":7,"actor":{"issuer":%q,"subject":"7","name":"A Person"},`+
 		`"domain":"a.example","newValues":{"nextHop":"new.a.example","spamLevel":5},"result":"waiting"}]}`, s.provider.Issuer))
 	second := s.post("/domains/new", values)
-	equal(t, "status of the second save", second.status, http.StatusSeeOther)
-	equal(t, "second save", second.location, ownPage)
-	equal(t, "log lines", strings.Count(s.log.String(), `"msg":"changeStored"`), 1)
+	expect.Equal(t, "status of the second save", second.status, http.StatusSeeOther)
+	expect.Equal(t, "second save", second.location, ownPage)
+	expect.Equal(t, "log lines", strings.Count(s.log.String(), `"msg":"changeStored"`), 1)
 }
 
 // A person saves a domain that waits, but its addition has failed in the meantime. So the domain does not exist.
@@ -784,10 +760,10 @@ func TestTheAdditionFailedBeforeASave(t *testing.T) {
 
 	// The next save adds the domain.
 	s.api.set("PUT /domains/a.example", http.StatusAccepted, fmt.Sprintf(change, "waiting"))
-	equal(t, "second save", s.post("/domains/new", form("a.example", "entered.a.example", "10", "")).location, "/domains/a.example/changes/7")
+	expect.Equal(t, "second save", s.post("/domains/new", form("a.example", "entered.a.example", "10", "")).location, "/domains/a.example/changes/7")
 	made := s.api.changes()
 	last := made[len(made)-1]
-	equal(t, "condition of the second save", last.noneMatch+last.match, "*")
+	expect.Equal(t, "condition of the second save", last.noneMatch+last.match, "*")
 }
 
 func TestTheDomainExists(t *testing.T) {
@@ -828,13 +804,13 @@ func TestChangePage(t *testing.T) {
 		got := s.get(path)
 		got.has(t, test.result, http.StatusOK, `role="status"`, test.result, `src="/static/result.js"`, `value="mail.a.example:2525"`)
 		// Without the script, a link loads the page again while there is no result.
-		equal(t, test.result+", link", strings.Contains(got.body, "Update result"), !test.final)
-		equal(t, test.result+", note", strings.Contains(got.body, previousInUse), test.result == "failed")
+		expect.Equal(t, test.result+", link", strings.Contains(got.body, "Update result"), !test.final)
+		expect.Equal(t, test.result+", note", strings.Contains(got.body, previousInUse), test.result == "failed")
 		only := s.get(path + "/result")
-		equal(t, test.result+", note for the script", strings.Contains(only.body, previousInUse), test.result == "failed")
+		expect.Equal(t, test.result+", note for the script", strings.Contains(only.body, previousInUse), test.result == "failed")
 		only.has(t, test.result+", for the script", http.StatusOK, test.result, "!<html", "!<form")
-		equal(t, test.result+", final", strings.Contains(only.body, "data-final"), test.final)
-		equal(t, "type", only.header.Get("Content-Type"), "text/html; charset=utf-8")
+		expect.Equal(t, test.result+", final", strings.Contains(only.body, "data-final"), test.final)
+		expect.Equal(t, "type", only.header.Get("Content-Type"), "text/html; charset=utf-8")
 	}
 	for _, wrong := range []string{"/domains/b.example/changes/7", "/domains/a.example/changes/8", "/domains/a.example/changes/x", "/domains/a.example/changes/-7"} {
 		s.get(wrong).has(t, wrong, http.StatusNotFound, "Log out", "!applied")
@@ -890,7 +866,7 @@ func TestAFailedChangeWithANewerChangeInUse(t *testing.T) {
 			// The form below has its own note about the last change.
 			_, page, _ := strings.Cut(got.body, `role="status"`)
 			result, _, _ := strings.Cut(cmp.Or(page, got.body), `class="panel"`)
-			equal(t, name+", note, "+path, strings.Contains(result, previousInUse), !test.isReplaced)
+			expect.Equal(t, name+", note, "+path, strings.Contains(result, previousInUse), !test.isReplaced)
 		}
 	}
 	s.api.set("GET /changes", http.StatusServiceUnavailable, problem("unavailable", 503))
@@ -917,7 +893,7 @@ func TestAChangeThatWaitsLong(t *testing.T) {
 		for _, path := range []string{"/domains/a.example/changes/7", "/domains/a.example/changes/7/result"} {
 			got := s.get(path)
 			got.has(t, name, http.StatusOK, test.result)
-			equal(t, name+", note, "+path, strings.Contains(got.body, note), test.noted)
+			expect.Equal(t, name+", note, "+path, strings.Contains(got.body, note), test.noted)
 		}
 	}
 }
@@ -949,7 +925,7 @@ func TestOnlyTheScriptDoesNotExtendTheSession(t *testing.T) {
 	s.get(path+"/result").has(t, "script", http.StatusOK)
 	s.get(path+"/form").has(t, "script", http.StatusOK)
 	s.database.Age(t, 11*time.Minute, 11*time.Minute)
-	equal(t, "one hour after the page", s.get(path).location, "/login?reason=session-ended")
+	expect.Equal(t, "one hour after the page", s.get(path).location, "/login?reason=session-ended")
 }
 
 // timeLeft is the answer for the script that warns before the end of the session.
@@ -960,8 +936,8 @@ func (p page) timeLeft(t *testing.T, what string, seconds int, canExtend bool) {
 		CanExtend   bool `json:"canExtend"`
 	}
 	p.has(t, what, http.StatusOK)
-	equal(t, what+", type", p.header.Get("Content-Type"), "application/json")
-	noError(t, json.Unmarshal([]byte(p.body), &got))
+	expect.Equal(t, what+", type", p.header.Get("Content-Type"), "application/json")
+	expect.NoError(t, json.Unmarshal([]byte(p.body), &got))
 	if got.SecondsLeft > seconds || got.SecondsLeft < seconds-10 || got.CanExtend != canExtend {
 		t.Errorf("%s: %+v, want %d and %t", what, got, seconds, canExtend)
 	}
@@ -1012,7 +988,7 @@ func TestAPersonExtendsTheSession(t *testing.T) {
 	for name, got := range map[string]page{"question": s.get("/session"), "action": s.post("/session", nil)} {
 		got.has(t, name+" after the end", http.StatusForbidden, "!<html")
 	}
-	equal(t, "calls of the settings API", len(s.api.calls), 0)
+	expect.Equal(t, "calls of the settings API", len(s.api.calls), 0)
 }
 
 func TestTheSessionIsNotExtended(t *testing.T) {
@@ -1034,7 +1010,7 @@ func TestTheSessionIsNotExtended(t *testing.T) {
 	s.id = ""
 	s.get("/session").has(t, "no login", http.StatusForbidden, "!<html")
 	s.post("/session", nil).has(t, "no login", http.StatusForbidden, "!<html")
-	equal(t, "refusals", s.refusals(t, "no login"), 2)
+	expect.Equal(t, "refusals", s.refusals(t, "no login"), 2)
 }
 
 // Each page with a session shows the account and the button, also a page outside the domains.
@@ -1055,9 +1031,9 @@ func TestTheAccountOnOtherPages(t *testing.T) {
 		s.get("/x").has(t, "no session, unknown address", http.StatusNotFound, "!A Person", "!Log out")
 		foreign().has(t, "no session, wrong origin", http.StatusForbidden, "!A Person", "!Log out")
 	}
-	equal(t, "calls of the settings API", len(s.api.calls), 0)
+	expect.Equal(t, "calls of the settings API", len(s.api.calls), 0)
 
-	noError(t, s.database.Drop(t.Context()))
+	expect.NoError(t, s.database.Drop(t.Context()))
 	s.id = "an-id"
 	s.get("/x").has(t, "no database", http.StatusNotFound, `<html lang="en">`, "!Log out")
 }
@@ -1066,7 +1042,7 @@ func TestFilesAndOtherAddresses(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	s.id = ""
-	for path, kind := range map[string]string{"tokens.css": "text/css", "app.css": "text/css", "result.js": "text/javascript", "session.js": "text/javascript"} {
+	for path, kind := range map[string]string{"tokens.css": "text/css", "app.css": "text/css", "result.js": "text/javascript", "session.js": "text/javascript", "wait.js": "text/javascript"} {
 		got := s.get("/static/" + path)
 		got.has(t, path, http.StatusOK)
 		if !strings.HasPrefix(got.header.Get("Content-Type"), kind) {

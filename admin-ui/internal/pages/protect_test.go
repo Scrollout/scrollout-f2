@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 )
 

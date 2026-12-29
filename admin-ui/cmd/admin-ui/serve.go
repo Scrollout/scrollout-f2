@@ -9,35 +9,51 @@ import (
 	"os"
 	"strings"
 
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/apiclient"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/login"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/pages"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 )
 
-const address = ":8080"
+// uiSettings are all settings of the pages.
+type uiSettings struct {
+	provider                 login.Settings
+	settingsAPI              string
+	address, healthAddress   string
+	certificateFile, keyFile string
+	key                      []byte
+}
 
-// serve answers the browser until the context ends.
-func serve(ctx context.Context, config *platform.Config, logger *slog.Logger) error {
-	settings := login.Settings{
-		Issuer:   config.Required("F2_ISSUER"),
-		ClientID: config.Required("F2_CLIENT_ID"),
-		Scopes:   strings.Fields(config.Required("F2_SCOPES")),
-		Address:  config.Required("F2_PUBLIC_ADDRESS"),
+func readSettings(config *platform.Config) (uiSettings, error) {
+	found := uiSettings{
+		provider: login.Settings{
+			Issuer:   config.Required("F2_ISSUER"),
+			ClientID: config.Required("F2_CLIENT_ID"),
+			Scopes:   strings.Fields(config.Required("F2_SCOPES")),
+			Address:  config.Required("F2_PUBLIC_ADDRESS"),
+		},
+		settingsAPI: config.Required("F2_SETTINGS_API"),
+		address:     config.Port("F2_PAGES_PORT"), healthAddress: config.Port("F2_HEALTH_PORT"),
+		certificateFile: config.Required("F2_CERTIFICATE_FILE"), keyFile: config.Required("F2_KEY_FILE"),
 	}
-	settingsAPI := config.Required("F2_SETTINGS_API")
 	secretFile, keyFile := config.Required("F2_CLIENT_SECRET_FILE"), config.Required("F2_SESSION_KEY_FILE")
 	if err := config.Err(); err != nil {
-		return err
+		return uiSettings{}, err
 	}
 	secret, err := os.ReadFile(secretFile) //nolint:gosec // The installation names the file.
 	if err != nil {
-		return fmt.Errorf("read the client secret: %w", err)
+		return uiSettings{}, fmt.Errorf("read the client secret: %w", err)
 	}
-	settings.ClientSecret = strings.TrimSpace(string(secret))
-	key, err := readKey(keyFile)
+	found.provider.ClientSecret = strings.TrimSpace(string(secret))
+	found.key, err = readKey(keyFile)
+	return found, err
+}
+
+// serve answers the browser until the context ends.
+func serve(ctx context.Context, config *platform.Config, logger *slog.Logger) error {
+	found, err := readSettings(config)
 	if err != nil {
 		return err
 	}
@@ -46,22 +62,44 @@ func serve(ctx context.Context, config *platform.Config, logger *slog.Logger) er
 		return err
 	}
 	defer data.Close()
-
-	provider := login.NewProvider(settings)
-	sessions, err := session.New(logger, data, provider, key)
+	handler, err := newPages(found, data, logger)
 	if err != nil {
 		return err
 	}
-	handler, err := pages.New(pages.Parts{
-		Logger: logger, Sessions: sessions, Login: login.New(logger, data, sessions, provider),
-		API: apiclient.New(settingsAPI),
-	})
+	certificate, err := platform.LoadCertificate(logger, found.certificateFile, found.keyFile)
 	if err != nil {
 		return err
 	}
-	service := platform.NewService(logger, platform.HealthAddress)
-	service.Serve(address, handler)
+	service, err := platform.NewService(logger, found.healthAddress)
+	if err != nil {
+		return err
+	}
+	if err = service.Serve(platform.Port{
+		Address: found.address, Certificate: certificate, Sender: platform.ForwardedAddress, Handler: handler, Fail: handler.Fault,
+	}); err != nil {
+		return err
+	}
 	return service.Run(ctx)
+}
+
+func newPages(found uiSettings, data *store.Store, logger *slog.Logger) (*pages.Pages, error) {
+	provider, err := login.NewProvider(found.provider)
+	if err != nil {
+		return nil, err
+	}
+	sessions, err := session.New(logger, data, provider, found.key)
+	if err != nil {
+		return nil, err
+	}
+	logins, err := login.New(logger, data, sessions, provider)
+	if err != nil {
+		return nil, err
+	}
+	client, err := apiclient.New(found.settingsAPI)
+	if err != nil {
+		return nil, fmt.Errorf("setting F2_SETTINGS_API: %w", err)
+	}
+	return pages.New(pages.Parts{Logger: logger, Sessions: sessions, Login: logins, API: client})
 }
 
 // readKey reads the key for the tokens in the database. An error never shows the content of the file.

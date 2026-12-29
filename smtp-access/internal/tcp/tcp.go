@@ -9,10 +9,12 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"sync"
 	"time"
 
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/platform"
+	"github.com/Scrollout/scrollout-f2-shared/assert"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
 
 const (
@@ -37,6 +39,11 @@ type Server struct {
 
 // Listen opens the port, so a used port is a fault at the start.
 func Listen(ctx context.Context, logger *slog.Logger, address string, answer Answer) (*Server, error) {
+	if err := errors.Join(
+		assert.Present("logger", logger), assert.ListenAddress("address", address), assert.Present("answer", answer),
+	); err != nil {
+		return nil, err
+	}
 	var config net.ListenConfig
 	listener, err := config.Listen(ctx, "tcp", address)
 	if err != nil {
@@ -48,13 +55,14 @@ func Listen(ctx context.Context, logger *slog.Logger, address string, answer Ans
 // Address gives the open port.
 func (s *Server) Address() string { return s.listener.Addr().String() }
 
-// Run answers until the context ends. Then it closes all connections.
+// Run answers until the context ends. Then it finishes each started answer, and closes all connections.
 func (s *Server) Run(ctx context.Context) error {
 	var open sync.WaitGroup
 	defer open.Wait()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	_ = context.AfterFunc(ctx, func() { _ = s.listener.Close() })
+	backoff := platform.Backoff{First: 100 * time.Millisecond, Max: time.Second}
 	for {
 		connection, err := s.listener.Accept()
 		if ctx.Err() != nil {
@@ -63,17 +71,19 @@ func (s *Server) Run(ctx context.Context) error {
 		if err != nil {
 			// E.g. too many open files. The next connection can work.
 			s.logger.ErrorContext(ctx, "accept a connection", slog.Any("error", err))
-			if err = platform.Wait(ctx, 100*time.Millisecond); err != nil {
+			if err = platform.Wait(ctx, backoff.Next()); err != nil {
 				return err
 			}
 			continue
 		}
+		backoff.Reset()
 		open.Go(func() { s.serve(ctx, connection) })
 	}
 }
 
 func (s *Server) serve(ctx context.Context, connection net.Conn) {
-	stop := context.AfterFunc(ctx, func() { _ = connection.Close() })
+	// The end of the context ends only the wait for the next request.
+	stop := context.AfterFunc(ctx, func() { _ = connection.SetReadDeadline(time.Now()) })
 	defer func() {
 		_ = stop()
 		_ = connection.Close()
@@ -81,9 +91,9 @@ func (s *Server) serve(ctx context.Context, connection net.Conn) {
 	reader := bufio.NewReaderSize(connection, 4<<10)
 	caller := platform.HostOf(connection.RemoteAddr().String())
 	for {
-		request := platform.WithSender(platform.WithTrace(ctx, platform.NewTrace()), caller)
-		err := s.next(request, connection, reader)
-		if errors.Is(err, io.EOF) || ctx.Err() != nil {
+		request := platform.WithSender(platform.WithTrace(context.WithoutCancel(ctx), platform.NewTrace()), caller)
+		err := s.next(ctx, request, connection, reader)
+		if errors.Is(err, io.EOF) || ctx.Err() != nil && errors.Is(err, os.ErrDeadlineExceeded) {
 			return
 		}
 		if err != nil {
@@ -93,7 +103,8 @@ func (s *Server) serve(ctx context.Context, connection net.Conn) {
 	}
 }
 
-func (s *Server) next(ctx context.Context, connection net.Conn, reader *bufio.Reader) (err error) {
+// next answers one request, whose context stays until the answer is complete.
+func (s *Server) next(ctx, request context.Context, connection net.Conn, reader *bufio.Reader) (err error) {
 	defer func() {
 		if fault := recover(); fault != nil {
 			err = fmt.Errorf("internal error: %v", fault)
@@ -102,7 +113,11 @@ func (s *Server) next(ctx context.Context, connection net.Conn, reader *bufio.Re
 	if err = connection.SetReadDeadline(time.Now().Add(idleTime)); err != nil {
 		return err
 	}
-	content, err := s.answer(ctx, reader)
+	// The deadline of the stop comes only once, so it can be gone now.
+	if ctx.Err() != nil {
+		return io.EOF
+	}
+	content, err := s.answer(request, reader)
 	if err != nil {
 		return err
 	}

@@ -29,20 +29,20 @@ export function hostileMail(recipient: string): Message[] {
     { name: "hostile/GTUBE in a long text", text: gtubeInLongText(recipient), levels: [1, 5, 10] },
   ];
   for (const [kind, { text, levels }] of Object.entries(texts)) {
-    messages.push({ name: `hostile/${kind}, after a rule with many points`, text: afterManyPoints(text), levels });
+    void messages.push({ name: `hostile/${kind}, after a rule with many points`, text: afterManyPoints(text), levels });
     for (const [name, part] of Object.entries(forms)) {
-      messages.push(
+      void messages.push(
         { name: `hostile/${kind}, ${name}, in the message`, text: partAlone(recipient, part(text)), levels },
         { name: `hostile/${kind}, ${name}, in a part`, text: partAfterText(recipient, part(text)), levels },
       );
     }
-    messages.push(
+    void messages.push(
       { name: `hostile/${kind}, too many signs in the second reading`, text: manySignsInSecondReading(recipient, text), levels },
       // In a message with one part, Postfix adds the blank line.
       { name: `hostile/${kind}, a part without the blank line`, text: partAfterText(recipient, withoutBlankLine(text)), levels },
     );
     for (const [name, build] of Object.entries({ ...largeForms, ...overloads })) {
-      messages.push({ name: `hostile/${kind}, ${name}`, text: build(recipient, text), levels });
+      void messages.push({ name: `hostile/${kind}, ${name}`, text: build(recipient, text), levels });
     }
   }
   return messages;

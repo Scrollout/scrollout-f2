@@ -1,12 +1,16 @@
 // Warns the person before the session ends, and extends it (WCAG 2.2.1). The entered values and the focus stay.
 // Its questions do not extend the session: only an action of the person does.
 
+import { Backoff } from "./wait.js";
+
 const second = 1000;
 /** The warning comes 5 minutes before the end. WCAG asks for 20 seconds. */
 const warnAt = 300;
 /** Another tab can extend the session, so an open warning asks again. */
 const askAgain = 10 * second;
 const answerTime = 10 * second;
+/** The longest wait is short, so a fault that ends in time does not hide the warning. */
+const failures = new Backoff(second, askAgain);
 
 /**
  * @typedef {object} Time
@@ -68,6 +72,7 @@ function showFault(isWrong) {
  * @returns {void}
  */
 function useTime({ secondsLeft, canExtend }) {
+  failures.reset();
   if (secondsLeft > warnAt) {
     show(null);
     askLater((secondsLeft - warnAt) * second);
@@ -95,7 +100,7 @@ function useNoTime(method, status) {
   if (method === "POST") {
     show(warning);
   }
-  askLater(askAgain);
+  askLater(failures.next());
 }
 
 /**

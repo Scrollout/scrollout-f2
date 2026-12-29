@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/apiclient"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/events"
 )
 
 const (
@@ -196,7 +196,7 @@ func (p *Pages) afterSave(v visit, form formView, change apiclient.Change, err e
 	if err == nil {
 		// The settings API gets the call from the admin UI, so only this log line has the address of the person. The revision
 		// joins both. A second save that stores nothing gets no line.
-		platform.LogEvent(v.r, p.logger, slog.LevelInfo, platform.EventChangeStored,
+		events.LogEvent(v.r, p.logger, slog.LevelInfo, events.EventChangeStored,
 			slog.String("revision", strconv.FormatInt(change.Revision, 10)), slog.String("account", v.account.Subject))
 		toChange(v, change)
 		return

@@ -47,6 +47,11 @@ spec:
           env:
             - { name: F2_SETTINGS_SOURCE, value: "http://config-read.{{ .Release.Namespace }}.svc:8081" }
             - { name: F2_SETTINGS_FOLDER, value: /settings }
+            - { name: F2_POLICY_PORT, value: "10031" }
+            - { name: F2_SOCKETMAP_PORT, value: "10032" }
+            - { name: F2_MESSAGE_SETTINGS_PORT, value: "8080" }
+            - { name: F2_STATE_PORT, value: "8081" }
+            - { name: F2_HEALTH_PORT, value: "8082" }
           readinessProbe: { httpGet: { path: /readyz, port: 8082 }, periodSeconds: 2 }
           # Postfix waits up to 100 s for a frozen process, so Kubernetes replaces it earlier.
           # A frozen process does not react to a normal stop.

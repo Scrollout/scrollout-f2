@@ -24,6 +24,7 @@ import {
 } from "./lib/admin-ui.ts";
 import { apiToken, authorizationUrl, authorize, endpoint, exchange, fillCode, fillPassword } from "./lib/login.ts";
 import { isEvent, logLines, newTrace, waitForLine } from "./lib/logs.ts";
+import { openPage } from "./lib/pages.ts";
 import { administratorApi, expectProblem, SettingsApi } from "./lib/settings-api.ts";
 import { system } from "./lib/system.ts";
 
@@ -54,7 +55,7 @@ async function expectRoleMissing(page: Page): Promise<void> {
 
 test("the login goes only through the identity provider, and starts a session (FR-002, FR-009)", async ({ page }) => {
   const account = await createAccount({ administrator: true });
-  await page.goto(`${adminUi}/domains`);
+  await openPage(page, `${adminUi}/domains`);
   await expectLoginPage(page);
   // No local account: the page has one button and no field.
   await expect(page.getByRole("button")).toHaveCount(1);
@@ -77,7 +78,8 @@ test("the login goes only through the identity provider, and starts a session (F
 test("a login with a wrong answer of the provider fails and is in the log (FR-009)", async ({ request }) => {
   const trace = newTrace();
   const code = randomUUID();
-  await request.get(`${adminUi}/login/callback?code=${code}&state=${randomUUID()}`, { headers: trace.headers });
+  const failed = await request.get(`${adminUi}/login/callback?code=${code}&state=${randomUUID()}`, { headers: trace.headers });
+  expect(new URL(failed.url()).pathname).toBe("/login");
   const after = await request.get(`${adminUi}/domains`);
   expect(new URL(after.url()).pathname).toBe("/login");
   const line = await waitForLine("admin-ui", (entry) => isEvent(entry, "login") && entry["traceId"] === trace.id);
@@ -88,11 +90,11 @@ test("a login with a wrong answer of the provider fails and is in the log (FR-00
 test("the provider logs each login, without the password (FR-009)", async ({ page }) => {
   const account = await createAccount({ administrator: true });
   const id = await accountId(account);
-  await page.goto(authorizationUrl("http://127.0.0.1:1/callback"));
+  await openPage(page, authorizationUrl("http://127.0.0.1:1/callback"));
   const wrong = randomUUID();
   await fillPassword(page, account, wrong);
   await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
-  await apiToken(page, account);
+  void await apiToken(page, account);
   for (const event of ["LOGIN_ERROR", "LOGIN"]) {
     // oxlint-disable-next-line no-await-in-loop -- one after the other gives one clear message.
     const line = await waitForLine("keycloak", (entry) => {
@@ -115,7 +117,7 @@ test("the temporary account cannot use the admin UI (1.8, FR-004, Q-124)", async
   // Still the page of the provider, which asks for the password again.
   await expect(page).toHaveURL((url) => url.host === system.loginHost);
   await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
-  await page.goto(`${adminUi}/domains`);
+  await openPage(page, `${adminUi}/domains`);
   await expectLoginPage(page);
 });
 
@@ -138,10 +140,10 @@ test("a named account replaces the temporary one and sets up its second factor (
 
 test("each login needs the second factor (FR-055)", async ({ page, browser }) => {
   const account = await createAccount({ administrator: true });
-  await apiToken(page, account);
+  void await apiToken(page, account);
   const context = await browser.newContext();
   const second = await context.newPage();
-  await authorize(second, account, async () => {
+  void await authorize(second, account, async () => {
     await fillPassword(second, account);
     const code = second.getByLabel("One-time code");
     await expect(code).toBeVisible();
@@ -160,7 +162,7 @@ test("each login needs the second factor (FR-055)", async ({ page, browser }) =>
 test("wrong passwords block an account for a limited time (FR-054)", async ({ page }) => {
   test.setTimeout(150_000);
   const account = await createAccount({ administrator: true });
-  await page.goto(authorizationUrl("http://127.0.0.1:1/callback"));
+  await openPage(page, authorizationUrl("http://127.0.0.1:1/callback"));
   const answers: string[] = [];
   // Five wrong ones, then the right one.
   for (const password of [...Array.from({ length: 5 }, () => randomUUID()), account.password]) {
@@ -169,7 +171,7 @@ test("wrong passwords block an account for a limited time (FR-054)", async ({ pa
     await fillPassword(page, account, password);
     await answer;
     await expect(page.getByLabel("Password", { exact: true })).toHaveValue("");
-    answers.push(await page.locator("body").innerText());
+    void answers.push(await page.locator("body").innerText());
     // oxlint-enable no-await-in-loop
   }
   // Refused, with the same message as a wrong password.
@@ -186,11 +188,11 @@ test("an account without the role gets no page and no data (FR-005, FR-057)", as
   const api = new SettingsApi(await apiToken(await context.newPage(), account));
   await context.close();
   const trace = newTrace();
-  await expectProblem(await api.call("GET", "/domains", { headers: trace.headers }), 403, "role-missing");
+  void await expectProblem(await api.call("GET", "/domains", { headers: trace.headers }), 403, "role-missing");
   const domain = newDomain();
   const values = { headers: { "if-none-match": "*" }, body: { nextHop, spamLevel: 5 } };
-  await expectProblem(await api.call("PUT", `/domains/${domain}`, values), 403, "role-missing");
-  await expectProblem(await api.call("GET", "/users/me"), 403, "role-missing");
+  void await expectProblem(await api.call("PUT", `/domains/${domain}`, values), 403, "role-missing");
+  void await expectProblem(await api.call("GET", "/users/me"), 403, "role-missing");
   const line = await waitForLine("config-read", (entry) => entry["traceId"] === trace.id && isEvent(entry, "requestRefused"));
   expect(line).toMatchObject({ time, account: text, reason: text, sourceAddress: system.runnerAddress });
 
@@ -200,7 +202,7 @@ test("an account without the role gets no page and no data (FR-005, FR-057)", as
   await expectRoleMissing(page);
   for (const path of ["/domains", "/domains/new", `/domains/${domain}`]) {
     // oxlint-disable-next-line no-await-in-loop -- one page.
-    await page.goto(`${adminUi}${path}`);
+    await openPage(page, `${adminUi}${path}`, 403);
     // oxlint-disable-next-line no-await-in-loop -- as above.
     await expectRoleMissing(page);
   }
@@ -215,13 +217,13 @@ test("the API refuses each request without a valid token (FR-006, FR-057)", asyn
     { method: "GET", path: "/changes/1", part: "config-read" },
     { method: "PUT", path: `/domains/${newDomain()}`, part: "config-write" },
   ] as const;
-  await Promise.all(
+  void await Promise.all(
     requests.map(async ({ method, path, part }) => {
       const trace = newTrace();
       const body = method === "PUT" ? { body: JSON.stringify({ nextHop, spamLevel: 5 }) } : {};
       const headers = { ...trace.headers, "content-type": "application/json", "if-none-match": "*" };
       const answer = await fetch(`https://${system.apiHost}${path}`, { method, headers, ...body });
-      await expectProblem(answer, 401, "unauthenticated");
+      void await expectProblem(answer, 401, "unauthenticated");
       expect(answer.headers.get("www-authenticate")).toMatch(/^Bearer\b/u);
       const line = await waitForLine(part, (entry) => entry["traceId"] === trace.id && isEvent(entry, "requestRefused"));
       expect(line).toMatchObject({ time, reason: text, sourceAddress: system.runnerAddress });
@@ -258,7 +260,7 @@ interface CaughtForm {
 /** Stops the form on its way, so that a test can send it with other headers. */
 async function catchForm(page: Page): Promise<CaughtForm> {
   const caught = Promise.withResolvers<CaughtForm>();
-  await page.route(`${adminUi}/domains/new`, async (route) => {
+  void await page.route(`${adminUi}/domains/new`, async (route) => {
     const request = route.request();
     if (request.method() !== "POST") {
       await route.continue();
@@ -278,7 +280,7 @@ async function catchForm(page: Page): Promise<CaughtForm> {
 test("a change from another origin is refused, and nothing is stored (FR-007, FR-057, Q-06)", async ({ page }) => {
   const api = await administratorApi();
   const domain = newDomain();
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   await openNewDomain(page, domain, nextHop);
   const { url, data, type } = await catchForm(page);
   const send = async (headers: Record<string, string>): Promise<APIResponse> =>
@@ -313,10 +315,10 @@ test("a change from another origin is refused, and nothing is stored (FR-007, FR
 test("a change after the end of the session is refused, and the page asks for a login (FR-006)", async ({ page }) => {
   const api = await administratorApi();
   const domain = newDomain();
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   await openNewDomain(page, domain, nextHop);
   const other = await page.context().newPage();
-  await other.goto(`${adminUi}/domains`);
+  await openPage(other, `${adminUi}/domains`);
   await logOutButton(other).click();
   await expect(logOutButton(other)).toBeHidden();
   await save(page);
@@ -374,7 +376,7 @@ test("without the role, the access to the admin UI ends within 5 minutes (FR-053
   await afterLimit(async () => {
     await removeRole(account);
   });
-  await page.goto(`${adminUi}/domains`);
+  await openPage(page, `${adminUi}/domains`, 403);
   await expectRoleMissing(page);
 });
 
@@ -384,7 +386,7 @@ test("without the account, the access to the admin UI ends within 5 minutes (FR-
   await afterLimit(async () => {
     await removeAccount(account);
   });
-  await page.goto(`${adminUi}/domains`);
+  await openPage(page, `${adminUi}/domains`);
   await expectLoginPage(page);
 });
 
@@ -406,7 +408,7 @@ test("settings-api-client: a login without PKCE is refused (FR-055)", async ({ p
   expect(location.searchParams.get("error")).toBe("invalid_request");
   expect(location.searchParams.has("code")).toBe(false);
   // The control: with PKCE, the provider asks for the password.
-  await page.goto(authorizationUrl(redirect));
+  await openPage(page, authorizationUrl(redirect));
   await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
 });
 

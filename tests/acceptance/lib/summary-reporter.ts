@@ -125,11 +125,11 @@ export default class SummaryReporter implements Reporter {
   }
 
   onError(error: { readonly message?: string }): void {
-    this.#errors.push(stripVTControlCharacters(error.message ?? "unknown"));
+    void this.#errors.push(stripVTControlCharacters(error.message ?? "unknown"));
   }
 
   onEnd(result: FullResult): void {
-    mkdirSync(dirname(file), { recursive: true });
+    void mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, summaryOf((this.#suite?.allTests() ?? []).map((test) => entryOf(test)), this.#subjects, result.status, this.#errors));
   }
 

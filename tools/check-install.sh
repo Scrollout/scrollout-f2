@@ -20,7 +20,7 @@ case "${0##*/} $*" in
   "helm --namespace f2 get values "*) if [[ ${FAKE_VALUES:-} == broken ]]; then echo "no values" >&2; exit 1; fi ;;
   "jq --raw-output .keycloak.enabled") echo true ;;
   "jq --raw-output .hosts."*) echo "${2#.hosts.}.example" ;;
-  "kubectl --namespace f2 exec deploy/keycloak "*)
+  "kubectl --namespace f2 exec --stdin deploy/keycloak "*)
     case "${FAKE_ACCOUNT}" in
       exists) echo '{ "realm" : "master" }' ;;
       absent) echo "Invalid user credentials [invalid_grant]" >&2; exit 1 ;;
@@ -42,12 +42,19 @@ for name in kubectl jq yq sha256sum; do ln -s helm "${work}/bin/${name}"; done
 failed=0
 fail() { echo "$1: $2" >&2; failed=1; }
 
-# install <answer of Keycloak>: writes the output, and returns the exit code of the installation.
+# install <answer of Keycloak>: writes the output, and sets "result" to "complete" or "failed".
 install() {
   : >"${work}/calls"
-  env PATH="${work}/bin:${PATH}" FAKE_ACCOUNT="$1" FAKE_CALLS="${work}/calls" F2_KUBECTL="docker exec node kubectl" \
-    bash "${root}/deploy/install.sh" values.yaml >"${work}/output" 2>&1 </dev/null
+  if env PATH="${work}/bin:${PATH}" FAKE_ACCOUNT="$1" FAKE_CALLS="${work}/calls" F2_KUBECTL="docker exec node kubectl" \
+    bash "${root}/deploy/install.sh" values.yaml >"${work}/output" 2>&1 </dev/null; then
+    result=complete
+  else
+    result=failed
+  fi
 }
+
+# ends <case> <result>: the last installation has this result.
+ends() { [[ ${result} == "$2" ]] || fail "$1" "the installation is ${result}, and not $2"; }
 
 # has <case> <text>..., lacks <case> <text>...
 has() { local text; for text in "${@:2}"; do grep -qF -- "${text}" "${work}/output" || fail "$1" "the output does not have: ${text}"; done; }
@@ -58,13 +65,15 @@ account=("WARNING: The temporary account of Keycloak exists." "docker exec node 
 
 check_with_account() {
   echo "== install: the output with the temporary account"
-  install exists || fail "with the account" "the installation failed"
+  install exists
+  ends "with the account" complete
   has "with the account" "${always[@]}" "${account[@]}"
 }
 
 check_without_account() {
   echo "== install: the output without the temporary account"
-  install absent || fail "without the account" "the installation failed"
+  install absent
+  ends "without the account" complete
   has "without the account" "${always[@]}"
   lacks "without the account" "temporary account" "keycloak-temporary-account"
 }
@@ -72,14 +81,16 @@ check_without_account() {
 # A silent end would hide that the account still exists.
 check_no_answer() {
   echo "== install: no answer of Keycloak"
-  if install broken; then fail "no answer" "the installation did not fail"; fi
+  install broken
+  ends "no answer" failed
   has "no answer" "Connection refused"
 }
 
 # Without the values, nobody knows if Keycloak is there. A normal end would hide the warning.
 check_no_values() {
   echo "== install: nobody can read the values of the release"
-  if FAKE_VALUES=broken install exists; then fail "no values" "the installation did not fail"; fi
+  FAKE_VALUES=broken install exists
+  ends "no values" failed
   has "no values" "no values"
 }
 
@@ -87,12 +98,14 @@ check_no_values() {
 check_proxies() {
   local calls state
   echo "== install: the proxies get their new settings"
-  install absent || fail "proxies" "the installation failed"
-  calls=$(sed -n '/^helm upgrade --install f2 /,$p' "${work}/calls" | grep -F -- "--namespace envoy-gateway-system" || true)
+  install absent
+  ends "proxies" complete
+  calls=$(sed -n '/^helm upgrade --install f2 /,$ { /--namespace envoy-gateway-system/p }' "${work}/calls")
   [[ ${calls} =~ ^[^$'\n']*\ wait\ [^$'\n']*f2-release}=7\ [^$'\n']*$'\n'[^$'\n']*\ rollout\ status\ [^$'\n']*$ ]] ||
     fail "proxies" "no wait for the new settings, then for the pods: ${calls}"
   for state in old stuck; do
-    if FAKE_PROXY=${state} install absent; then fail "proxy: ${state}" "the installation did not fail"; fi
+    FAKE_PROXY=${state} install absent
+    ends "proxy: ${state}" failed
     lacks "proxy: ${state}" "All parts are ready"
   done
 }
@@ -101,13 +114,15 @@ check_proxies() {
 check_images() {
   local name release value
   echo "== install: the platform programs get their own images"
-  install absent || fail "images" "the installation failed"
+  install absent
+  ends "images" complete
   while read -r name release value; do
     if [[ -z ${name} || ${name} == "#" ]]; then continue; fi
     grep -qE "^helm upgrade --install ${release} .*--set-string ${value}.repository=registry.example:5000/program --set-string ${value}.tag=1( |$)" "${work}/calls" ||
       fail "images" "${release} does not get the image ${name}"
   done <"${root}/deploy/platform/images.txt"
-  if FAKE_IMAGE="" install absent; then fail "no image" "the installation did not fail"; fi
+  FAKE_IMAGE="" install absent
+  ends "no image" failed
   has "no image" "Set images.cert-manager-controller"
   lacks "no image" "All parts are ready"
 }

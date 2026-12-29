@@ -87,16 +87,16 @@ export function normalMail(recipient: string): Message[] {
   const alone = { ...bounces, ...invitations, ...signed, ...business, ...languageParts(), ...similarForms };
   const messages: Message[] = Object.entries(alone).map(([name, part]) => ({ name: `own/${name}`, text: partAlone(recipient, part), levels: [1, 5, 10] }));
   for (const [name, part] of Object.entries(clearHeaders)) {
-    messages.push({ name: `own/${name}`, text: partAlone(recipient, part(cleanLine)), levels: [1, 5, 10] });
+    void messages.push({ name: `own/${name}`, text: partAlone(recipient, part(cleanLine)), levels: [1, 5, 10] });
   }
   for (const [name, part] of Object.entries(sameHeaderTwice)) {
     // At the other levels, the points of Rspamd for a repeated header reject the message.
-    messages.push({ name: `own/${name}`, text: partAlone(recipient, part(cleanLine)), levels: [10] });
+    void messages.push({ name: `own/${name}`, text: partAlone(recipient, part(cleanLine)), levels: [10] });
   }
   for (const [name, parts] of Object.entries(normalParts)) {
-    messages.push({ name: `own/${name}, after a text`, text: partAfterText(recipient, ...parts), levels: [1, 5, 10] });
+    void messages.push({ name: `own/${name}, after a text`, text: partAfterText(recipient, ...parts), levels: [1, 5, 10] });
   }
-  messages.push(
+  void messages.push(
     { name: "own/a text of 25 MiB with many signs", text: manySigns(recipient), levels: [10] },
     { name: "own/a text of 25 MiB with the most readings", text: mostReadings(recipient), levels: [10] },
   );

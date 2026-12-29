@@ -16,6 +16,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
 
 // source is the control plane of one test.
@@ -63,10 +65,10 @@ type server struct {
 func start(t *testing.T, path string, from *source) *server {
 	t.Helper()
 	folder, err := OpenFolder(path)
-	noError(t, err)
+	expect.NoError(t, err)
 	t.Cleanup(func() { _ = folder.Close() })
 	revisions, err := Open(slog.New(slog.DiscardHandler), folder, from)
-	noError(t, err)
+	expect.NoError(t, err)
 	return &server{revisions, folder, path, from}
 }
 
@@ -77,14 +79,7 @@ func (s *server) restart(t *testing.T) *server {
 
 func (s *server) round(t *testing.T) {
 	t.Helper()
-	noError(t, s.Round(t.Context()))
-}
-
-func noError(t *testing.T, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
+	expect.NoError(t, s.Round(t.Context()))
 }
 
 func (s *server) expect(t *testing.T, name string, current Number, refused, removed []Number) {
@@ -102,7 +97,7 @@ func (s *server) expect(t *testing.T, name string, current Number, refused, remo
 func (s *server) filesOnDisk(t *testing.T) string {
 	t.Helper()
 	entries, err := os.ReadDir(filepath.Join(s.path, revisionFolder))
-	noError(t, err)
+	expect.NoError(t, err)
 	names := []string{}
 	for _, entry := range entries {
 		names = append(names, strings.TrimSuffix(entry.Name(), ".json"))
@@ -143,6 +138,7 @@ func TestARevisionWithWrongContentIsRefusedAndAlsoTheNextOnes(t *testing.T) {
 		}{
 			"no JSON":          {`<html>`, InvalidContent},
 			"newer format":     {`{"formatVersion":2,"revision":2}`, UnknownFormat},
+			"text after it":    {revision(2, 1) + " x", InvalidContent},
 			"other number":     {revision(3, 1), InvalidContent},
 			"built from later": {revision(2, 5), InvalidContent},
 			"unknown field":    {strings.Replace(revision(2, 1), `"revision"`, `"x":1,"revision"`, 1), InvalidContent},
@@ -252,9 +248,9 @@ func (s *server) damage(t *testing.T, name string) {
 	t.Helper()
 	file := filepath.Join(s.path, name)
 	content, err := os.ReadFile(file) //nolint:gosec // A file of this test.
-	noError(t, err)
+	expect.NoError(t, err)
 	content[len(content)-4] ^= 1
-	noError(t, os.WriteFile(file, content, 0o600)) //nolint:gosec // A file of this test.
+	expect.NoError(t, os.WriteFile(file, content, 0o600)) //nolint:gosec // A file of this test.
 }
 
 func TestADamagedFileCountsAsAbsent(t *testing.T) {
@@ -262,7 +258,7 @@ func TestADamagedFileCountsAsAbsent(t *testing.T) {
 	s := start(t, t.TempDir(), newSource(3))
 	s.round(t)
 	s.damage(t, revisionFile(3))
-	noError(t, os.WriteFile(filepath.Join(s.path, revisionFolder, "9.json.part"), []byte("{"), 0o600))
+	expect.NoError(t, os.WriteFile(filepath.Join(s.path, revisionFolder, "9.json.part"), []byte("{"), 0o600))
 	s = s.restart(t)
 	s.expect(t, "with a damaged file", 0, nil, nil)
 	s.round(t)
@@ -323,7 +319,7 @@ func TestAStartWithoutCurrentJSONWaitsForACompleteRound(t *testing.T) {
 	t.Parallel()
 	s := start(t, t.TempDir(), newSource(3))
 	s.round(t)
-	noError(t, os.Remove(filepath.Join(s.path, stateFile)))
+	expect.NoError(t, os.Remove(filepath.Join(s.path, stateFile)))
 	s = s.restart(t)
 	s.expect(t, "after the start", 0, nil, nil)
 	s.round(t)
@@ -394,7 +390,7 @@ func TestWithoutSettingsARefusedRevisionIsRemovedAtOnce(t *testing.T) {
 	s.round(t)
 	s.damage(t, stateFile)
 	s.source.list.Refused = []Number{3}
-	noError(t, os.Remove(filepath.Join(s.path, revisionFile(1))))
+	expect.NoError(t, os.Remove(filepath.Join(s.path, revisionFile(1))))
 	s.source.revisionAway = errors.New("away")
 	s = s.restart(t)
 	if err := s.Round(t.Context()); !errors.Is(err, s.source.revisionAway) {
@@ -521,7 +517,7 @@ func TestARevisionInUseAfterAStartStaysAfterAPowerFailure(t *testing.T) {
 	}
 
 	folder, err := OpenFolder(s.path)
-	noError(t, err)
+	expect.NoError(t, err)
 	t.Cleanup(func() { _ = folder.Close() })
 	durable := "1"
 	folder.before = func(step string) error {
@@ -531,12 +527,12 @@ func TestARevisionInUseAfterAStartStaysAfterAPowerFailure(t *testing.T) {
 		return nil
 	}
 	again, err := Open(slog.New(slog.DiscardHandler), folder, from)
-	noError(t, err)
+	expect.NoError(t, err)
 	used := again.State().Current
 
 	for name := range strings.FieldsSeq(s.filesOnDisk(t)) {
 		if !slices.Contains(strings.Fields(durable), name) {
-			noError(t, os.Remove(filepath.Join(s.path, revisionFolder, name+".json")))
+			expect.NoError(t, os.Remove(filepath.Join(s.path, revisionFolder, name+".json")))
 		}
 	}
 	s.restart(t).expect(t, "after the power failure", used, nil, nil)
@@ -568,12 +564,12 @@ func TestTheServerAsksSoonAfterTheControlPlaneReturns(t *testing.T) {
 	for range 50 {
 		synctest.Test(t, func(t *testing.T) {
 			folder, err := OpenFolder(t.TempDir())
-			noError(t, err)
+			expect.NoError(t, err)
 			defer func() { _ = folder.Close() }()
-			client := NewClient("http://config-read.example")
+			client := expect.Must(NewClient("http://config-read.example"))
 			client.http.Transport = returning{newSource(1), time.Now().Add(time.Minute)}
 			s, err := Open(slog.New(slog.DiscardHandler), folder, client)
-			noError(t, err)
+			expect.NoError(t, err)
 			ctx, stop := context.WithTimeout(t.Context(), time.Minute+2*time.Second+time.Millisecond)
 			defer stop()
 			_ = s.Run(ctx)

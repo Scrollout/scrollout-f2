@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"sync"
 	"syscall"
+
+	"github.com/Scrollout/scrollout-f2-shared/assert"
 )
 
 var (
@@ -30,8 +32,16 @@ func WithoutTime(line []byte) []byte {
 }
 
 // Run starts a program, passes on each signal, and returns its exit code after the end of its log.
+// The channel can be nil. Then the program gets no signal.
 // As in a shell, the exit code of a program that a signal ended is 128 plus the number of the signal.
 func Run(program string, args []string, stdout, stderr io.Writer, signals <-chan os.Signal) (int, error) {
+	if err := errors.Join(
+		assert.Parameter("program", program != "", "set LOG_FILTER_PROGRAM"),
+		assert.Parameter("stdout", stdout != nil, "nil is not a value for it"),
+		assert.Parameter("stderr", stderr != nil, "nil is not a value for it"),
+	); err != nil {
+		return 0, err
+	}
 	// The image names the program, and the pod gives its arguments.
 	cmd := exec.Command(program, args...) //nolint:gosec // G204: to run this program is the purpose.
 	fromStdout, err := cmd.StdoutPipe()
@@ -73,7 +83,11 @@ func Run(program string, args []string, stdout, stderr io.Writer, signals <-chan
 func passOn(signals <-chan os.Signal, process *os.Process, ended <-chan struct{}) {
 	for {
 		select {
-		case signal := <-signals:
+		case signal, isOpen := <-signals:
+			if !isOpen {
+				signals = nil
+				continue
+			}
 			// The program can end at the same moment. Then nobody needs the signal.
 			_ = process.Signal(signal)
 		case <-ended:

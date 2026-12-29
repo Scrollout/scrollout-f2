@@ -14,7 +14,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
+	"github.com/Scrollout/scrollout-f2-shared/assert"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/events"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 )
 
@@ -61,6 +63,11 @@ type Tokens struct {
 	Received time.Time `json:"received"`
 }
 
+// check accepts tokens without a refresh token, an ID token or an end, because a provider can leave them out.
+func (t Tokens) check() error {
+	return errors.Join(assert.Text("Access", t.Access), assert.Parameter("Received", !t.Received.IsZero(), "set the time of the answer"))
+}
+
 // hasUnknownEnd is true if the provider sent no "expires_in" (RFC 6749, section 5.1). Only the settings API then says if the token has ended.
 func (t Tokens) hasUnknownEnd() bool { return t.Expires.IsZero() }
 
@@ -92,13 +99,18 @@ const (
 	Watch
 )
 
+//assertions:check
+func (p Purpose) check() error {
+	return assert.Parameter("purpose", p == Use || p == Watch, "use Use or Watch")
+}
+
 // Refresher gets new tokens from the identity provider. It returns ErrRefused if the provider ended the login.
 // Each other error means that the provider does not answer.
 type Refresher interface {
 	Refresh(ctx context.Context, account store.Account, old Tokens) (Tokens, error)
 }
 
-// Sessions starts, opens and ends sessions.
+// Sessions starts, opens and ends sessions. The empty ID is a browser without a cookie, so it is no session.
 type Sessions struct {
 	logger   *slog.Logger
 	store    *store.Store
@@ -108,8 +120,11 @@ type Sessions struct {
 
 // New needs a key of 256 bits for the tokens in the database.
 func New(logger *slog.Logger, sessions *store.Store, provider Refresher, key []byte) (*Sessions, error) {
-	if len(key) != keySize {
-		return nil, fmt.Errorf("the key for the sessions has %d bytes, and needs %d", len(key), keySize)
+	if err := errors.Join(
+		assert.Present("logger", logger), assert.Present("sessions", sessions), assert.Present("provider", provider),
+		assert.Parameter("key", len(key) == keySize, "use 32 bytes"),
+	); err != nil {
+		return nil, err
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -150,6 +165,12 @@ func (s *Sessions) Start(ctx context.Context, account store.Account, tokens Toke
 // Open gives the session with a valid access token, or ErrEnded, or ErrProviderIsAway. With an error, it gives only the account, if known.
 // Only one request at a time renews the tokens. Until then, the others use the old access token, or wait if it is not valid any more.
 func (s *Sessions) Open(ctx context.Context, id string, purpose Purpose) (Session, error) {
+	if err := purpose.check(); err != nil {
+		return Session{}, err
+	}
+	if id == "" {
+		return Session{}, ErrEnded
+	}
 	limit, cancel := context.WithTimeout(ctx, waitTime)
 	defer cancel()
 	wait := platform.Backoff{First: 50 * time.Millisecond, Max: 500 * time.Millisecond}
@@ -256,6 +277,9 @@ func (s *Sessions) answer(ctx context.Context, opened Session, ended string, err
 
 // AccountOf names the person of an open session, or gives ErrEnded. It needs no provider and does not extend the session.
 func (s *Sessions) AccountOf(ctx context.Context, id string) (store.Account, error) {
+	if id == "" {
+		return store.Account{}, ErrEnded
+	}
 	var account store.Account
 	err := s.store.UseSession(ctx, HashOf(id), func(found store.Session) (store.Change, error) {
 		if found.Expired {
@@ -273,6 +297,9 @@ func (s *Sessions) AccountOf(ctx context.Context, id string) (store.Account, err
 // Left gives the time until the end of an open session, or ErrEnded. With an error, it gives only the account, if known.
 // The question does not extend the session.
 func (s *Sessions) Left(ctx context.Context, id string) (store.Account, TimeLeft, error) {
+	if id == "" {
+		return store.Account{}, TimeLeft{}, ErrEnded
+	}
 	var account store.Account
 	var left TimeLeft
 	err := s.store.UseSession(ctx, HashOf(id), func(found store.Session) (store.Change, error) {
@@ -318,6 +345,9 @@ func (s *Sessions) askProvider(ctx context.Context, found store.Session, old Tok
 
 // End deletes the session and gives it back for the logout at the provider.
 func (s *Sessions) End(ctx context.Context, id string) (Session, error) {
+	if id == "" {
+		return Session{}, ErrEnded
+	}
 	found, err := s.store.RemoveSession(ctx, HashOf(id))
 	if errors.Is(err, store.ErrNotFound) {
 		return Session{}, ErrEnded
@@ -334,11 +364,14 @@ func (s *Sessions) End(ctx context.Context, id string) (Session, error) {
 }
 
 func (s *Sessions) logEnd(ctx context.Context, account store.Account, reason string) {
-	s.logger.InfoContext(ctx, string(platform.EventSessionEnded), slog.String("account", account.Subject), slog.String("reason", reason))
+	s.logger.InfoContext(ctx, string(events.EventSessionEnded), slog.String("account", account.Subject), slog.String("reason", reason))
 }
 
 // seal binds the encrypted tokens to their row: in another row, unseal fails.
 func (s *Sessions) seal(id store.Hash, tokens Tokens) ([]byte, error) {
+	if err := tokens.check(); err != nil {
+		return nil, err
+	}
 	plain, err := json.Marshal(tokens)
 	if err != nil {
 		return nil, fmt.Errorf("encode the tokens: %w", err)
@@ -347,6 +380,9 @@ func (s *Sessions) seal(id store.Hash, tokens Tokens) ([]byte, error) {
 }
 
 func (s *Sessions) unseal(id store.Hash, sealed []byte) (Tokens, error) {
+	if err := assert.Parameter("sealed", len(sealed) > 0, "use the encrypted tokens"); err != nil {
+		return Tokens{}, err
+	}
 	plain, err := s.cipher.Open(nil, nil, sealed, id[:])
 	if err != nil {
 		return Tokens{}, fmt.Errorf("decrypt the tokens: %w", err)

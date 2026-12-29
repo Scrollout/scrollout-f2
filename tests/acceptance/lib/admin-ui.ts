@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { createAccount, type Account } from "./accounts.ts";
 import { fillLogin } from "./login.ts";
+import { openPage } from "./pages.ts";
 import { rememberSecrets } from "./secrets.ts";
 import { applyLimit } from "./settings-api.ts";
 import { system } from "./system.ts";
@@ -9,7 +10,7 @@ export const adminUi = `https://${system.adminHost}`;
 
 /** Opens the login page of the admin UI and goes on to the identity provider. */
 export async function startLogin(page: Page): Promise<void> {
-  await page.goto(`${adminUi}/login`);
+  await openPage(page, `${adminUi}/login`);
   const button = page.getByRole("button", { name: "Log in" });
   await expect(button).toBeVisible();
   await button.click();
@@ -49,13 +50,13 @@ export function spamLevel(page: Page, level: 1 | 5 | 10): Locator {
 
 /** Fills the form for a new domain. The spam level keeps its value 5. */
 export async function openNewDomain(page: Page, domain: string, nextHop: string): Promise<void> {
-  await page.goto(`${adminUi}/domains/new`);
+  await openPage(page, `${adminUi}/domains/new`);
   await field(page, "Domain").fill(domain);
   await field(page, "Next hop").fill(nextHop);
 }
 
 export async function openDomain(page: Page, domain: string): Promise<void> {
-  await page.goto(`${adminUi}/domains/${domain}`);
+  await openPage(page, `${adminUi}/domains/${domain}`);
 }
 
 /** Sends the form with the Enter key, because no document names its button. */
@@ -94,7 +95,7 @@ export async function expectResult(page: Page, result: "applied" | "failed", sav
 
 /** The entry of a domain in the list. */
 export async function openEntry(page: Page, domain: string): Promise<Locator> {
-  await page.goto(`${adminUi}/domains`);
+  await openPage(page, `${adminUi}/domains`);
   return page.getByRole("row").filter({ hasText: domain });
 }
 
@@ -130,7 +131,7 @@ export async function expectSummary(page: Page, ...names: string[]): Promise<voi
 
 /** The help text of a field in a new form. */
 export async function helpOf(page: Page, name: FieldName): Promise<string> {
-  await page.goto(`${adminUi}/domains/new`);
+  await openPage(page, `${adminUi}/domains/new`);
   return await field(page, name).evaluate((element) =>
     (element.getAttribute("aria-describedby") ?? "")
       .split(/\s+/u)

@@ -62,12 +62,12 @@ export async function errorsDuring(address: string, work: Promise<void>): Promis
       const { status, headers, text } = await readAnswer(address);
       // Keycloak itself says this for some seconds at its start.
       if (status >= 500 && !text.startsWith("Bootstrap in progress.")) {
-        errors.push(new Response(text, { status, headers }));
+        void errors.push(new Response(text, { status, headers }));
       }
       // oxlint-disable-next-line no-await-in-loop -- a pause, as a person makes one.
       await sleep(20);
     }
   };
-  await Promise.all([end, ...Array.from({ length: 4 }, ask)]);
+  void await Promise.all([end, ...Array.from({ length: 4 }, ask)]);
   return errors;
 }

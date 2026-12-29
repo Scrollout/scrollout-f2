@@ -1,0 +1,61 @@
+package login_test
+
+import (
+	"bytes"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/Scrollout/scrollout-f2-shared/expect"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/login"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
+)
+
+func TestWrongParametersAreRefused(t *testing.T) {
+	t.Parallel()
+	good := login.Settings{
+		Issuer: "https://login.example", ClientID: "admin-ui", ClientSecret: "secret", Scopes: []string{"openid"}, Address: address,
+	}
+	settings := func(change func(*login.Settings)) func() error {
+		return func() error {
+			wrong := good
+			change(&wrong)
+			_, err := login.NewProvider(wrong)
+			return err
+		}
+	}
+	logger := slog.New(slog.DiscardHandler)
+	// The store opens no connection before its first question.
+	data := expect.Must(store.Open(t.Context(), "postgres://127.0.0.1:1/admin_ui"))
+	defer data.Close()
+	provider := expect.Must(login.NewProvider(good))
+	sessions := expect.Must(session.New(logger, data, provider, bytes.Repeat([]byte{7}, 32)))
+	logins := expect.Must(login.New(logger, data, sessions, provider))
+	created := func(logger *slog.Logger, data *store.Store, sessions *session.Sessions, provider *login.Provider) func() error {
+		return func() error { _, err := login.New(logger, data, sessions, provider); return err }
+	}
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", http.NoBody)
+	expect.RefuseAll(t, []expect.WrongCall{
+		{Function: "NewProvider", Parameter: "Issuer", Call: settings(func(s *login.Settings) { s.Issuer = "login.example" })},
+		{Function: "NewProvider", Parameter: "ClientID", Call: settings(func(s *login.Settings) { s.ClientID = "" })},
+		{Function: "NewProvider", Parameter: "ClientSecret", Call: settings(func(s *login.Settings) { s.ClientSecret = "" })},
+		{Function: "NewProvider", Parameter: "Scopes", Call: settings(func(s *login.Settings) { s.Scopes = nil })},
+		{Function: "NewProvider", Parameter: "Scopes", Call: settings(func(s *login.Settings) { s.Scopes = []string{"profile"} })},
+		{Function: "NewProvider", Parameter: "Address", Call: settings(func(s *login.Settings) { s.Address = "" })},
+		{Function: "NewProvider", Parameter: "Address", Call: settings(func(s *login.Settings) { s.Address = address + "/path" })},
+		{Function: "New", Parameter: "logger", Call: created(nil, data, sessions, provider)},
+		{Function: "New", Parameter: "attempts", Call: created(logger, nil, sessions, provider)},
+		{Function: "New", Parameter: "sessions", Call: created(logger, data, nil, provider)},
+		{Function: "New", Parameter: "provider", Call: created(logger, data, sessions, nil)},
+		{Function: "Start", Parameter: "show", Call: func() error { logins.Start(httptest.NewRecorder(), request, nil); return nil }},
+		{Function: "Logout", Parameter: "show", Call: func() error { logins.Logout(httptest.NewRecorder(), request, nil); return nil }},
+		{Function: "Refresh", Parameter: "account", Call: func() error {
+			_, err := provider.Refresh(t.Context(), store.Account{}, session.Tokens{Refresh: "refresh"})
+			return err
+		}},
+		{Function: "Address", Parameter: "reason", Call: func() error { _ = login.Address(""); return nil }},
+		{Function: "Address", Parameter: "reason", Call: func() error { _ = login.Address("other"); return nil }},
+	})
+}

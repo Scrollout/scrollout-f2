@@ -31,8 +31,8 @@ scalar UriReference extends string;
 model Problem {
   /**
    * `/problems/` and one of: `unauthenticated`, `role-missing`, `not-found`, `malformed`, `invalid-values`,
-   * `precondition-required`, `domain-changed`, `domain-exists`, `too-large`, `unsupported-media-type`,
-   * `method-not-allowed`, `unavailable`, `internal`.
+   * `precondition-required`, `domain-changed`, `domain-exists`, `domains-not-in-revision`, `too-large`,
+   * `unsupported-media-type`, `method-not-allowed`, `unavailable`, `internal`.
    */
   type: UriReference;
 

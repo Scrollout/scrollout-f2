@@ -6,13 +6,15 @@ package apply
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-shared/assert"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
@@ -42,8 +44,13 @@ type Worker struct {
 }
 
 // NewWorker prepares a worker.
-func NewWorker(logger *slog.Logger, settings *store.Store, servers MailServers) *Worker {
-	return &Worker{logger: logger, store: settings, servers: servers}
+func NewWorker(logger *slog.Logger, settings *store.Store, servers MailServers) (*Worker, error) {
+	if err := errors.Join(
+		assert.Present("logger", logger), assert.Present("settings", settings), assert.Present("servers", servers),
+	); err != nil {
+		return nil, err
+	}
+	return &Worker{logger: logger, store: settings, servers: servers}, nil
 }
 
 // Run works until the context ends.

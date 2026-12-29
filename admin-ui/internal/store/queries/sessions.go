@@ -2,17 +2,20 @@ package queries
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Scrollout/scrollout-f2-shared/postgres"
 )
 
 //go:embed state_hash.sql
 var stateHash embed.FS
 
 // StateHash states the hash of the row that the transaction can see.
-func (q *Queries) StateHash(ctx context.Context, hash []byte) error {
-	_, err := q.execute(ctx, stateHash, values{"hash": hash})
+func (q *Queries) StateHash(ctx context.Context, hash [sha256.Size]byte) error {
+	_, err := q.sender.Execute(ctx, stateHash, postgres.Values{"hash": hash[:]})
 	return err
 }
 
@@ -21,7 +24,7 @@ var insertSession embed.FS
 
 // InsertSessionParams is a new session. Its tokens are encrypted.
 type InsertSessionParams struct {
-	IDHash         []byte
+	IDHash         [sha256.Size]byte
 	AccountIssuer  string
 	AccountSubject string
 	AccountName    string
@@ -30,8 +33,8 @@ type InsertSessionParams struct {
 
 // InsertSession keeps a new session.
 func (q *Queries) InsertSession(ctx context.Context, session InsertSessionParams) error {
-	_, err := q.execute(ctx, insertSession, values{
-		"id_hash":         session.IDHash,
+	_, err := q.sender.Execute(ctx, insertSession, postgres.Values{
+		"id_hash":         session.IDHash[:],
 		"account_issuer":  session.AccountIssuer,
 		"account_subject": session.AccountSubject,
 		"account_name":    session.AccountName,
@@ -45,7 +48,7 @@ var tryRenewalLock embed.FS
 
 // TryRenewalLock reports if this transaction has the lock now. It does not wait.
 func (q *Queries) TryRenewalLock(ctx context.Context, key int64) (bool, error) {
-	return one(ctx, q, tryRenewalLock, values{"key": key}, pgx.RowTo[bool])
+	return postgres.One(ctx, q.sender, tryRenewalLock, postgres.Values{"key": key}, pgx.RowTo[bool])
 }
 
 //go:embed read_session.sql
@@ -63,16 +66,16 @@ type ReadSessionRow struct {
 }
 
 // ReadSession gives a session with the time until its limits.
-func (q *Queries) ReadSession(ctx context.Context, idHash []byte) (ReadSessionRow, error) {
-	return one(ctx, q, readSession, values{"id_hash": idHash}, pgx.RowToStructByName[ReadSessionRow])
+func (q *Queries) ReadSession(ctx context.Context, idHash [sha256.Size]byte) (ReadSessionRow, error) {
+	return postgres.One(ctx, q.sender, readSession, postgres.Values{"id_hash": idHash[:]}, pgx.RowToStructByName[ReadSessionRow])
 }
 
 //go:embed use_session.sql
 var useSession embed.FS
 
 // UseSession records the time of the last use.
-func (q *Queries) UseSession(ctx context.Context, idHash []byte) (int64, error) {
-	return q.execute(ctx, useSession, values{"id_hash": idHash})
+func (q *Queries) UseSession(ctx context.Context, idHash [sha256.Size]byte) (int64, error) {
+	return q.sender.Execute(ctx, useSession, postgres.Values{"id_hash": idHash[:]})
 }
 
 //go:embed replace_tokens.sql
@@ -81,12 +84,12 @@ var replaceTokens embed.FS
 // ReplaceTokensParams is a session with its new, encrypted tokens.
 type ReplaceTokensParams struct {
 	Tokens []byte
-	IDHash []byte
+	IDHash [sha256.Size]byte
 }
 
 // ReplaceTokens keeps the renewed tokens of a session.
 func (q *Queries) ReplaceTokens(ctx context.Context, session ReplaceTokensParams) (int64, error) {
-	return q.execute(ctx, replaceTokens, values{"tokens": session.Tokens, "id_hash": session.IDHash})
+	return q.sender.Execute(ctx, replaceTokens, postgres.Values{"tokens": session.Tokens, "id_hash": session.IDHash[:]})
 }
 
 //go:embed delete_session.sql
@@ -101,8 +104,8 @@ type DeleteSessionRow struct {
 }
 
 // DeleteSession deletes a session and gives its last content.
-func (q *Queries) DeleteSession(ctx context.Context, idHash []byte) (DeleteSessionRow, error) {
-	return one(ctx, q, deleteSession, values{"id_hash": idHash}, pgx.RowToStructByName[DeleteSessionRow])
+func (q *Queries) DeleteSession(ctx context.Context, idHash [sha256.Size]byte) (DeleteSessionRow, error) {
+	return postgres.One(ctx, q.sender, deleteSession, postgres.Values{"id_hash": idHash[:]}, pgx.RowToStructByName[DeleteSessionRow])
 }
 
 //go:embed delete_expired_sessions.sql
@@ -117,5 +120,5 @@ type DeleteExpiredSessionsRow struct {
 
 // DeleteExpiredSessions gives the person of each session that it deletes.
 func (q *Queries) DeleteExpiredSessions(ctx context.Context) ([]DeleteExpiredSessionsRow, error) {
-	return many(ctx, q, deleteExpiredSessions, nil, pgx.RowToStructByName[DeleteExpiredSessionsRow])
+	return postgres.Many(ctx, q.sender, deleteExpiredSessions, nil, pgx.RowToStructByName[DeleteExpiredSessionsRow])
 }

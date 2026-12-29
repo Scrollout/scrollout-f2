@@ -6,6 +6,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/Scrollout/scrollout-f2-shared/postgres"
 )
 
 //go:embed lock_changes.sql
@@ -13,7 +15,7 @@ var lockChanges embed.FS
 
 // LockChanges waits until no other change runs. The lock ends with the transaction.
 func (q *Queries) LockChanges(ctx context.Context) error {
-	_, err := q.execute(ctx, lockChanges, nil)
+	_, err := q.sender.Execute(ctx, lockChanges, nil)
 	return err
 }
 
@@ -28,7 +30,7 @@ type NewestUsableRevisionRow struct {
 
 // NewestUsableRevision gives the values in use.
 func (q *Queries) NewestUsableRevision(ctx context.Context) (NewestUsableRevisionRow, error) {
-	return one(ctx, q, newestUsableRevision, nil, pgx.RowToStructByName[NewestUsableRevisionRow])
+	return postgres.One(ctx, q.sender, newestUsableRevision, nil, pgx.RowToStructByName[NewestUsableRevisionRow])
 }
 
 //go:embed domain_tag.sql
@@ -36,7 +38,7 @@ var domainTag embed.FS
 
 // DomainTag gives the usable revision that last changed this domain, or 0.
 func (q *Queries) DomainTag(ctx context.Context, domain string) (int64, error) {
-	return one(ctx, q, domainTag, values{"domain": domain}, pgx.RowTo[int64])
+	return postgres.One(ctx, q.sender, domainTag, postgres.Values{"domain": domain}, pgx.RowTo[int64])
 }
 
 //go:embed insert_revision.sql
@@ -50,7 +52,7 @@ type InsertRevisionParams struct {
 
 // InsertRevision gives the number of the new revision.
 func (q *Queries) InsertRevision(ctx context.Context, revision InsertRevisionParams) (int64, error) {
-	return one(ctx, q, insertRevision, values{"base_number": revision.BaseNumber, "content": revision.Content}, pgx.RowTo[int64])
+	return postgres.One(ctx, q.sender, insertRevision, postgres.Values{"base_number": revision.BaseNumber, "content": revision.Content}, pgx.RowTo[int64])
 }
 
 //go:embed insert_change_record.sql
@@ -70,14 +72,14 @@ type InsertChangeRecordParams struct {
 
 // InsertChangeRecord gives the time of the change.
 func (q *Queries) InsertChangeRecord(ctx context.Context, record InsertChangeRecordParams) (pgtype.Timestamptz, error) {
-	return one(ctx, q, insertChangeRecord, values{
+	return postgres.One(ctx, q.sender, insertChangeRecord, postgres.Values{
 		"revision_number": record.RevisionNumber,
 		"actor_issuer":    record.ActorIssuer,
 		"actor_subject":   record.ActorSubject,
 		"actor_name":      record.ActorName,
 		"domain":          record.Domain,
 		"action":          record.Action,
-		"old_values":      record.OldValues,
+		"old_values":      optional(record.OldValues),
 		"new_values":      record.NewValues,
 	}, pgx.RowTo[pgtype.Timestamptz])
 }

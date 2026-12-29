@@ -8,34 +8,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-shared/expect"
+	"github.com/Scrollout/scrollout-f2-shared/postgrestest"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store/storetest"
 )
 
-// silentServer takes each connection and never answers, as a frozen PostgreSQL does.
-func silentServer(t *testing.T) string {
-	t.Helper()
-	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	noError(t, err)
-	var open sync.WaitGroup
-	open.Go(func() {
-		for {
-			connection, acceptErr := listener.Accept()
-			if acceptErr != nil {
-				return
-			}
-			t.Cleanup(func() { _ = connection.Close() })
-		}
-	})
-	t.Cleanup(func() { _ = listener.Close(); open.Wait() })
-	return listener.Addr().String()
-}
-
 // Without the circuit breaker, each request waits for the time limit of a database that does not answer.
 func TestTheCircuitBreakerOpens(t *testing.T) {
 	t.Parallel()
-	s, err := store.Open(t.Context(), "postgres://nobody@"+silentServer(t)+"/none?sslmode=disable")
-	noError(t, err)
+	s, err := store.Open(t.Context(), "postgres://nobody@"+postgrestest.SilentServer(t)+"/none?sslmode=disable")
+	expect.NoError(t, err)
 	t.Cleanup(s.Close)
 	ask := func() error {
 		_, fault := read(t, s, "a")
@@ -78,11 +61,11 @@ func TestOtherFaultsDoNotOpenTheCircuitBreaker(t *testing.T) {
 		if !errors.Is(err, away) {
 			t.Errorf("got the error %v", err)
 		}
-		if err := s.AddLoginAttempt(gone, hash("b"), store.LoginAttempt{}); !errors.Is(err, context.Canceled) {
+		if err := s.AddLoginAttempt(gone, hash("b"), store.LoginAttempt{Nonce: "nonce", CodeVerifier: "verifier"}); !errors.Is(err, context.Canceled) {
 			t.Errorf("got the error %v", err)
 		}
 	}
-	noError(t, end(store.Change{}))
+	expect.NoError(t, end(store.Change{}))
 	_, err := read(t, s, "a")
-	noError(t, err)
+	expect.NoError(t, err)
 }

@@ -51,12 +51,12 @@ export async function waitForDelay(id: string): Promise<string> {
  */
 export async function flushQueue(): Promise<void> {
   const ids = (await allMail()).filter((mail) => mail.queue_name === "deferred").map((mail) => mail.queue_id);
-  await inMailServer(["sh", "-c", 'for id in "$@"; do postqueue -i "$id"; done', "sh", ...ids]);
+  void await inMailServer(["sh", "-c", 'for id in "$@"; do postqueue -i "$id"; done', "sh", ...ids]);
 }
 
 /** Lets the time in the queue end for one message, as after 5 days. */
 export async function expireMail(id: string): Promise<void> {
-  await inMailServer(["postsuper", "-e", id]);
+  void await inMailServer(["postsuper", "-e", id]);
   await flushQueue();
 }
 

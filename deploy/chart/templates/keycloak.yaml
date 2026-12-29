@@ -1,6 +1,6 @@
 {{- if .Values.keycloak.enabled }}
 {{- $labels := include "f2.labels" . }}
-{{- $database := printf "jdbc:postgresql://postgresql.%s.svc:5432/keycloak?sslmode=verify-full&sslrootcert=/certificates/ca.crt&sslcert=/certificates/tls.crt&sslkey=/certificates/tls.key&pemKeyAlgorithm=EC" .Release.Namespace }}
+{{- $database := printf "jdbc:postgresql://postgresql.%s.svc:5432/keycloak?sslmode=verify-full&sslNegotiation=direct&sslrootcert=/certificates/ca.crt&sslcert=/certificates/tls.crt&sslkey=/certificates/tls.key&pemKeyAlgorithm=EC" .Release.Namespace }}
 {{- /* Without pemKeyAlgorithm, the Java driver of PostgreSQL reads each key as RSA. */}}
 # The optional identity provider, for a site without an own one.
 apiVersion: v1
@@ -17,9 +17,11 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 spec:
   selector: { app: keycloak }
-  ports: [{ name: http, port: 8080 }]
+  ports: [{ name: https, port: 8443 }]
 ---
-{{ include "f2.adminRoute" (dict "context" . "name" "keycloak" "host" .Values.hosts.login "rules" (list (dict "service" "keycloak" "port" 8080))) }}
+{{ include "f2.proxyTls" (dict "context" . "part" "keycloak") }}
+---
+{{ include "f2.adminRoute" (dict "context" . "name" "keycloak" "host" .Values.hosts.login "rules" (list (dict "service" "keycloak" "port" 8443))) }}
 ---
 {{ include "f2.proxyErrors" (dict "context" . "name" "keycloak" "format" "page") }}
 ---
@@ -41,6 +43,8 @@ spec:
     spec:
       serviceAccountName: keycloak
       automountServiceAccountToken: false
+      # install.sh calls Keycloak inside this pod, under the name of its certificate.
+      hostAliases: [{ ip: 127.0.0.1, hostnames: [{{ include "f2.serviceName" (dict "context" . "part" "keycloak") }}] }]
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -52,8 +56,10 @@ spec:
           image: {{ required "Set images.keycloak" .Values.images.keycloak }}
           env:
             - { name: KC_HOSTNAME, value: "https://{{ .Values.hosts.login }}" }
-            # The admin proxy ends TLS. Keycloak takes the address of the client only from it.
-            - { name: KC_HTTP_ENABLED, value: "true" }
+            # The admin proxy opens an own HTTPS connection. By default, no port takes plain HTTP.
+            - { name: KC_HTTPS_CERTIFICATE_FILE, value: /server-certificate/tls.crt }
+            - { name: KC_HTTPS_CERTIFICATE_KEY_FILE, value: /server-certificate/tls.key }
+            # Keycloak takes the address of the client only from the admin proxy.
             - { name: KC_PROXY_HEADERS, value: xforwarded }
             - { name: KC_PROXY_TRUSTED_ADDRESSES, value: {{ .Values.networks.pods | quote }} }
             - { name: KC_CACHE, value: local }
@@ -70,16 +76,16 @@ spec:
               valueFrom: { secretKeyRef: { name: keycloak-temporary-account, key: username } }
             - name: KC_BOOTSTRAP_ADMIN_PASSWORD
               valueFrom: { secretKeyRef: { name: keycloak-temporary-account, key: password } }
-          ports: [{ containerPort: 8080 }, { containerPort: 9000 }]
+          ports: [{ containerPort: 8443 }, { containerPort: 9000 }]
           startupProbe:
-            httpGet: { path: /health/started, port: 9000 }
+            httpGet: { path: /health/started, port: 9000, scheme: HTTPS }
             periodSeconds: 2
             failureThreshold: 150
           readinessProbe:
-            httpGet: { path: /health/ready, port: 9000 }
+            httpGet: { path: /health/ready, port: 9000, scheme: HTTPS }
             periodSeconds: 5
           livenessProbe:
-            httpGet: { path: /health/live, port: 9000 }
+            httpGet: { path: /health/live, port: 9000, scheme: HTTPS }
             periodSeconds: 10
           securityContext: {{- include "f2.containerSecurity" . | nindent 12 }}
           resources:
@@ -87,10 +93,12 @@ spec:
             limits: { memory: 1Gi }
           volumeMounts:
             - { name: database-certificate, mountPath: /certificates, readOnly: true }
+            - { name: server-certificate, mountPath: /server-certificate, readOnly: true }
             - { name: temporary, mountPath: /tmp }
             - { name: temporary, mountPath: /opt/keycloak/data/tmp, subPath: keycloak }
       volumes:
         - {{- include "f2.databaseCertificate" (dict "role" "keycloak" "group" 1000) | nindent 10 }}
+        - {{- include "f2.serverCertificate" (dict "context" . "part" "keycloak" "group" 1000) | nindent 10 }}
         - name: temporary
           emptyDir: {}
 {{- end }}

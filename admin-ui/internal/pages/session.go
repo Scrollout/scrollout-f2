@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
 )
 
@@ -44,7 +44,7 @@ func (p *Pages) writeTime(v visit) {
 	}
 }
 
-// failTime sends only a status, because the page has all texts already.
+// failTime sends plain text. The script uses only the status, because the page has all texts already.
 func (p *Pages) failTime(v visit, err error) {
 	switch {
 	case session.IDOf(v.r) == "":
@@ -53,6 +53,6 @@ func (p *Pages) failTime(v visit, err error) {
 		p.toLogin(v, "session ended", "")
 	default:
 		p.logger.WarnContext(v.r.Context(), "no time for the session", slog.Any("error", err))
-		v.w.WriteHeader(http.StatusServiceUnavailable)
+		http.Error(v.w, p.texts[textKey("unavailable.text")], http.StatusServiceUnavailable)
 	}
 }

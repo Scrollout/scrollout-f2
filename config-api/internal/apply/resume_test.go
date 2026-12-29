@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-shared/expect"
+	"github.com/Scrollout/scrollout-f2-shared/postgrestest"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/apply"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
@@ -24,13 +26,13 @@ import (
 func TestRunContinuesAfterASilentConnection(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
-	proxy := storetest.NewProxy(t, s.database)
+	proxy := postgrestest.NewProxy(t, s.database.Database)
 	var newest atomic.Int64
 	uses := statesFunc(func() ([]apply.State, error) {
 		return []apply.State{{Current: domain.RevisionNumber(newest.Load())}}, nil
 	})
 	log := &logged{}
-	worker := apply.NewWorker(slog.New(slog.NewTextHandler(log, nil)), s.database.OpenThrough(t, storetest.Worker, proxy.Address), uses)
+	worker := expect.Must(apply.NewWorker(slog.New(slog.NewTextHandler(log, nil)), s.database.OpenThrough(t, storetest.Worker, proxy.Address), uses))
 	ctx, stop := context.WithCancel(t.Context())
 	var group sync.WaitGroup
 	group.Go(func() { _ = worker.Run(ctx) })
@@ -63,12 +65,12 @@ func TestAChangeIsFastAfterPostgreSQLReturns(t *testing.T) {
 		_ = t.Run("worker", func(t *testing.T) {
 			t.Parallel()
 			s := newSystem(t)
-			proxy := storetest.NewProxy(t, s.database)
+			proxy := postgrestest.NewProxy(t, s.database.Database)
 			var newest atomic.Int64
 			uses := statesFunc(func() ([]apply.State, error) {
 				return []apply.State{{Current: domain.RevisionNumber(newest.Load())}}, nil
 			})
-			worker := apply.NewWorker(slog.New(slog.DiscardHandler), s.database.OpenThrough(t, storetest.Worker, proxy.Address), uses)
+			worker := expect.Must(apply.NewWorker(slog.New(slog.DiscardHandler), s.database.OpenThrough(t, storetest.Worker, proxy.Address), uses))
 			ctx, stop := context.WithCancel(t.Context())
 			var group sync.WaitGroup
 			group.Go(func() { _ = worker.Run(ctx) })
@@ -128,7 +130,7 @@ func newLine(t *testing.T, server string, messages int, deliver bool) *line {
 	t.Helper()
 	var config net.ListenConfig
 	listener, err := config.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	noError(t, err)
+	expect.NoError(t, err)
 	l := &line{listener: listener, server: server, deliver: deliver, left: messages}
 	t.Cleanup(l.cut)
 	go l.accept(t.Context())
@@ -218,7 +220,7 @@ func (m mailServer) States(ctx context.Context) ([]apply.State, error) {
 
 func (s *system) newWorker(t *testing.T, servers apply.MailServers) *apply.Worker {
 	t.Helper()
-	return apply.NewWorker(slog.New(slog.DiscardHandler), s.database.Open(t, storetest.Worker), servers)
+	return expect.Must(apply.NewWorker(slog.New(slog.DiscardHandler), s.database.Open(t, storetest.Worker), servers))
 }
 
 // crash lets a worker work until its connection breaks, or until it has done all rounds. It reports if the connection broke.
@@ -227,7 +229,7 @@ func (s *system) crash(t *testing.T, servers apply.MailServers, messages int, de
 	l := newLine(t, s.database.Server(), messages, deliver)
 	ctx, stop := context.WithTimeout(t.Context(), 20*time.Second)
 	defer stop()
-	worker := apply.NewWorker(slog.New(slog.DiscardHandler), s.database.OpenThrough(t, storetest.Worker, l.listener.Addr().String()), servers)
+	worker := expect.Must(apply.NewWorker(slog.New(slog.DiscardHandler), s.database.OpenThrough(t, storetest.Worker, l.listener.Addr().String()), servers))
 	for range rounds {
 		if err := worker.Round(ctx); err != nil {
 			if !l.isBroken() {
@@ -247,7 +249,7 @@ func (s *system) changes(t *testing.T, revisions ...domain.RevisionNumber) strin
 	var all string
 	for _, revision := range revisions {
 		change, err := s.reader.Change(t.Context(), revision)
-		noError(t, err)
+		expect.NoError(t, err)
 		all += fmt.Sprintf("%+v\n", change)
 	}
 	return all
@@ -273,9 +275,13 @@ func TestACrashAtAnyStepLosesNoJobAndRepeatsNoEffect(t *testing.T) {
 				broken := true
 				for messages := 0; broken; messages++ {
 					// Each one is a test of its own, so its connections end with it.
-					_ = t.Run(fmt.Sprintf("message %d", messages), func(t *testing.T) {
+					passed := t.Run(fmt.Sprintf("message %d", messages), func(t *testing.T) {
 						broken = s.crashOnce(t, good, messages, deliver, test.refuse, test.want)
 					})
+					// After a fault, the same step would fail again without end.
+					if !passed || messages == 1000 {
+						t.Fatalf("stopped after %d messages", messages)
+					}
 					if !broken && messages < 10 {
 						t.Errorf("only %d messages", messages)
 					}
@@ -296,13 +302,13 @@ func (s *system) crashOnce(t *testing.T, good domain.RevisionNumber, messages in
 	broken := s.crash(t, servers, messages, deliver)
 	next := s.newWorker(t, servers)
 	for range rounds {
-		noError(t, next.Round(t.Context()))
+		expect.NoError(t, next.Round(t.Context()))
 	}
-	equal(t, "results", s.results(t, one, two), want)
+	expect.Equal(t, "results", s.results(t, one, two), want)
 	// Also the times: no later round writes a result again.
 	before := s.changes(t, good, one, two)
-	noError(t, next.Round(t.Context()))
-	equal(t, "records after one more round", s.changes(t, good, one, two), before)
+	expect.NoError(t, next.Round(t.Context()))
+	expect.Equal(t, "records after one more round", s.changes(t, good, one, two), before)
 	return broken
 }
 
@@ -319,7 +325,7 @@ func TestAStopDuringTheQuestionLosesNoJob(t *testing.T) {
 	if err := stopped.Run(ctx); !errors.Is(err, context.Canceled) {
 		t.Errorf("Run = %v", err)
 	}
-	equal(t, "after the stop", s.results(t, first), "waiting")
-	noError(t, s.newWorker(t, mailServer{reader: s.reader}).Round(t.Context()))
-	equal(t, "after the next start", s.results(t, first), "applied")
+	expect.Equal(t, "after the stop", s.results(t, first), "waiting")
+	expect.NoError(t, s.newWorker(t, mailServer{reader: s.reader}).Round(t.Context()))
+	expect.Equal(t, "after the next start", s.results(t, first), "applied")
 }

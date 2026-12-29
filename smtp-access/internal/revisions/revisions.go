@@ -13,7 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/platform"
+	"github.com/Scrollout/scrollout-f2-shared/assert"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
 
 const (
@@ -48,6 +49,11 @@ type Revisions struct {
 
 // Open loads the copy, so this server can work while the control plane is away.
 func Open(logger *slog.Logger, folder *Folder, source Source) (*Revisions, error) {
+	if err := errors.Join(
+		assert.Present("logger", logger), assert.Present("folder", folder), assert.Present("source", source),
+	); err != nil {
+		return nil, err
+	}
 	r := &Revisions{
 		logger: logger, folder: folder, source: source,
 		loaded: map[Number]*Revision{}, files: map[Number]bool{}, refused: map[Number]Reason{},
@@ -159,9 +165,35 @@ func (r *Revisions) Round(ctx context.Context) error {
 		r.useNewest(ctx)
 		r.incomplete = false
 	}
+	if fault := r.checkState(); fault != nil {
+		// Mail continues with the settings in memory. The next round tries again.
+		return errors.Join(err, fault)
+	}
 	// First the number, then the removal: a stop between both must not leave a number without its file.
 	saved := r.saveState(ctx)
 	return errors.Join(err, r.clean(saved))
+}
+
+// checkState tests what each complete round leaves. A fault means a mistake of the program, so nothing goes to the disk.
+func (r *Revisions) checkState() error {
+	_, isRefused := r.refused[r.active]
+	numbers := slices.Collect(maps.Keys(r.loaded))
+	return errors.Join(
+		always("the revision in use is loaded", r.active == 0 || r.loaded[r.active] != nil),
+		always("the revision in use is not refused", !isRefused),
+		always("each loaded revision has a file", !slices.ContainsFunc(numbers, func(number Number) bool { return !r.files[number] })),
+		always("each loaded revision has its own number", !slices.ContainsFunc(numbers, func(number Number) bool { return r.loaded[number].Number != number })),
+	)
+}
+
+// always gives an error if a rule of this package does not hold.
+//
+//assertions:check
+func always(rule string, holds bool) error {
+	if holds {
+		return nil
+	}
+	return fmt.Errorf("mistake of the program, broken rule: %s", rule)
 }
 
 func (r *Revisions) takeList(list List) {

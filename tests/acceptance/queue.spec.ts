@@ -81,7 +81,7 @@ async function sendSlowly(domain: string): Promise<string[]> {
 /** Messages get 250 while the next hop is down. Then the mail server stops, and each of them must arrive later. */
 async function expectNoLoss(stop: (part: "mta-in") => Promise<void>): Promise<void> {
   const domain = newDomain();
-  await api.apply(domain, faulty);
+  void await api.apply(domain, faulty);
   // So no message is delivered before the fault.
   await stopServer("next-hop-2");
   const sending = sendSlowly(domain);
@@ -106,10 +106,10 @@ test("each message with 250 arrives after a crash of the mail server (3.4, FR-04
 
 test("mail waits for a next hop that is down (3.5, FR-045, SC-006)", async () => {
   const domain = newDomain();
-  await api.apply(domain, faulty);
+  void await api.apply(domain, faulty);
   await stopServer("next-hop-2");
   const sent = await sendAccepted(domain);
-  await waitForDelay(sent.queueId);
+  void await waitForDelay(sent.queueId);
   await startServer("next-hop-2");
   await expectAfterRetry("next-hop-2", sent.id);
   await expect.poll(async () => await queuedMail(sent.queueId)).toBeUndefined();
@@ -119,7 +119,7 @@ test("mail waits for a next hop that is down (3.5, FR-045, SC-006)", async () =>
 
 test("mail waits for a next hop whose DNS name does not exist (FR-045, FR-047)", async () => {
   const domain = newDomain();
-  await api.apply(domain, { ...working, nextHop: `${randomUUID()}.f2.test:1025` });
+  void await api.apply(domain, { ...working, nextHop: `${randomUUID()}.f2.test:1025` });
   const [sent, old] = [await sendAccepted(domain), await sendAccepted(domain)];
   const reason = /Host or domain name not found/u;
   for (const mail of [sent, old]) {
@@ -135,7 +135,7 @@ test("mail waits for a next hop whose DNS name does not exist (FR-045, FR-047)",
   await expireMail(old.queueId);
   await expectBounce(old, reason);
   // The other message is still complete: it reaches a next hop that has a name.
-  await api.apply(domain, working);
+  void await api.apply(domain, working);
   // Postfix keeps its last lookup for 30 s.
   await sleep(31_000);
   await expectAfterRetry("next-hop-1", sent.id);
@@ -150,12 +150,12 @@ const dnsFaults = [
 
 async function expectToWait({ nextHop, reason, status }: (typeof dnsFaults)[number]): Promise<void> {
   const domain = newDomain();
-  await api.apply(domain, { ...working, nextHop });
+  void await api.apply(domain, { ...working, nextHop });
   const sent = await sendAccepted(domain);
   expect(await waitForDelay(sent.queueId)).toMatch(reason);
   expect(await deliveriesTo(`user@${domain}`)).toContain(`dsn=${status}, status=deferred`);
   // The message is still complete: it reaches a next hop with a correct name.
-  await api.apply(domain, working);
+  void await api.apply(domain, working);
   // Postfix keeps its last lookup for 30 s.
   await sleep(31_000);
   await expectAfterRetry("next-hop-1", sent.id);
@@ -168,11 +168,11 @@ for (const fault of dnsFaults) {
 
 test("waiting mail goes to the new next hop (3.6, FR-046, Q-46)", async () => {
   const domain = newDomain();
-  await api.apply(domain, faulty);
+  void await api.apply(domain, faulty);
   await stopServer("next-hop-2");
   const sent = [await sendAccepted(domain), await sendAccepted(domain)];
-  await Promise.all(sent.map(async (mail) => await waitForDelay(mail.queueId)));
-  await api.apply(domain, working);
+  void await Promise.all(sent.map(async (mail) => await waitForDelay(mail.queueId)));
+  void await api.apply(domain, working);
   await startServer("next-hop-2");
   // Postfix keeps its last lookup for 30 s. Without a test, the next attempt comes after 300 s at the earliest.
   await sleep(31_000);
@@ -193,10 +193,10 @@ async function deliveriesTo(address: string): Promise<string> {
 test("mail waits if its domain leaves the settings in use, and only a bounce goes to an outside server (edge case, FR-047, FR-058)", async () => {
   test.setTimeout(400_000);
   const [hosted, domain] = [newDomain(), `${randomUUID().slice(0, 13)}.outside.example`];
-  await api.apply(hosted, working);
+  void await api.apply(hosted, working);
   await keepSettingsCopy();
   // For this domain, DNS names the server "outside-mail", which offers no encryption.
-  await api.apply(domain, faulty);
+  void await api.apply(domain, faulty);
   await stopServer("next-hop-2");
   const [usual, withoutSender, toOutside, toHosted, later] = [
     await sendAccepted(domain),
@@ -206,7 +206,7 @@ test("mail waits if its domain leaves the settings in use, and only a bounce goe
     await sendAccepted(domain),
   ];
   const all = [usual, withoutSender, toOutside, toHosted, later];
-  await Promise.all(all.map(async (mail) => await waitForDelay(mail.queueId)));
+  void await Promise.all(all.map(async (mail) => await waitForDelay(mail.queueId)));
   await returnToEarlierSettings();
   const refused = await sendMail({ from: "sender@outside.example", recipients: [`user@${domain}`] });
   expect(refused.recipients, "the domain is not hosted now").toEqual([expect.stringMatching(relayDenied)]);
@@ -243,7 +243,7 @@ test("mail waits if its domain leaves the settings in use, and only a bounce goe
 
 test("a message that the next hop refuses for good goes back to its sender (FR-047)", async () => {
   const domain = newDomain();
-  await api.apply(domain, faulty);
+  void await api.apply(domain, faulty);
   await refuseRecipients("next-hop-2", true);
   const sent = await sendAccepted(domain);
   await expectBounce(sent, /\b550\b/u);
@@ -254,17 +254,17 @@ test("a message that the next hop refuses for good goes back to its sender (FR-0
 
 test("a message that waited too long goes back to its sender (FR-045, FR-047)", async () => {
   const domain = newDomain();
-  await api.apply(domain, faulty);
+  void await api.apply(domain, faulty);
   await stopServer("next-hop-2");
   const sent = await sendAccepted(domain);
-  await waitForDelay(sent.queueId);
+  void await waitForDelay(sent.queueId);
   await expireMail(sent.queueId);
   await expectBounce(sent, /\S/u);
 });
 
 test("a message without a sender address gets no bounce, only a log line (FR-047)", async () => {
   const domain = newDomain();
-  await api.apply(domain, faulty);
+  void await api.apply(domain, faulty);
   await refuseRecipients("next-hop-2", true);
   const sent = await sendAccepted(domain, "");
   const lines = async (): Promise<string[]> => (await textLines("mta-in")).filter((line) => line.includes(sent.queueId));
@@ -277,7 +277,7 @@ test("a message without a sender address gets no bounce, only a log line (FR-047
 
 test("a next hop without encryption gets no mail (FR-058)", async () => {
   const domain = newDomain();
-  await api.apply(domain, plain);
+  void await api.apply(domain, plain);
   const sent = await sendAccepted(domain);
   // In a bounce, the sentence can continue on the next line.
   const reason = /TLS\s+is\s+required,\s+but\s+was\s+not\s+offered/u;
@@ -292,9 +292,9 @@ test("a next hop without encryption gets no mail (FR-058)", async () => {
 
 // The next hop refuses the encryption here, not the message (research.md, R23, "Permanent errors").
 test("mail waits if the next hop refuses to start the encryption (FR-058, FR-045)", async () => {
-  await Promise.all([501, 502, 554].map(async (code) => {
+  void await Promise.all([501, 502, 554].map(async (code) => {
     const domain = newDomain();
-    await api.apply(domain, { nextHop: `next-hop-limited.f2.test:2${code}`, spamLevel: 5 });
+    void await api.apply(domain, { nextHop: `next-hop-limited.f2.test:2${code}`, spamLevel: 5 });
     const sent = await sendAccepted(domain);
     const reason = new RegExp(`TLS is required, but host \\S+ refused to start TLS: ${code} `, "u");
     expect(await waitForDelay(sent.queueId)).toMatch(reason);
@@ -307,10 +307,10 @@ test("mail waits if the next hop refuses to start the encryption (FR-058, FR-045
 
 test("a sender cannot switch off the encryption to a next hop (FR-058)", async () => {
   const [domain, encrypted] = [newDomain(), newDomain()];
-  await Promise.all([api.apply(domain, plain), api.apply(encrypted, working)]);
+  void await Promise.all([api.apply(domain, plain), api.apply(encrypted, working)]);
   // RFC 8689: with this header, a sender asks to send the message also without encryption.
   const [sent, control] = await Promise.all([domain, encrypted].map(async (to) => await sendAccepted(to, undefined, "TLS-Required: no\r\n")));
-  await waitForDelay(sent?.queueId ?? "");
+  void await waitForDelay(sent?.queueId ?? "");
   expect(await deliveriesTo(`user@${domain}`)).toMatch(/dsn=4\.7\.4, status=deferred .*TLS is required, but was not offered/u);
   await expectReceived("next-hop-1", control?.id ?? "");
   expect(await deliveriesTo(`user@${encrypted}`)).toMatch(/tls=encrypt.*status=sent/u);

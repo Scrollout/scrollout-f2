@@ -4,24 +4,19 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
 
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/messagesettings"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/platform"
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/policy"
+	"github.com/Scrollout/scrollout-f2/smtp-access/internal/problem"
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions"
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/socketmap"
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/tcp"
-)
-
-const (
-	policyAddress          = ":10031"
-	socketmapAddress       = ":10032"
-	messageSettingsAddress = ":8080"
-	stateAddress           = ":8081"
 )
 
 func main() {
@@ -33,35 +28,83 @@ func main() {
 	}
 }
 
+// addresses are the ports of this service.
+type addresses struct {
+	policy, socketmap, messageSettings, state, health string
+}
+
 func run(config *platform.Config, logger *slog.Logger) error {
 	source, folderName := config.Required("F2_SETTINGS_SOURCE"), config.Required("F2_SETTINGS_FOLDER")
+	ports := addresses{
+		policy: config.Port("F2_POLICY_PORT"), socketmap: config.Port("F2_SOCKETMAP_PORT"),
+		messageSettings: config.Port("F2_MESSAGE_SETTINGS_PORT"), state: config.Port("F2_STATE_PORT"), health: config.Port("F2_HEALTH_PORT"),
+	}
 	if err := config.Err(); err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 
+	client, err := revisions.NewClient(source)
+	if err != nil {
+		return fmt.Errorf("setting F2_SETTINGS_SOURCE: %w", err)
+	}
 	folder, err := revisions.OpenFolder(folderName)
 	if err != nil {
 		return err
 	}
-	settings, err := revisions.Open(logger, folder, revisions.NewClient(source))
+	return errors.Join(serve(ctx, logger, ports, folder, client), folder.Close())
+}
+
+func serve(ctx context.Context, logger *slog.Logger, ports addresses, folder *revisions.Folder, client *revisions.Client) error {
+	settings, err := revisions.Open(logger, folder, client)
 	if err != nil {
-		return errors.Join(err, folder.Close())
+		return err
 	}
-	recipients, err := tcp.Listen(ctx, logger, policyAddress, policy.New(logger, settings).Answer)
+	service, err := platform.NewService(logger, ports.health)
 	if err != nil {
-		return errors.Join(err, folder.Close())
+		return err
 	}
-	lookups, err := tcp.Listen(ctx, logger, socketmapAddress, socketmap.New(settings.Current).Answer)
+	if err = errors.Join(
+		addPostfix(ctx, logger, service, ports, settings),
+		addHandlers(logger, service, ports, settings),
+		service.Go(settings.Run),
+	); err != nil {
+		return err
+	}
+	return service.Run(ctx)
+}
+
+// addPostfix opens the two ports for Postfix.
+func addPostfix(ctx context.Context, logger *slog.Logger, service *platform.Service, ports addresses, settings *revisions.Revisions) error {
+	recipients, err := policy.New(logger, settings)
 	if err != nil {
-		return errors.Join(err, folder.Close())
+		return err
 	}
-	service := platform.NewService(logger, platform.HealthAddress)
-	service.Serve(messageSettingsAddress, messagesettings.Handler(logger, settings.Get))
-	service.Serve(stateAddress, settings.Handler(logger))
-	service.Go(recipients.Run)
-	service.Go(lookups.Run)
-	service.Go(settings.Run)
-	return errors.Join(service.Run(ctx), folder.Close())
+	maps, err := socketmap.New(settings.Current)
+	if err != nil {
+		return err
+	}
+	forRecipients, err := tcp.Listen(ctx, logger, ports.policy, recipients.Answer)
+	if err != nil {
+		return err
+	}
+	forMaps, err := tcp.Listen(ctx, logger, ports.socketmap, maps.Answer)
+	if err != nil {
+		return err
+	}
+	return errors.Join(service.Go(forRecipients.Run), service.Go(forMaps.Run))
+}
+
+// addHandlers adds the two HTTP servers.
+func addHandlers(logger *slog.Logger, service *platform.Service, ports addresses, settings *revisions.Revisions) error {
+	fail, failErr := problem.Fault(logger)
+	forRspamd, rspamdErr := messagesettings.Handler(logger, settings.Get)
+	forWorker, workerErr := settings.Handler(logger)
+	if err := errors.Join(failErr, rspamdErr, workerErr); err != nil {
+		return err
+	}
+	return errors.Join(
+		service.Serve(platform.Port{Address: ports.messageSettings, Sender: platform.ConnectionAddress, Handler: forRspamd, Fail: fail}),
+		service.Serve(platform.Port{Address: ports.state, Sender: platform.ConnectionAddress, Handler: forWorker, Fail: fail}))
 }

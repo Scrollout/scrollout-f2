@@ -19,6 +19,7 @@ import {
   startLogin,
 } from "./lib/admin-ui.ts";
 import { apiToken, authorizationUrl, fillCode, fillLogin, fillPassword } from "./lib/login.ts";
+import { openPage, reloadPage } from "./lib/pages.ts";
 import { administratorApi, type SettingsApi } from "./lib/settings-api.ts";
 import { system } from "./lib/system.ts";
 
@@ -44,29 +45,29 @@ async function check(page: Page, state: string): Promise<void> {
 async function withDomain(): Promise<{ api: SettingsApi; domain: string }> {
   const api = await administratorApi();
   const domain = newDomain();
-  await api.apply(domain, valid);
+  void await api.apply(domain, valid);
   return { api, domain };
 }
 
 test("login page of the admin UI (FR-015, FR-016, Q-16)", async ({ page }) => {
-  await page.goto(`${adminUi}/login`);
+  await openPage(page, `${adminUi}/login`);
   await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
   await check(page, "login page");
 
   // The same page after the end of a session.
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   const other = await page.context().newPage();
-  await other.goto(`${adminUi}/domains`);
+  await openPage(other, `${adminUi}/domains`);
   await logOutButton(other).click();
   await expect(logOutButton(other)).toBeHidden();
-  await page.reload();
+  await reloadPage(page);
   await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
   await check(page, "login page after the end of a session");
 });
 
 test("page that goes on to the provider (FR-015, FR-016, Q-16)", async ({ page }) => {
   // The page goes on at once. Without this header, it stays for the scan.
-  await page.route(`${adminUi}/login`, async (route) => {
+  void await page.route(`${adminUi}/login`, async (route) => {
     if (route.request().method() !== "POST") {
       await route.continue();
       return;
@@ -100,10 +101,10 @@ test("list and forms (FR-015, FR-016, Q-16)", async ({ page }) => {
   // The local system keeps the domains of each earlier run. With 1330 of them, the scans of the list take 90 seconds.
   test.setTimeout(300_000);
   const { domain } = await withDomain();
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   await expect(page.getByRole("row").filter({ hasText: domain })).toBeVisible();
   await check(page, "list of domains");
-  await page.goto(`${adminUi}/domains/new`);
+  await openPage(page, `${adminUi}/domains/new`);
   await expect(field(page, "Domain")).toBeVisible();
   await check(page, "new domain");
   await openDomain(page, domain);
@@ -113,7 +114,7 @@ test("list and forms (FR-015, FR-016, Q-16)", async ({ page }) => {
 
 test("forms with an error (FR-015, FR-016, Q-16)", async ({ page }) => {
   const { api, domain } = await withDomain();
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   await openNewDomain(page, "a..example", "http://mx.example");
   await save(page);
   await expect(field(page, "Domain")).toHaveAttribute("aria-invalid", "true");
@@ -125,7 +126,7 @@ test("forms with an error (FR-015, FR-016, Q-16)", async ({ page }) => {
   await check(page, "domain that exists");
 
   await openDomain(page, domain);
-  await api.apply(domain, { ...valid, nextHop: "next-hop-2.f2.test:1025" });
+  void await api.apply(domain, { ...valid, nextHop: "next-hop-2.f2.test:1025" });
   await save(page);
   // Contract of the admin UI, table of the answers.
   await expect(page.getByText("Another person changed this domain.").first()).toBeVisible();
@@ -134,26 +135,26 @@ test("forms with an error (FR-015, FR-016, Q-16)", async ({ page }) => {
 
 test("waiting and applied change (FR-014, FR-015, FR-016, Q-16)", async ({ page }) => {
   const domain = newDomain();
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   // The script of the page asks here for the result. Without an answer, the page stays as it is for the scan.
   const result = `${adminUi}/domains/${domain}/changes/*/result`;
   const held: Route[] = [];
-  await page.route(result, (route) => {
-    held.push(route);
+  void await page.route(result, (route) => {
+    void held.push(route);
   });
   await openNewDomain(page, domain, valid.nextHop);
   await save(page);
   await expectChangePage(page, domain);
   await check(page, "waiting");
   await page.unroute(result);
-  await page.reload();
+  await reloadPage(page);
   await expect(resultOf(page)).toContainText("applied");
   await check(page, "applied");
 });
 
 test("a screen reader announces the new result (FR-014)", async ({ page }) => {
   const domain = newDomain();
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   await openNewDomain(page, domain, valid.nextHop);
   const saved = Date.now();
   await save(page);
@@ -168,7 +169,7 @@ test("a screen reader announces the new result (FR-014)", async ({ page }) => {
 
 /** A session has one hour without activity. So the test gives the script a shorter time in the real answer. */
 async function setTimeLeft(page: Page, time: { secondsLeft: number; canExtend: boolean }): Promise<void> {
-  await page.route(`${adminUi}/session`, async (route) => {
+  void await page.route(`${adminUi}/session`, async (route) => {
     if (route.request().method() !== "GET") {
       await route.continue();
       return;
@@ -187,7 +188,7 @@ function sessionWarning(page: Page) {
 /** WCAG 2.2.1: a warning at least 20 seconds before the end, one simple action, at least ten times. */
 test("a warning comes before the session ends, and one key extends it (FR-016, SC-009)", async ({ page }) => {
   const { domain } = await withDomain();
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   // The warning comes 5 minutes before the end, so here 8 seconds after the start of the page.
   const time = { secondsLeft: 308, canExtend: true };
   await setTimeLeft(page, time);
@@ -215,12 +216,12 @@ test("a warning comes before the session ends, and one key extends it (FR-016, S
 test("each page with a session warns before its end (FR-016, SC-009)", async ({ page }) => {
   const { api, domain } = await withDomain();
   const [change] = await api.changes(domain);
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   await setTimeLeft(page, { secondsLeft: 280, canExtend: true });
   const paths = ["/domains", "/domains/new", `/domains/${domain}`, `/domains/${domain}/changes/${change?.revision ?? 0}`, "/login", "/x"];
   for (const path of paths) {
     // oxlint-disable no-await-in-loop -- one page.
-    await page.goto(`${adminUi}${path}`);
+    await openPage(page, `${adminUi}${path}`, path === "/x" ? 404 : 200);
     await expect(sessionWarning(page), path).toBeVisible();
     // Escape is the usual key to close a dialog. It extends the session too.
     await page.keyboard.press("Escape");
@@ -230,7 +231,7 @@ test("each page with a session warns before its end (FR-016, SC-009)", async ({ 
 });
 
 test("a session that no action can extend also ends with a warning, and the values stay (FR-016, SC-009)", async ({ page }) => {
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   const time = { secondsLeft: 308, canExtend: false };
   await setTimeLeft(page, time);
   const domain = newDomain();
@@ -261,7 +262,7 @@ const typed = "typed.example:2525";
 async function typeWhileAChangeWaits(page: Page): Promise<() => Promise<void>> {
   const domain = newDomain();
   const result = `${adminUi}/domains/${domain}/changes/*/result`;
-  await page.route(result, async () => {
+  void await page.route(result, async () => {
     await Promise.resolve();
   });
   await openNewDomain(page, domain, valid.nextHop);
@@ -274,22 +275,22 @@ async function typeWhileAChangeWaits(page: Page): Promise<() => Promise<void>> {
   };
 }
 
-/** The script gives up a question after 10 seconds, and asks again one second later. */
+/** The script gives up a question after 10 seconds, and asks again after a random wait of at most 2 seconds. */
 const nextQuestion = { timeout: 20_000 };
 
 test("the page of a waiting change keeps the typed values after the end of the session (FR-016, SC-009)", async ({ page }) => {
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   const answer = await typeWhileAChangeWaits(page);
   const address = page.url();
   const other = await page.context().newPage();
-  await other.goto(`${adminUi}/domains`);
+  await openPage(other, `${adminUi}/domains`);
   await logOutButton(other).click();
   await expect(logOutButton(other)).toBeHidden();
   await answer();
 
   const ended = page.getByRole("alertdialog", { name: "Your session has ended" });
   await expect(ended).toBeVisible(nextQuestion);
-  // No other question comes: the next one would be a second later.
+  // No other question comes: the next one would be at most two seconds later.
   const more = page.waitForRequest(/\/result$/u, { timeout: 3000 });
   await expect(more).rejects.toThrow(/timeout/iu);
   await page.keyboard.press("Enter");
@@ -300,7 +301,7 @@ test("the page of a waiting change keeps the typed values after the end of the s
 });
 
 test("the page of a waiting change says that the role is missing (FR-005)", async ({ page, browser }) => {
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   const answer = await typeWhileAChangeWaits(page);
   // The session of a person without the role takes the place of the first one.
   const without = await browser.newContext();
@@ -328,7 +329,7 @@ const callback = "http://127.0.0.1:1/callback";
 
 test("login pages of the provider: password, set-up of the code, consent (FR-016, Q-16)", async ({ page }) => {
   const account = await createAccount({ administrator: true });
-  await page.goto(authorizationUrl(callback));
+  await openPage(page, authorizationUrl(callback));
   await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
   await check(page, "password");
 
@@ -350,9 +351,9 @@ test("login pages of the provider: password, set-up of the code, consent (FR-016
 test("login page of the provider: one-time code (FR-016, Q-16)", async ({ page, browser }) => {
   const account = await createAccount({ administrator: true });
   const first = await browser.newContext();
-  await apiToken(await first.newPage(), account);
+  void await apiToken(await first.newPage(), account);
   await first.close();
-  await page.goto(authorizationUrl(callback));
+  await openPage(page, authorizationUrl(callback));
   await fillPassword(page, account);
   await expect(page.getByLabel("One-time code")).toBeVisible();
   await check(page, "one-time code");
@@ -368,15 +369,16 @@ test("report only: console pages of the provider for the first administrator (1.
       { path: "/f2/users/add-user", sign: page.getByRole("heading", { name: "Create user" }) },
       { path: "/master/users", sign: page.getByRole("heading", { name: "Users" }) },
     ];
-    await page.goto(`${console}/f2/users`);
+    await openPage(page, `${console}/f2/users`);
     await fillPassword(page, account);
     for (const { path, sign } of steps) {
       // oxlint-disable no-await-in-loop -- one page.
-      await page.goto(`${console}${path}`);
+      // Only the part after "#" can change. Then the browser asks for no page, and there is no answer.
+      void await page.goto(`${console}${path}`);
       await expect(sign.first()).toBeVisible({ timeout: 20_000 });
       // An accepted deviation: the faults go into the report, and the test passes.
       const faults = await faultsOf(page);
-      testInfo.annotations.push({ type: `faults of ${path}`, description: faults.join("\n") || "none" });
+      void testInfo.annotations.push({ type: `faults of ${path}`, description: faults.join("\n") || "none" });
       // oxlint-enable no-await-in-loop
     }
     await testInfo.attach("console-faults.json", { body: JSON.stringify(testInfo.annotations, null, 2) });

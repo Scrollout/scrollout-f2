@@ -15,13 +15,13 @@ connections:
   - { from: admin-ui-migrate, to: postgresql, ports: [5432] }
   - { from: keycloak, to: postgresql, ports: [5432] }
 
-# From a proxy to a part. The proxies are outside the mesh. Each proxy also needs Envoy Gateway and the cluster DNS.
+# From a proxy to a part. The admin proxy uses HTTPS. The proxies are outside the mesh. Each proxy also needs Envoy Gateway and the cluster DNS.
 fromProxy:
   - { proxy: mail, to: mta-in, ports: [25] }
-  - { proxy: admin, to: admin-ui, ports: [8080] }
-  - { proxy: admin, to: config-read, ports: [8080] }
-  - { proxy: admin, to: config-write, ports: [8080] }
-  - { proxy: admin, to: keycloak, ports: [8080] }
+  - { proxy: admin, to: admin-ui, ports: [8443] }
+  - { proxy: admin, to: config-read, ports: [8443] }
+  - { proxy: admin, to: config-write, ports: [8443] }
+  - { proxy: admin, to: keycloak, ports: [8443] }
 
 # To a public host name, through the admin proxy.
 toAdminProxy: [admin-ui, config-read, config-write]

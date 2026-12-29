@@ -1,0 +1,17 @@
+{
+  "name": "f2-ignored-values",
+  "private": true,
+  "type": "module",
+  "description": "Finds each call whose result nobody uses, in TypeScript, JavaScript and Lua",
+  "scripts": {
+    "types": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@ast-grep/cli": "0.51.4",
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
+  },
+  "allowScripts": {
+    "@ast-grep/cli@0.51.4": true
+  }
+}

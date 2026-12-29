@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
@@ -32,10 +33,10 @@ func newAuthority(t *testing.T) *authority {
 	a.certificate = &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test"}, IsCA: true, BasicConstraintsValid: true}
 	a.write(t, "ca", a.certificate)
 	content, err := os.ReadFile(filepath.Join(a.folder, "ca.crt"))
-	noError(t, err)
+	expect.NoError(t, err)
 	block, _ := pem.Decode(content)
 	a.certificate, err = x509.ParseCertificate(block.Bytes)
-	noError(t, err)
+	expect.NoError(t, err)
 	return a
 }
 
@@ -43,17 +44,17 @@ func newAuthority(t *testing.T) *authority {
 func (a *authority) write(t *testing.T, name string, certificate *x509.Certificate) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	noError(t, err)
+	expect.NoError(t, err)
 	if a.key == nil {
 		a.key = key
 	}
 	certificate.NotBefore, certificate.NotAfter = time.Now().Add(-time.Minute), time.Now().Add(time.Hour)
 	signed, err := x509.CreateCertificate(rand.Reader, certificate, a.certificate, key.Public(), a.key)
-	noError(t, err)
+	expect.NoError(t, err)
 	private, err := x509.MarshalPKCS8PrivateKey(key)
-	noError(t, err)
-	noError(t, os.WriteFile(filepath.Join(a.folder, name+".crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: signed}), 0o600))
-	noError(t, os.WriteFile(filepath.Join(a.folder, name+".key"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private}), 0o600))
+	expect.NoError(t, err)
+	expect.NoError(t, os.WriteFile(filepath.Join(a.folder, name+".crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: signed}), 0o600))
+	expect.NoError(t, os.WriteFile(filepath.Join(a.folder, name+".key"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private}), 0o600))
 }
 
 func (a *authority) writeClient(t *testing.T, serial int64) {
@@ -66,12 +67,12 @@ func (a *authority) startServer(t *testing.T) (port string, serials <-chan int64
 	t.Helper()
 	a.write(t, "server", &x509.Certificate{SerialNumber: big.NewInt(2), IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}})
 	pair, err := tls.LoadX509KeyPair(filepath.Join(a.folder, "server.crt"), filepath.Join(a.folder, "server.key"))
-	noError(t, err)
+	expect.NoError(t, err)
 	clients := x509.NewCertPool()
 	clients.AddCert(a.certificate)
 	config := &tls.Config{Certificates: []tls.Certificate{pair}, ClientCAs: clients, ClientAuth: tls.VerifyClientCertIfGiven, MinVersion: tls.VersionTLS13}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	noError(t, err)
+	expect.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
 	seen := make(chan int64, 100)
 	go func() {
@@ -85,7 +86,7 @@ func (a *authority) startServer(t *testing.T) (port string, serials <-chan int64
 		}
 	}()
 	_, port, err = net.SplitHostPort(listener.Addr().String())
-	noError(t, err)
+	expect.NoError(t, err)
 	return port, seen
 }
 
@@ -115,7 +116,7 @@ func TestEachConnectionUsesTheNewestCertificate(t *testing.T) {
 	file := func(name string) string { return filepath.Join(a.folder, name) }
 	settings, err := store.Open(t.Context(), "host=127.0.0.1 port="+port+" user=config-read dbname=settings sslmode=verify-full sslrootcert="+
 		file("ca.crt")+" sslcert="+file("client.crt")+" sslkey="+file("client.key"))
-	noError(t, err)
+	expect.NoError(t, err)
 	defer settings.Close()
 	for _, serial := range []int64{10, 11} {
 		a.writeClient(t, serial)
@@ -123,7 +124,7 @@ func TestEachConnectionUsesTheNewestCertificate(t *testing.T) {
 		if _, err := settings.Domains(t.Context()); !store.IsUnavailable(err) {
 			t.Errorf("Domains = %v", err)
 		}
-		equal(t, "serial number of the client certificate", <-serials, serial)
+		expect.Equal(t, "serial number of the client certificate", <-serials, serial)
 		for len(serials) > 0 {
 			<-serials
 		}

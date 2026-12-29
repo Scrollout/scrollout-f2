@@ -4,10 +4,12 @@ package policy
 import (
 	"bufio"
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions"
 )
 
@@ -35,12 +37,18 @@ type Policy struct {
 }
 
 // New prepares a policy without messages.
-func New(logger *slog.Logger, settings Settings) *Policy {
-	return &Policy{logger: logger, settings: settings, messages: newMessages(revisions.MessageTime, maxMessages)}
+func New(logger *slog.Logger, settings Settings) (*Policy, error) {
+	if err := errors.Join(assert.Present("logger", logger), assert.Present("settings", settings)); err != nil {
+		return nil, err
+	}
+	return &Policy{logger: logger, settings: settings, messages: newMessages(revisions.MessageTime, maxMessages)}, nil
 }
 
 // Answer is a tcp.Answer.
 func (p *Policy) Answer(ctx context.Context, reader *bufio.Reader) ([]byte, error) {
+	if err := assert.Present("reader", reader); err != nil {
+		return nil, err
+	}
 	asked, err := readRequest(reader)
 	if err != nil {
 		return nil, err

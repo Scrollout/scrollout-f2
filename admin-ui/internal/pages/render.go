@@ -66,7 +66,7 @@ func (p *Pages) render(w http.ResponseWriter, r *http.Request, status int, set *
 	var page bytes.Buffer
 	if err := set.ExecuteTemplate(&page, name, content); err != nil {
 		p.logger.ErrorContext(r.Context(), "make the page", slog.Any("error", err))
-		w.WriteHeader(http.StatusInternalServerError)
+		p.Fault(w, r)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

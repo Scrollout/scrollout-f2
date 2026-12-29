@@ -14,10 +14,11 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
-	"github.com/sony/gobreaker/v2"
 	"golang.org/x/sync/singleflight"
 
-	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
+	"github.com/Scrollout/scrollout-f2-shared/assert"
+	"github.com/Scrollout/scrollout-f2-shared/identity"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
@@ -60,12 +61,18 @@ type Tokens struct {
 }
 
 // NewTokens does not call the provider yet, so the service can start before it. Load does this.
-func NewTokens(rules TokenRules) *Tokens {
+func NewTokens(rules TokenRules) (*Tokens, error) {
+	if err := errors.Join(
+		assert.WebAddress("Issuer", rules.Issuer), assert.Text("Audience", rules.Audience),
+		assert.Text("RoleClaim", rules.RoleClaim), assert.Text("Role", rules.Role),
+	); err != nil {
+		return nil, err
+	}
 	seen := &answers{}
 	client := func() *http.Client {
-		return &http.Client{Transport: &providerWatch{next: newBreaker(), seen: seen}, Timeout: 5 * time.Second}
+		return &http.Client{Transport: &providerWatch{next: identity.NewTransport(), seen: seen}, Timeout: 5 * time.Second}
 	}
-	return &Tokens{rules: rules, forRequest: client(), atStart: client(), seen: seen}
+	return &Tokens{rules: rules, forRequest: client(), atStart: client(), seen: seen}, nil
 }
 
 // answers counts the calls to the provider that failed, and those with a complete answer.
@@ -89,40 +96,12 @@ func (p *providerWatch) RoundTrip(r *http.Request) (*http.Response, error) {
 	return response, err
 }
 
-// breaker stops the calls for a moment after five failures in a row. So a request does not wait for a provider that is away.
-type breaker struct {
-	circuit *gobreaker.CircuitBreaker[*http.Response]
-}
-
-var errServerFault = errors.New("fault of the server")
-
-func newBreaker() *breaker {
-	return &breaker{gobreaker.NewCircuitBreaker[*http.Response](gobreaker.Settings{
-		Name:        "identity provider",
-		Timeout:     5 * time.Second,
-		ReadyToTrip: func(counts gobreaker.Counts) bool { return counts.ConsecutiveFailures >= 5 },
-		IsExcluded:  func(err error) bool { return errors.Is(err, context.Canceled) },
-	})}
-}
-
-func (b *breaker) RoundTrip(r *http.Request) (*http.Response, error) {
-	response, err := b.circuit.Execute(func() (*http.Response, error) {
-		response, err := http.DefaultTransport.RoundTrip(platform.PassTrace(r))
-		if err == nil && response.StatusCode >= http.StatusInternalServerError {
-			err = errServerFault
-		}
-		return response, err
-	})
-	if errors.Is(err, errServerFault) {
-		// The library reads the status itself.
-		return response, nil
-	}
-	return response, err
-}
-
 // Load gets the keys at the start of the service. So a session that is already open can go on if the provider then goes away.
 // It ends only with the service, because the service stops when one of its tasks ends.
 func (t *Tokens) Load(ctx context.Context, logger *slog.Logger) error {
+	if err := assert.Present("logger", logger); err != nil {
+		return err
+	}
 	backoff := platform.Backoff{First: time.Second, Max: 5 * time.Second}
 	for isFirst := true; ctx.Err() == nil && !t.hasKeys(ctx, logger, isFirst); isFirst = false {
 		// Both results lead to the condition of the loop.

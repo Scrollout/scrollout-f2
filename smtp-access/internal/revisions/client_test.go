@@ -6,7 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/platform"
+	"github.com/Scrollout/scrollout-f2-shared/expect"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
 
 func TestClientFetchesAListOnlyIfItChanged(t *testing.T) {
@@ -30,17 +31,17 @@ func TestClientFetchesAListOnlyIfItChanged(t *testing.T) {
 	mux.HandleFunc("GET /publishedRevisions/7", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, "content") })
 	server := httptest.NewServer(mux)
 	defer server.Close()
-	client := NewClient(server.URL)
+	client := expect.Must(NewClient(server.URL))
 	ctx := platform.WithTrace(t.Context(), trace)
 	for range 2 {
 		list, err := client.List(ctx)
-		noError(t, err)
+		expect.NoError(t, err)
 		if got := fmt.Sprint(list); got != "{7 [7 8] [8]}" {
 			t.Errorf("list %s", got)
 		}
 	}
 	content, err := client.Revision(ctx, 7)
-	noError(t, err)
+	expect.NoError(t, err)
 	if string(content) != "content" || unchanged != 1 {
 		t.Errorf("content %q, %d answers without a list", content, unchanged)
 	}

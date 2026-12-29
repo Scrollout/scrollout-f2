@@ -18,23 +18,17 @@ import (
 	"github.com/getkin/kin-openapi/routers"
 	"github.com/getkin/kin-openapi/routers/gorillamux"
 
+	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions"
 )
 
-func noError(t *testing.T, err error) {
+func loadContract(t *testing.T, name string) routers.Router {
 	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func loadContract(t *testing.T) routers.Router {
-	t.Helper()
-	document, err := openapi3.NewLoader().LoadFromFile("../../../contracts/published-revisions.openapi.yaml")
-	noError(t, err)
+	document, err := openapi3.NewLoader().LoadFromFile("../../../contracts/" + name + ".openapi.yaml")
+	expect.NoError(t, err)
 	document.Servers = nil
 	router, err := gorillamux.NewRouter(document)
-	noError(t, err)
+	expect.NoError(t, err)
 	return router
 }
 
@@ -110,7 +104,7 @@ func (c *configRead) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func TestRevisionState(t *testing.T) {
 	t.Parallel()
-	router := loadContract(t)
+	router := loadContract(t, "published-revisions")
 	revision := func(number int) string {
 		return fmt.Sprintf(`{"formatVersion":1,"revision":%d,"domains":[{"domain":"a.example","nextHop":{"host":"h","port":25},"spamLevel":10}]}`, number)
 	}
@@ -122,11 +116,11 @@ func TestRevisionState(t *testing.T) {
 	server := httptest.NewServer(control)
 	defer server.Close()
 	folder, err := revisions.OpenFolder(t.TempDir())
-	noError(t, err)
-	defer func() { noError(t, folder.Close()) }()
+	expect.NoError(t, err)
+	defer func() { expect.NoError(t, folder.Close()) }()
 	logger := slog.New(slog.DiscardHandler)
-	settings, err := revisions.Open(logger, folder, revisions.NewClient(server.URL))
-	noError(t, err)
+	settings, err := revisions.Open(logger, folder, expect.Must(revisions.NewClient(server.URL)))
+	expect.NoError(t, err)
 
 	want := []string{
 		`{"refused":[],"removed":[]}`,
@@ -134,11 +128,11 @@ func TestRevisionState(t *testing.T) {
 	}
 	for i, state := range want {
 		if i > 0 {
-			noError(t, settings.Round(t.Context()))
+			expect.NoError(t, settings.Round(t.Context()))
 		}
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/revisionState", http.NoBody)
 		answer := httptest.NewRecorder()
-		settings.Handler(logger).ServeHTTP(answer, request)
+		expect.Must(settings.Handler(logger)).ServeHTTP(answer, request)
 		if call := checkCall(t, router, request); call != nil {
 			checkAnswer(t, call, answer)
 		}
@@ -148,7 +142,7 @@ func TestRevisionState(t *testing.T) {
 	}
 
 	// The second question for the list has the tag of the first answer.
-	noError(t, settings.Round(t.Context()))
+	expect.NoError(t, settings.Round(t.Context()))
 	calls := []string{
 		"/publishedRevisions  200",
 		"/publishedRevisions/1  200", "/publishedRevisions/2  200",

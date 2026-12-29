@@ -54,7 +54,7 @@ linters:
 
     depguard:
       rules:
-        # No service imports code of another one. They share only the files in contracts/.
+        # No service imports code of another one. They share the files in contracts/ and the module scrollout-f2-shared.
         config-api:
           files: ["**/config-api/**"]
           deny:
@@ -76,36 +76,30 @@ linters:
               desc: a service does not import another service
             - pkg: github.com/Scrollout/scrollout-f2/smtp-access
               desc: a service does not import another service
-        # Only the store and the migration command know the database.
+        # Only the store knows the database. The migration is in the shared module.
         database:
           files:
             - $all
             - "!**/internal/store/**"
-            - "!**/cmd/*/migrate.go"
           deny:
             - pkg: database/sql
               desc: use internal/store
             - pkg: github.com/jackc/pgx
               desc: use internal/store
             - pkg: github.com/pressly/goose
-              desc: use the migration command
+              desc: use Migrate of the shared package postgres
 
     forbidigo:
       analyze-types: true
       forbid:
-        # Only the package `queries` sends a query. tools/sqltext checks that SQL text is only in .sql files.
+        # Only the shared package postgres sends a query. The checker sqltext checks that SQL text is only in .sql files.
         - pattern: \.(Exec|ExecContext|ExecParams|ExecPrepared|Query|QueryContext|QueryRow|QueryRowContext|Prepare|PrepareContext|Queue|SendBatch)$
           pkg: ^(database/sql|github\.com/jackc/pgx/v5(/.*)?)$
           msg: write the query in internal/store/queries/*.sql
-        - pattern: \.database\.
-          msg: use execute, one or many
 
   exclusions:
     # The rules have no exception for generated code.
     generated: disable
-    rules:
-      - path: internal/store/queries/queries\.go$
-        linters: [forbidigo]
 
 formatters:
   enable: [gofmt]

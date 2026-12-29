@@ -51,7 +51,7 @@ async function useEachPart(page: Page): Promise<Readonly<Record<string, (logs: A
   const stored = await api.call("PUT", `/domains/${domain}`, { headers: { ...write.headers, "if-none-match": "*" }, body: settings });
   const change = await api.result(stored.headers.get("location") ?? "", saved);
   expect(change.result).toBe("applied");
-  await api.call("GET", `/domains/${domain}`, { headers: read.headers });
+  expect((await api.call("GET", `/domains/${domain}`, { headers: read.headers })).status).toBe(200);
   const sender = `${randomUUID()}@outside.example`;
   const message = await testMessage("clean", `user@${domain}`);
   const start = new Date().toISOString();
@@ -95,7 +95,7 @@ const postfixTime = /[A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2}/u;
 async function writeStatistics(): Promise<void> {
   const api = await administratorApi();
   const domain = `o-${randomUUID().slice(0, 13)}.example`;
-  await api.apply(domain, settings);
+  void await api.apply(domain, settings);
   const messages = await Promise.all(Array.from({ length: 40 }, async () => await testMessage("clean", `user@${domain}`)));
   const results = await sendMails(messages.map(({ text }) => ({ from: "sender@outside.example", recipients: [`user@${domain}`], message: text })));
   for (const { data } of results) { expect(data).toMatch(/^250 /u); }
@@ -109,7 +109,7 @@ async function writeStatistics(): Promise<void> {
 }
 
 test("no log line has its time in another format than RFC 3339 (FR-009)", async ({ page }) => {
-  await useEachPart(page);
+  void await useEachPart(page);
   await writeStatistics();
   await causeWrongHandshake();
   const logs = await readAllLogs();
@@ -140,7 +140,7 @@ test("a line break in a domain, a path or a sender address starts no new log ent
   const api = await administratorApi();
   const trace = newTrace();
   const domain = `o-${randomUUID().slice(0, 13)}.example`;
-  await api.apply(domain, settings);
+  void await api.apply(domain, settings);
   for (const lineBreak of lineBreaks) {
     const wrong = `a.example${lineBreak}${mark}`;
     const path = `/domains/${encodeURIComponent(wrong)}`;
@@ -148,14 +148,15 @@ test("a line break in a domain, a path or a sender address starts no new log ent
     // oxlint-disable no-await-in-loop -- one after the other gives one clear message.
     expect((await api.call("PUT", path, { headers, body: settings })).status, "a domain").toBe(422);
     expect((await api.call("PUT", `/domains/${domain}`, { headers, body: { ...settings, nextHop: wrong } })).status, "a next hop").toBe(422);
-    await request.get(`${adminUi}${path}`, { headers: trace.headers });
-    await request.get(`${adminUi}/${encodeURIComponent(wrong)}`, { headers: trace.headers });
+    // The answers to such values can be different. Only the log counts, and the checks below read it.
+    void await request.get(`${adminUi}${path}`, { headers: trace.headers });
+    void await request.get(`${adminUi}/${encodeURIComponent(wrong)}`, { headers: trace.headers });
     // The provider logs a failed login.
     expect((await logInToProvider({ name: wrong, password: randomUUID() })).ok).toBe(false);
     const message = await testMessage("clean", `user@${domain}`);
     const text = message.text.replace(/^Message-ID: </mu, () => `Message-ID: <${wrong}`);
-    await sendMail({ from: `"a${lineBreak}${mark}"@outside.example`, recipients: [`user@${domain}`], message: text });
-    await sendMail({ from: "sender@outside.example", recipients: [`user@${wrong}`, `user@${domain}`], message: text });
+    void await sendMail({ from: `"a${lineBreak}${mark}"@outside.example`, recipients: [`user@${domain}`], message: text });
+    void await sendMail({ from: "sender@outside.example", recipients: [`user@${wrong}`, `user@${domain}`], message: text });
     // oxlint-enable no-await-in-loop
   }
   await untilLogs((logs) => {
@@ -198,7 +199,8 @@ async function logInWithCode(page: Page): Promise<{ readonly code: RegExp; reado
 test("no password, token, cookie or login code is in any log (FR-009, SC-010)", async ({ page }) => {
   const trace = newTrace();
   const { code, start } = await logInWithCode(page);
-  await page.request.get(`${adminUi}/login/callback?code=${randomUUID()}&state=${randomUUID()}`, { headers: trace.headers });
+  // Only the log counts: the check below finds this request there.
+  void await page.request.get(`${adminUi}/login/callback?code=${randomUUID()}&state=${randomUUID()}`, { headers: trace.headers });
   await untilLogs((logs) => {
     expect(linesOf(logs, "envoy", "envoy-f2-admin").some((line) => line.includes(trace.id))).toBe(true);
   });

@@ -27,7 +27,7 @@ spec:
     namespace: { matchNames: [{{ .Release.Namespace }}] }
 ---
 {{ include "f2.certificatePolicyUse" (dict "context" . "policy" "f2-ca" "account" "cert-manager" "namespace" "cert-manager") }}
-{{- range $name, $title := dict "test-ca" "Scrollout F2 test CA" "database-ca" "Scrollout F2 database CA" }}
+{{- range $name, $title := dict "test-ca" "Scrollout F2 test CA" "database-ca" "Scrollout F2 database CA" "service-ca" "Scrollout F2 service CA" }}
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate
@@ -115,6 +115,25 @@ spec:
     namespace: { matchNames: [{{ $.Release.Namespace }}] }
 ---
 {{ include "f2.certificatePolicyUse" (dict "context" $ "policy" (printf "f2-%s" .) "account" . "namespace" $.Release.Namespace) }}
+{{- end }}
+{{- range list "admin-ui" "config-read" "config-write" "keycloak" }}
+---
+# The port with HTTPS for the admin proxy.
+apiVersion: policy.cert-manager.io/v1alpha1
+kind: CertificateRequestPolicy
+metadata:
+  name: f2-{{ . }}-server
+  labels: {{- $labels | nindent 4 }}
+spec:
+  allowed:
+    dnsNames: { values: [{{ include "f2.serviceName" (dict "context" $ "part" .) }}], required: true }
+    usages: [digital signature, server auth]
+  constraints: { maxDuration: 24h, {{ include "f2.certificateKeyRule" . }} }
+  selector:
+    issuerRef: { name: service-ca, kind: Issuer, group: cert-manager.io }
+    namespace: { matchNames: [{{ $.Release.Namespace }}] }
+---
+{{ include "f2.certificatePolicyUse" (dict "context" $ "policy" (printf "f2-%s-server" .) "account" . "namespace" $.Release.Namespace) }}
 {{- end }}
 ---
 # A pod asks for its own certificate. It cannot read or approve one.

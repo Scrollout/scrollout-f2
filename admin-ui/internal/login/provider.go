@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
-	"github.com/sony/gobreaker/v2"
 	"golang.org/x/oauth2"
 
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
+	"github.com/Scrollout/scrollout-f2-shared/assert"
+	"github.com/Scrollout/scrollout-f2-shared/identity"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 )
@@ -34,6 +34,17 @@ type Settings struct {
 	Address string
 }
 
+func (s Settings) check() error {
+	address, err := url.Parse(s.Address)
+	return errors.Join(
+		assert.WebAddress("Issuer", s.Issuer), assert.Text("ClientID", s.ClientID), assert.Text("ClientSecret", s.ClientSecret),
+		// OpenID Connect Core 1.0, section 3.1.2.1. Without it, no answer has an ID token.
+		assert.Parameter("Scopes", slices.Contains(s.Scopes, oidc.ScopeOpenID), "name the scope openid"),
+		assert.WebAddress("Address", s.Address),
+		// The pages have fixed paths from the root.
+		assert.Parameter("Address", err == nil && address.Path == "", "leave out the path, also a final slash"))
+}
+
 // Provider calls the identity provider.
 type Provider struct {
 	settings Settings
@@ -51,39 +62,11 @@ type endpoints struct {
 }
 
 // NewProvider does not call the provider yet, so the service can start before it.
-func NewProvider(settings Settings) *Provider {
-	return &Provider{settings: settings, client: &http.Client{Transport: newBreaker(), Timeout: providerTime}, loading: make(chan struct{}, 1)}
-}
-
-// breaker stops the calls for a moment after five failures in a row.
-type breaker struct {
-	circuit *gobreaker.CircuitBreaker[*http.Response]
-}
-
-var errServerFault = errors.New("fault of the server")
-
-func newBreaker() *breaker {
-	return &breaker{gobreaker.NewCircuitBreaker[*http.Response](gobreaker.Settings{
-		Name:        "identity provider",
-		Timeout:     5 * time.Second,
-		ReadyToTrip: func(counts gobreaker.Counts) bool { return counts.ConsecutiveFailures >= 5 },
-		IsExcluded:  func(err error) bool { return errors.Is(err, context.Canceled) },
-	})}
-}
-
-func (b *breaker) RoundTrip(r *http.Request) (*http.Response, error) {
-	response, err := b.circuit.Execute(func() (*http.Response, error) {
-		response, err := http.DefaultTransport.RoundTrip(platform.PassTrace(r))
-		if err == nil && response.StatusCode >= http.StatusInternalServerError {
-			err = errServerFault
-		}
-		return response, err
-	})
-	if errors.Is(err, errServerFault) {
-		// The libraries read the status themselves.
-		return response, nil
+func NewProvider(settings Settings) (*Provider, error) {
+	if err := settings.check(); err != nil {
+		return nil, err
 	}
-	return response, err
+	return &Provider{settings: settings, client: &http.Client{Transport: identity.NewTransport(), Timeout: providerTime}, loading: make(chan struct{}, 1)}, nil
 }
 
 // endpoints loads the addresses at the first use. The library then loads and renews the keys itself.
@@ -164,6 +147,9 @@ func (p *Provider) finish(ctx context.Context, code string, attempt store.LoginA
 
 // Refresh gets new tokens. Only a clear refusal of the provider ends the session.
 func (p *Provider) Refresh(ctx context.Context, account store.Account, old session.Tokens) (session.Tokens, error) {
+	if err := assert.Text("account", account.Subject); err != nil {
+		return session.Tokens{}, err
+	}
 	if old.Refresh == "" {
 		return session.Tokens{}, fmt.Errorf("%w: it gave no refresh token", session.ErrRefused)
 	}
@@ -234,6 +220,10 @@ func readTokens(answer *oauth2.Token) session.Tokens {
 }
 
 func readAccount(id *oidc.IDToken) (store.Account, error) {
+	// OpenID Connect Core 1.0, section 2. The library does not check this claim.
+	if id.Subject == "" {
+		return store.Account{}, errors.New("the ID token names no person: the claim sub is absent or empty")
+	}
 	var claims struct {
 		Name     string `json:"name"`
 		UserName string `json:"preferred_username"`

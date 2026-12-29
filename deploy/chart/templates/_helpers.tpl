@@ -54,6 +54,47 @@ csi:
     csi.cert-manager.io/fs-group: {{ .group | quote }}
 {{- end }}
 
+{{/*
+The volume with the certificate of a port with HTTPS behind the admin proxy.
+include "f2.serverCertificate" (dict "context" . "part" "admin-ui" "group" 65532)
+*/}}
+{{- define "f2.serverCertificate" -}}
+name: server-certificate
+csi:
+  driver: csi.cert-manager.io
+  readOnly: true
+  volumeAttributes:
+    csi.cert-manager.io/issuer-name: service-ca
+    csi.cert-manager.io/issuer-kind: Issuer
+    csi.cert-manager.io/dns-names: {{ include "f2.serviceName" . }}
+    csi.cert-manager.io/duration: 24h
+    csi.cert-manager.io/key-usages: digital signature,server auth
+    csi.cert-manager.io/key-algorithm: ECDSA
+    csi.cert-manager.io/key-size: "384"
+    csi.cert-manager.io/key-encoding: PKCS8
+    csi.cert-manager.io/fs-group: {{ .group | quote }}
+{{- end }}
+
+{{/* The name in this certificate: include "f2.serviceName" (dict "context" . "part" "admin-ui") */}}
+{{- define "f2.serviceName" -}}
+{{ .part }}.{{ .context.Release.Namespace }}.svc
+{{- end }}
+
+{{/* The admin proxy speaks HTTPS with this part, and checks the name in its certificate: include "f2.proxyTls" (dict "context" . "part" "admin-ui") */}}
+{{- define "f2.proxyTls" -}}
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  name: {{ .part }}
+  labels: {{- include "f2.labels" .context | nindent 4 }}
+spec:
+  targetRefs: [{ group: "", kind: Service, name: {{ .part }} }]
+  validation:
+    hostname: {{ include "f2.serviceName" . }}
+    # Envoy Gateway reads only the certificate of the CA from this Secret.
+    caCertificateRefs: [{ group: "", kind: Secret, name: service-ca }]
+{{- end }}
+
 {{/* The key that each certificate of F2 has: ECDSA with P-384. A CertificateRequestPolicy with this rule refuses each other key. */}}
 {{- define "f2.certificateKeyRule" -}}
 privateKey: { algorithm: ECDSA, minSize: 384, maxSize: 384 }
@@ -194,6 +235,7 @@ subjects: [{ kind: ServiceAccount, name: {{ .account }}, namespace: {{ .namespac
 - { name: PGDATABASE, value: {{ .database }} }
 - { name: PGUSER, value: {{ .role }} }
 - { name: PGSSLMODE, value: verify-full }
+- { name: PGSSLNEGOTIATION, value: direct }
 - { name: PGSSLROOTCERT, value: /certificates/ca.crt }
 - { name: PGSSLCERT, value: /certificates/tls.crt }
 - { name: PGSSLKEY, value: /certificates/tls.key }

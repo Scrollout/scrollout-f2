@@ -19,6 +19,8 @@ import (
 	"github.com/getkin/kin-openapi/openapi3filter"
 	"github.com/getkin/kin-openapi/routers"
 	"github.com/getkin/kin-openapi/routers/gorillamux"
+
+	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
 
 // These tests check each call of the admin UI against the published contract (FR-017).
@@ -175,7 +177,7 @@ func problem(status int, kind, more string) answer {
 
 func TestGetCurrentUser(t *testing.T) {
 	server, address := newServer(t, found(`{"name":"Test","roles":["Administrator"]}`))
-	user, err := New(address).GetCurrentUser(t.Context(), token)
+	user, err := expect.Must(New(address)).GetCurrentUser(t.Context(), token)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +190,7 @@ func TestGetCurrentUser(t *testing.T) {
 func TestListDomains(t *testing.T) {
 	server, address := newServer(t, found(`{"domains":[{"domain":"a.example","nextHop":"mail.a.example:2525",`+
 		`"spamLevel":10,"lastChange":{"revision":1766757600000000,"result":"failed"}}]}`))
-	domains, err := New(address).ListDomains(t.Context(), token)
+	domains, err := expect.Must(New(address)).ListDomains(t.Context(), token)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +209,7 @@ func TestListDomains(t *testing.T) {
 
 func TestGetDomain(t *testing.T) {
 	server, address := newServer(t, found(`{"domain":"a.example","nextHop":"mail.a.example:2525","spamLevel":10}`))
-	got, err := New(address).GetDomain(t.Context(), token, domain)
+	got, err := expect.Must(New(address)).GetDomain(t.Context(), token, domain)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +225,7 @@ func TestGetDomain(t *testing.T) {
 
 func TestGetChange(t *testing.T) {
 	server, address := newServer(t, found(changeJSON))
-	got, err := New(address).GetChange(t.Context(), token, revision)
+	got, err := expect.Must(New(address)).GetChange(t.Context(), token, revision)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +244,7 @@ func TestGetChange(t *testing.T) {
 func TestLastChange(t *testing.T) {
 	for body, want := range map[string]Result{`{"changes":[` + changeJSON + `]}`: Failed, `{"changes":[]}`: ""} {
 		server, address := newServer(t, found(body))
-		got, err := New(address).LastChange(t.Context(), token, "a.example")
+		got, err := expect.Must(New(address)).LastChange(t.Context(), token, "a.example")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -258,7 +260,7 @@ func TestLastChange(t *testing.T) {
 // The contract permits at most 100 changes at once. The server refuses a call for more.
 func TestNewestChanges(t *testing.T) {
 	server, address := newServer(t, found(`{"changes":[`+changeJSON+`,`+changeJSON+`]}`))
-	got, err := New(address).NewestChanges(t.Context(), token, "a.example")
+	got, err := expect.Must(New(address)).NewestChanges(t.Context(), token, "a.example")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +308,7 @@ func TestPutDomain(t *testing.T) {
 	for name, test := range cases {
 		_ = t.Run(name, func(t *testing.T) {
 			server, address := newServer(t, stored)
-			got, err := test.put(New(address))
+			got, err := test.put(expect.Must(New(address)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -331,7 +333,7 @@ func TestDomainStaysOnePartOfThePath(t *testing.T) {
 	const entered = "user@a.example/../b.example?x=1"
 	server, address := newServer(t, problem(http.StatusUnprocessableEntity, "invalid-values",
 		`,"errors":[{"field":"domain","code":"not-a-domain-name","detail":"Problem and solution."}]`))
-	_, err := New(address).AddDomain(t.Context(), token, entered, DomainValues{NextHop: "mail.a.example", SpamLevel: 5})
+	_, err := expect.Must(New(address)).AddDomain(t.Context(), token, entered, DomainValues{NextHop: "mail.a.example", SpamLevel: 5})
 	if err == nil {
 		t.Error("got no error for the answer 422")
 	}
@@ -347,7 +349,7 @@ func TestUnknownResultStaysText(t *testing.T) {
 	a := found(strings.Replace(changeJSON, `"result":"failed"`, `"result":"applied in part"`, 1))
 	a.notInContract = true
 	_, address := newServer(t, a)
-	got, err := New(address).GetChange(t.Context(), token, revision)
+	got, err := expect.Must(New(address)).GetChange(t.Context(), token, revision)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +399,7 @@ func TestErrors(t *testing.T) {
 		for _, a := range list {
 			_ = t.Run(fmt.Sprintf("%s %d", operation, a.status), func(t *testing.T) {
 				server, address := newServer(t, a)
-				err := calls[operation](New(address))
+				err := calls[operation](expect.Must(New(address)))
 				_ = server.onlyCall(operation)
 				var got *Problem
 				if !errors.As(err, &got) {
@@ -416,7 +418,7 @@ func TestInvalidValues(t *testing.T) {
 	server, address := newServer(t, problem(http.StatusUnprocessableEntity, "invalid-values",
 		`,"errors":[{"field":"domain","code":"not-a-domain-name","detail":"First text."},`+
 			`{"field":"nextHop","code":"port-out-of-range","detail":"Second text."}]`))
-	_, err := New(address).AddDomain(t.Context(), token, "a..example", DomainValues{NextHop: "mail.a.example:70000", SpamLevel: 5})
+	_, err := expect.Must(New(address)).AddDomain(t.Context(), token, "a..example", DomainValues{NextHop: "mail.a.example:70000", SpamLevel: 5})
 	_ = server.onlyCall("putDomain")
 	var got *Problem
 	if !errors.As(err, &got) {

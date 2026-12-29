@@ -51,8 +51,9 @@ own_images() {
 
 # Downloads one platform chart, compares its checksum, and installs it.
 install_chart() {
-  local wanted=$1 release target chart version checksum file text images=()
-  read -r release target chart version checksum < <(grep -E "^${wanted} " "${here}/platform/charts.txt")
+  local wanted=$1 row release target chart version checksum file text images=()
+  row=$(grep -E "^${wanted} " "${here}/platform/charts.txt")
+  read -r release target chart version checksum <<<"${row}"
   file="${charts}/$(basename "${chart}")-${version}.tgz"
   if [[ ! -f "${file}" ]]; then
     if [[ "${chart}" == oci://* ]]; then
@@ -99,12 +100,13 @@ install_platform() {
 
 # Creates a Secret with a random value of 256 bits, only if it does not exist: <name> <key> [<more literals>]
 create_secret() {
-  local name=$1 key=$2
+  local name=$1 key=$2 random
   shift 2
   if kubectl --namespace "${namespace}" get secret "${name}" >/dev/null 2>&1; then return; fi
-  # The value goes through a file descriptor, so no process list shows it.
-  kubectl --namespace "${namespace}" create secret generic "${name}" "$@" \
-    --from-file="${key}"=<(head -c 32 /dev/urandom | base64 | tr -d '\n') >/dev/null
+  random=$(head -c 32 /dev/urandom | base64 | tr -d '\n')
+  # "printf" is a part of the shell, and the value goes through a pipe. So no process list shows it.
+  printf '%s' "${random}" |
+    kubectl --namespace "${namespace}" create secret generic "${name}" "$@" --from-file="${key}"=/dev/stdin >/dev/null
 }
 
 create_missing_secrets() {
@@ -146,19 +148,31 @@ value() { helm --namespace "${namespace}" get values f2 --all --output json | jq
 
 # Keycloak has the account until a person deletes it. Its own tool tries to log in with it, through the API of Keycloak.
 # The password stays in the container, and no list of processes shows it: the tool reads it from its environment.
-temporary_account_exists() {
+# It sets "account" to "exists" or "absent".
+find_temporary_account() {
   local answer
-  # The variables have their values only in the container.
-  # shellcheck disable=SC2016
-  if answer=$(kubectl --namespace "${namespace}" exec deploy/keycloak -- sh -c '
+  # The variables have their values only in the container, so the shell there gets the commands as its input.
+  if answer=$(kubectl --namespace "${namespace}" exec --stdin deploy/keycloak -- \
+    env "SERVER=https://keycloak.${namespace}.svc:8443" sh 2>&1 <<'COMMANDS'
+    set -eu
+    # The tool of Keycloak reads a CA only from a file of Java. The file has no secret, so neither has its password.
+    folder=$(mktemp -d)
+    trap 'rm -rf "$folder"' EXIT
+    export KC_CLI_TRUSTSTORE_PASSWORD=not-secret
+    keytool -importcert -noprompt -alias service-ca -file /server-certificate/ca.crt \
+      -keystore "$folder/ca.p12" -storepass "$KC_CLI_TRUSTSTORE_PASSWORD" 2>&1
     export KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" KC_OPTS="-Xmx64m -XX:+UseSerialGC"
-    exec /opt/keycloak/bin/kcadm.sh get realms/master --fields realm --no-config \
-      --server http://localhost:8080 --realm master --user "$KC_BOOTSTRAP_ADMIN_USERNAME"' 2>&1); then
-    return 0
+    /opt/keycloak/bin/kcadm.sh get realms/master --fields realm --no-config \
+      --server "$SERVER" --truststore "$folder/ca.p12" --realm master --user "$KC_BOOTSTRAP_ADMIN_USERNAME"
+COMMANDS
+  ); then
+    account=exists
+  elif [[ ${answer} == *invalid_grant* ]]; then
+    account=absent
+  else
+    echo "Keycloak does not say if its temporary account exists: ${answer}" >&2
+    return 1
   fi
-  if [[ ${answer} == *invalid_grant* ]]; then return 1; fi
-  echo "Keycloak does not say if its temporary account exists: ${answer}" >&2
-  exit 1
 }
 
 # Each value has its own line, so a failure stops the installation. A text or a condition would hide it.
@@ -172,7 +186,8 @@ echo "Admin UI:      https://${admin}"
 echo "Settings API:  https://${api}"
 if [[ ${has_keycloak} == true ]]; then
   echo "Keycloak:      https://${login}/admin"
-  if temporary_account_exists; then
+  find_temporary_account
+  if [[ ${account} == exists ]]; then
     echo
     echo "WARNING: The temporary account of Keycloak exists. Create a named account, then delete the temporary one."
     echo "It logs in only at the address of Keycloak. The admin UI refuses it."

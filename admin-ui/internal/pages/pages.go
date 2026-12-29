@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"path"
 
+	"github.com/Scrollout/scrollout-f2-shared/assert"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 	adminui "github.com/Scrollout/scrollout-f2/admin-ui"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/apiclient"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/events"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/login"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 )
@@ -29,10 +31,21 @@ type Pages struct {
 	sessions  *session.Sessions
 	api       *apiclient.Client
 	templates templateSet
+	texts     texts
+	handler   http.Handler
+}
+
+func (p Parts) check() error {
+	return errors.Join(
+		assert.Present("Logger", p.Logger), assert.Present("Sessions", p.Sessions),
+		assert.Present("Login", p.Login), assert.Present("API", p.API))
 }
 
 // New reads all templates and texts, so a fault in them stops the start.
-func New(parts Parts) (http.Handler, error) {
+func New(parts Parts) (*Pages, error) {
+	if err := parts.check(); err != nil {
+		return nil, err
+	}
 	known, err := loadTexts()
 	if err != nil {
 		return nil, err
@@ -41,7 +54,7 @@ func New(parts Parts) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Pages{logger: parts.Logger, sessions: parts.Sessions, api: parts.API, templates: templates}
+	p := &Pages{logger: parts.Logger, sessions: parts.Sessions, api: parts.API, templates: templates, texts: known}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { redirect(w, r, "/domains") })
 	mux.HandleFunc("GET /login", p.loginPage)
@@ -58,7 +71,7 @@ func New(parts Parts) (http.Handler, error) {
 	mux.HandleFunc("GET /domains/{domain}/changes/{revision}/form", p.open(session.Watch, p.changedForm))
 	mux.HandleFunc("GET /session", p.sessionTime)
 	mux.HandleFunc("POST /session", p.extendSession)
-	for _, name := range []string{"tokens.css", "app.css", "result.js", "session.js"} {
+	for _, name := range []string{"tokens.css", "app.css", "result.js", "session.js", "wait.js"} {
 		mux.HandleFunc("GET /static/"+name, staticFile)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -67,7 +80,16 @@ func New(parts Parts) (http.Handler, error) {
 	refuse := func(w http.ResponseWriter, r *http.Request, account store.Account) {
 		p.showMessage(w, r, http.StatusForbidden, account.Name, textKey("wrongOrigin.title"), textKey("wrongOrigin.text"))
 	}
-	return protect(parts.Logger, p.accountOf, refuse, mux), nil
+	p.handler = protect(parts.Logger, p.accountOf, refuse, mux)
+	return p, nil
+}
+
+// ServeHTTP is for http.Handler.
+func (p *Pages) ServeHTTP(w http.ResponseWriter, r *http.Request) { p.handler.ServeHTTP(w, r) }
+
+// Fault answers after an unexpected fault. It needs no template and no store, because one of them can be the cause.
+func (p *Pages) Fault(w http.ResponseWriter, _ *http.Request) {
+	http.Error(w, p.texts[textKey("unexpected.text")], http.StatusInternalServerError)
 }
 
 // staticFile sends a file of the program. A new version of the program can change it, so the browser asks each time.
@@ -160,18 +182,18 @@ func (p *Pages) accountOf(r *http.Request) store.Account {
 	return account
 }
 
-// toLogin refuses the request. The script of a page gets no other page, because it would show it as the result.
+// toLogin refuses the request. The script of a page gets plain text and no page, because it would show a page as the result.
 func (p *Pages) toLogin(v visit, reason, address string) {
 	p.logRefusal(v, reason)
 	if v.purpose == session.Watch {
-		v.w.WriteHeader(http.StatusForbidden)
+		http.Error(v.w, p.texts[textKey("login.sessionEnded")], http.StatusForbidden)
 		return
 	}
 	redirect(v.w, v.r, address)
 }
 
 func (p *Pages) logRefusal(v visit, reason string) {
-	platform.LogEvent(v.r, p.logger, slog.LevelWarn, platform.EventRequestRefused,
+	events.LogEvent(v.r, p.logger, slog.LevelWarn, events.EventRequestRefused,
 		slog.String("reason", reason), slog.String("account", v.account.Subject))
 }
 
@@ -181,7 +203,7 @@ func (p *Pages) fail(v visit, err error) {
 	case apiclient.TypeUnauthenticated:
 		// The API does not take this token any more, so the session has no use.
 		if _, endErr := p.sessions.End(v.r.Context(), session.IDOf(v.r)); endErr == nil {
-			platform.LogEvent(v.r, p.logger, slog.LevelInfo, platform.EventSessionEnded,
+			events.LogEvent(v.r, p.logger, slog.LevelInfo, events.EventSessionEnded,
 				slog.String("reason", "token refused by the settings API"), slog.String("account", v.account.Subject))
 		}
 		p.toLogin(v, "token refused by the settings API", login.Address(login.ReasonEnded))

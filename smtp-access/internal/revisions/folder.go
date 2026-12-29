@@ -12,6 +12,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/Scrollout/scrollout-f2-shared/assert"
 )
 
 const (
@@ -43,6 +45,9 @@ type savedState struct {
 
 // OpenFolder prepares the folder. It must exist.
 func OpenFolder(name string) (*Folder, error) {
+	if err := assert.Text("name", name); err != nil {
+		return nil, err
+	}
 	root, err := os.OpenRoot(name)
 	if err != nil {
 		return nil, fmt.Errorf("open the settings folder: %w", err)
@@ -82,6 +87,12 @@ func (f *Folder) numbers() ([]Number, error) {
 func (f *Folder) readRevision(number Number) ([]byte, error) { return f.read(revisionFile(number)) }
 
 func (f *Folder) writeRevision(number Number, content []byte) error {
+	if err := errors.Join(
+		assert.Parameter("number", number > 0, "use the number of a revision"),
+		assert.Parameter("content", len(content) > 0, "use the answer of config-read"),
+	); err != nil {
+		return err
+	}
 	return f.write(revisionFile(number), content)
 }
 

@@ -5,26 +5,26 @@ const folders = ["/var/lib/f2/settings-copy", "/var/lib/f2/settings-copy/revisio
 
 /** A real disk fault: each write of `smtp-access` fails, so it refuses each new revision. */
 export async function breakSettingsDisk(): Promise<void> {
-  await runIn("node", ["chattr", "+i", ...folders]);
+  void await runIn("node", ["chattr", "+i", ...folders]);
 }
 
 /** Ends the fault. It does nothing if there is none. */
 export async function repairSettingsDisk(): Promise<void> {
-  await runIn("node", ["chattr", "-i", ...folders]);
+  void await runIn("node", ["chattr", "-i", ...folders]);
 }
 
 const [copy] = folders;
 
 /** Removes the settings copy, as on a new mail server. `smtp-access` must not run. */
 export async function removeSettingsCopy(): Promise<void> {
-  await runIn("node", ["sh", "-c", `rm -rf ${copy}/revisions ${copy}/current.json`]);
+  void await runIn("node", ["sh", "-c", `rm -rf ${copy}/revisions ${copy}/current.json`]);
 }
 
 const earlierCopy = "/var/lib/f2/earlier-settings-copy";
 
 /** Keeps the settings copy of now for `returnToEarlierSettings`. */
 export async function keepSettingsCopy(): Promise<void> {
-  await runIn("node", ["sh", "-c", `rm -rf ${earlierCopy} && cp -a ${copy} ${earlierCopy}`]);
+  void await runIn("node", ["sh", "-c", `rm -rf ${earlierCopy} && cp -a ${copy} ${earlierCopy}`]);
 }
 
 /** `smtp-access` uses the kept settings again. Without `config-read`, it gets no newer ones. */
@@ -32,14 +32,14 @@ export async function returnToEarlierSettings(): Promise<void> {
   await stopPart("config-read");
   await stopPart("smtp-access");
   await removeSettingsCopy();
-  await runIn("node", ["sh", "-c", `cp -a ${earlierCopy}/. ${copy}/ && rm -rf ${earlierCopy}`]);
+  void await runIn("node", ["sh", "-c", `cp -a ${earlierCopy}/. ${copy}/ && rm -rf ${earlierCopy}`]);
   await startPart("smtp-access");
 }
 
 /** Changes one byte in the content of each revision of the copy. `smtp-access` must not run. */
 export async function damageSettingsCopy(): Promise<void> {
   const change = 'printf "#" | dd of="$file" bs=1 seek=100 conv=notrunc 2>/dev/null';
-  await runIn("node", ["sh", "-c", `for file in ${copy}/revisions/*.json; do ${change} || exit 1; done`]);
+  void await runIn("node", ["sh", "-c", `for file in ${copy}/revisions/*.json; do ${change} || exit 1; done`]);
 }
 
 const queue = "/var/lib/f2/mail-queue";
@@ -48,7 +48,7 @@ const isMounted = `grep -q ' ${queue} ' /proc/mounts`;
 /** A real full disk: the mail queue is on a small file system with less space than one message can need. */
 export async function fillQueueDisk(): Promise<void> {
   await stopPart("mta-in");
-  await runIn("node", ["sh", "-c", `mount -t tmpfs -o size=30m,mode=755 tmpfs ${queue}`]);
+  void await runIn("node", ["sh", "-c", `mount -t tmpfs -o size=30m,mode=755 tmpfs ${queue}`]);
   await startPart("mta-in");
 }
 
@@ -57,7 +57,7 @@ export async function freeQueueDisk(): Promise<void> {
   const state = await runIn("node", ["sh", "-c", `${isMounted} && echo full || true`]);
   if (state.trim() === "full") {
     await stopPart("mta-in");
-    await runIn("node", ["umount", queue]);
+    void await runIn("node", ["umount", queue]);
     await startPart("mta-in");
   }
 }
@@ -79,13 +79,13 @@ async function patchFilter(volume: object, mount: object): Promise<void> {
     volumes: [{ name: slowCheck, ...volume }],
     containers: [{ name: "content-filter", volumeMounts: [{ mountPath: `/etc/rspamd/${rulesFile}`, ...mount }] }],
   };
-  await kubectl(["patch", "deployment/content-filter", "--patch", JSON.stringify({ spec: { template: { spec: pod } } })]);
+  void await kubectl(["patch", "deployment/content-filter", "--patch", JSON.stringify({ spec: { template: { spec: pod } } })]);
 }
 
 /** Gives the filter one more check, which never ends. */
 export async function addSlowCheck(): Promise<void> {
   await stopPart("content-filter");
-  await kubectl(["create", "configmap", slowCheck, `--from-literal=${rulesFile}=${slowRule}`]);
+  void await kubectl(["create", "configmap", slowCheck, `--from-literal=${rulesFile}=${slowRule}`]);
   await patchFilter({ configMap: { name: slowCheck } }, { name: slowCheck, subPath: rulesFile });
   await startPart("content-filter");
 }
@@ -96,7 +96,7 @@ export async function removeSlowCheck(): Promise<void> {
   if (found.trim() !== "") {
     await stopPart("content-filter");
     await patchFilter({ $patch: "delete" }, { $patch: "delete" });
-    await kubectl(["delete", "configmap", slowCheck]);
+    void await kubectl(["delete", "configmap", slowCheck]);
     await startPart("content-filter");
   }
 }
