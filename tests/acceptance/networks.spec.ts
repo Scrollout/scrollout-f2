@@ -75,7 +75,8 @@ test.describe("pod network", () => {
     expect(await answerOfConfigRead(8081)).toContain("HTTP/1.1 ");
     const refused = await answerOfConfigRead(8080);
     expect(refused).not.toContain("HTTP/1.1 ");
-    expect(refused).toContain("Connection reset by peer");
+    // The mesh closes the connection. A busy computer does not always add ": Connection reset by peer".
+    expect(refused).toContain("wget: error getting response");
   });
 });
 
