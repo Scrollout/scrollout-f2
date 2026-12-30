@@ -206,12 +206,13 @@ func (l *Login) Logout(w http.ResponseWriter, r *http.Request, show ShowLink) {
 		redirect(w, r, Address(ReasonUnavailable))
 		return
 	}
-	r = r.WithContext(platform.WithAccount(r.Context(), ended.Account.Subject))
+	ctx := platform.WithAccount(r.Context(), ended.Account.Subject)
+	r = r.WithContext(ctx)
 	session.DeleteCookie(w)
 	l.logEvent(r, slog.LevelInfo, events.EventLogout, ended.Account, "", "requested by the person")
-	target, err := l.provider.logoutAddress(r.Context(), ended.Tokens.ID)
+	target, err := l.provider.logoutAddress(ctx, ended.Tokens.ID)
 	if err != nil {
-		l.logger.WarnContext(r.Context(), "no logout at the identity provider", slog.Any("error", err))
+		l.logger.WarnContext(ctx, "no logout at the identity provider", slog.Any("error", err))
 	}
 	if target == "" {
 		redirect(w, r, Address(ReasonOnlyHere))

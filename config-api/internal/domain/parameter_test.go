@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"net/netip"
 	"slices"
 	"testing"
@@ -37,7 +38,7 @@ func TestTheGatewayNeedsCorrectValues(t *testing.T) {
 	}
 	gateway := expect.Must(NewGateway([]string{"MX.Gateway.example."}, []netip.Addr{netip.MustParseAddr("::ffff:192.0.2.10")}, networks))
 	for _, text := range []string{"mx.gateway.example", "192.0.2.10", "10.42.0.1"} {
-		if _, err := ParseNextHop(text, gateway); err != FaultIsTheGateway {
+		if _, err := ParseNextHop(text, gateway); !errors.Is(err, FaultIsTheGateway) {
 			t.Errorf("%s: %v", text, err)
 		}
 	}

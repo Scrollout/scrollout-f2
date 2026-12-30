@@ -149,7 +149,7 @@ func FuzzReadRequest(f *testing.F) {
 		if !strings.HasSuffix(used, "\n") || strings.Contains(strings.TrimSuffix(used, "\n"), "\n\n") {
 			t.Errorf("read %q", used)
 		}
-		values, _ := json.Marshal([]string{got.kind, got.state, got.instance, got.recipient, got.client})
+		values := expect.Must(json.Marshal([]string{got.kind, got.state, got.instance, got.recipient, got.client}))
 		if strings.Contains(string(values), `\n`) && !strings.Contains(used, `\n`) {
 			t.Errorf("a value has a line break: %s", values)
 		}

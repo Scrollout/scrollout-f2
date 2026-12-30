@@ -189,7 +189,8 @@ func (c *Client) call(ctx context.Context, token, method, path string, header ht
 		if err != nil {
 			return nil, err
 		}
-		return readAnswer(response)
+		got, err := readAnswer(response)
+		return got, errors.Join(err, response.Body.Close())
 	})
 	if err != nil {
 		return nil, fmt.Errorf("settings API, %s: %w", method, err)
@@ -200,8 +201,7 @@ func (c *Client) call(ctx context.Context, token, method, path string, header ht
 	return got, nil
 }
 
-func readAnswer(response *http.Response) (got *apiAnswer, err error) {
-	defer func() { err = errors.Join(err, response.Body.Close()) }()
+func readAnswer(response *http.Response) (*apiAnswer, error) {
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxAnswer+1))
 	if err != nil {
 		return nil, err

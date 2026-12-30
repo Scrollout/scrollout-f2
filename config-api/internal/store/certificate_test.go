@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -71,7 +72,7 @@ func (a *authority) startServer(t *testing.T) (port string, serials <-chan int64
 	clients := x509.NewCertPool()
 	clients.AddCert(a.certificate)
 	config := &tls.Config{Certificates: []tls.Certificate{pair}, ClientCAs: clients, ClientAuth: tls.VerifyClientCertIfGiven, MinVersion: tls.VersionTLS13}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	expect.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
 	seen := make(chan int64, 100)
@@ -81,7 +82,7 @@ func (a *authority) startServer(t *testing.T) (port string, serials <-chan int64
 			if acceptErr != nil {
 				return
 			}
-			seen <- clientSerial(connection, config)
+			seen <- clientSerial(t.Context(), connection, config)
 			_ = connection.Close()
 		}
 	}()
@@ -90,7 +91,7 @@ func (a *authority) startServer(t *testing.T) (port string, serials <-chan int64
 	return port, seen
 }
 
-func clientSerial(connection net.Conn, config *tls.Config) int64 {
+func clientSerial(ctx context.Context, connection net.Conn, config *tls.Config) int64 {
 	// The client asks for TLS with 8 bytes, and the server says yes with "S".
 	if _, err := io.ReadFull(connection, make([]byte, 8)); err != nil {
 		return -1
@@ -99,7 +100,7 @@ func clientSerial(connection net.Conn, config *tls.Config) int64 {
 		return -1
 	}
 	secured := tls.Server(connection, config)
-	if err := secured.Handshake(); err != nil {
+	if err := secured.HandshakeContext(ctx); err != nil {
 		return -1
 	}
 	if certificates := secured.ConnectionState().PeerCertificates; len(certificates) > 0 {

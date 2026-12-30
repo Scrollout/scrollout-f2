@@ -16,7 +16,7 @@ func TestWrongParametersAreRefused(t *testing.T) {
 	folder := expect.Must(OpenFolder(t.TempDir()))
 	defer func() { expect.NoError(t, folder.Close()) }()
 	opened := func(logger *slog.Logger, folder *Folder, source Source) func() error {
-		return func() error { _, err := Open(logger, folder, source); return err }
+		return func() error { _, err := Open(t.Context(), logger, folder, source); return err }
 	}
 	created := func(address string) func() error { return func() error { _, err := NewClient(address); return err } }
 	expect.RefuseAll(t, []expect.WrongCall{
@@ -31,7 +31,10 @@ func TestWrongParametersAreRefused(t *testing.T) {
 			_, err := expect.Must(NewClient("http://127.0.0.1:1")).Revision(t.Context(), 0)
 			return err
 		}},
-		{Function: "Handler", Parameter: "logger", Call: func() error { _, err := expect.Must(Open(logger, folder, newSource(1))).Handler(nil); return err }},
+		{Function: "Handler", Parameter: "logger", Call: func() error {
+			_, err := expect.Must(Open(t.Context(), logger, folder, newSource(1))).Handler(nil)
+			return err
+		}},
 	})
 	for _, number := range []Number{0, -1} {
 		if got, err := Decode(number, []byte(revision(number, 0))); err == nil {

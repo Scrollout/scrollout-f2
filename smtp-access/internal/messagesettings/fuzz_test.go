@@ -30,7 +30,9 @@ func FuzzMessageSettings(f *testing.F) {
 		if recorder.Code != http.StatusOK {
 			return
 		}
-		var asked struct{ Recipients []string }
+		var asked struct {
+			Recipients []string `json:"recipients"`
+		}
 		if err := json.Unmarshal([]byte(body), &asked); err != nil || len(asked.Recipients) == 0 {
 			t.Fatalf("%q gets settings: %v", body, err)
 		}

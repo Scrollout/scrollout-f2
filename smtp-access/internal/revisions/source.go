@@ -124,12 +124,12 @@ func (c *Client) get(ctx context.Context, path, tag string) (*answer, error) {
 		if err != nil {
 			return nil, err
 		}
-		return readAnswer(response, tag != "")
+		got, err := readAnswer(response, tag != "")
+		return got, errors.Join(err, response.Body.Close())
 	})
 }
 
-func readAnswer(response *http.Response, conditional bool) (got *answer, err error) {
-	defer func() { err = errors.Join(err, response.Body.Close()) }()
+func readAnswer(response *http.Response, conditional bool) (*answer, error) {
 	if response.StatusCode != http.StatusOK && (!conditional || response.StatusCode != http.StatusNotModified) {
 		return nil, fmt.Errorf("answer %d", response.StatusCode)
 	}

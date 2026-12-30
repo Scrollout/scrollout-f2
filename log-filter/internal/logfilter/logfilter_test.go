@@ -124,7 +124,7 @@ func FuzzWithoutTime(f *testing.F) {
 		got := logfilter.WithoutTime(line)
 		// Only the start of the line can change, so its end is the same.
 		rest := got
-		if len(got) != len(line) && len(got) >= 2 && bytes.IndexByte([]byte("IWEF"), line[0]) >= 0 {
+		if len(got) != len(line) && len(got) >= 2 && strings.IndexByte("IWEF", line[0]) >= 0 {
 			rest = got[2:]
 		}
 		if !bytes.HasSuffix(line, rest) {

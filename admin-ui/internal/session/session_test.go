@@ -97,13 +97,13 @@ func (s *system) start(t *testing.T, given session.Tokens) string {
 	return id
 }
 
-// event checks the last line of the log.
-func (s *system) event(t *testing.T, name, reason string) {
+// ended checks the last line of the log.
+func (s *system) ended(t *testing.T, reason string) {
 	t.Helper()
 	lines := strings.Split(strings.TrimSpace(s.log.String()), "\n")
 	var line map[string]any
 	expect.NoError(t, json.Unmarshal([]byte(lines[len(lines)-1]), &line))
-	expect.Equal(t, "event", line["msg"], any(name))
+	expect.Equal(t, "event", line["msg"], any("sessionEnded"))
 	expect.Equal(t, "reason", line["reason"], any(reason))
 	expect.Equal(t, "account", line["account"], any(person.Subject))
 }
@@ -185,12 +185,12 @@ func TestTimeLimits(t *testing.T) {
 	s.database.Age(t, 11*time.Minute, 11*time.Minute)
 	isError(t, "one hour without use", open(session.Use), session.ErrEnded)
 	expect.Equal(t, "account of the ended session", account, person)
-	s.event(t, "sessionEnded", "time limit")
+	s.ended(t, "time limit")
 
 	id = s.start(t, tokens("a", 48*time.Hour))
 	s.database.Age(t, 24*time.Hour+time.Second, 0)
 	isError(t, "24 hours in total", open(session.Use), session.ErrEnded)
-	s.event(t, "sessionEnded", "time limit")
+	s.ended(t, "time limit")
 	isError(t, "ended session", open(session.Use), session.ErrEnded)
 	expect.Equal(t, "account of an absent session", account, store.Account{})
 }
@@ -282,7 +282,7 @@ func TestASessionWithoutARefreshToken(t *testing.T) {
 	left("the last seconds", id, 0, false)
 	_, err := s.sessions.Open(t.Context(), id, session.Use)
 	isError(t, "after the end of the access token", err, session.ErrEnded)
-	s.event(t, "sessionEnded", "the access token has ended, and there is no refresh token")
+	s.ended(t, "the access token has ended, and there is no refresh token")
 	_, err = s.sessions.Open(t.Context(), id, session.Use)
 	isError(t, "ended session", err, session.ErrEnded)
 	expect.Equal(t, "calls of the provider", s.provider.calls.Load(), int32(0))
@@ -354,7 +354,7 @@ func TestALoginLogsTheEndOfOldSessions(t *testing.T) {
 	_ = s.start(t, tokens("a", time.Minute))
 	s.database.Age(t, 2*time.Hour, 2*time.Hour)
 	_ = s.start(t, tokens("b", time.Minute))
-	s.event(t, "sessionEnded", "time limit")
+	s.ended(t, "time limit")
 }
 
 func TestExpiredTokensAreRenewedOnce(t *testing.T) {
@@ -483,7 +483,7 @@ func TestTheProviderRefusesNewTokens(t *testing.T) {
 	id := s.start(t, tokens("a", -time.Second))
 	_, err := s.sessions.Open(t.Context(), id, session.Use)
 	isError(t, "refused", err, session.ErrEnded)
-	s.event(t, "sessionEnded", "refused by the identity provider")
+	s.ended(t, "refused by the identity provider")
 	s.provider.fault = nil
 	_, err = s.sessions.Open(t.Context(), id, session.Use)
 	isError(t, "after the refusal", err, session.ErrEnded)

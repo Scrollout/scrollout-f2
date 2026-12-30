@@ -64,7 +64,7 @@ func run(ctx context.Context, config *platform.Config, logger *slog.Logger) erro
 }
 
 func serve(ctx context.Context, logger *slog.Logger, ports addresses, folder *revisions.Folder, client *revisions.Client) error {
-	settings, err := revisions.Open(logger, folder, client)
+	settings, err := revisions.Open(ctx, logger, folder, client)
 	if err != nil {
 		return err
 	}

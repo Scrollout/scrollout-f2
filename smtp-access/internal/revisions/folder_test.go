@@ -87,7 +87,7 @@ func TestOnlyAFolderWithoutASyncIsInTheLog(t *testing.T) {
 	for stopAt, want := range map[string]int{"": 0, "sync": 1} {
 		folder, _, _ := noted(t, stopAt)
 		log := new(strings.Builder)
-		_, err := Open(slog.New(slog.NewTextHandler(log, nil)), folder, newSource(1))
+		_, err := Open(t.Context(), slog.New(slog.NewTextHandler(log, nil)), folder, newSource(1))
 		expect.NoError(t, err)
 		expect.Equal(t, "lines after a stop at "+stopAt, strings.Count(log.String(), "the settings folder is not synced"), want)
 	}

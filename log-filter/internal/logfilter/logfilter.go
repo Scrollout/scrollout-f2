@@ -43,7 +43,7 @@ func Run(program string, args []string, stdout, stderr io.Writer, signals <-chan
 		return 0, err
 	}
 	// The image names the program, and the pod gives its arguments.
-	cmd := exec.Command(program, args...) //nolint:gosec // G204: to run this program is the purpose.
+	cmd := exec.Command(program, args...) //nolint:gosec,noctx // G204: to run this program is the purpose. It ends with its signals, not with a context.
 	fromStdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return 0, fmt.Errorf("open the output of %s: %w", program, err)

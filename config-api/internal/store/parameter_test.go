@@ -16,13 +16,13 @@ func TestWrongParametersAreRefused(t *testing.T) {
 	defer settings.Close()
 	save := func(change func(*store.SaveRequest)) func() error {
 		return func() error {
-			wrong := request(t, "a.example", "h1", 5, 0)
+			wrong := request(t, "a.example", "h1", 0)
 			change(&wrong)
 			_, err := settings.Save(t.Context(), wrong)
 			return err
 		}
 	}
-	name := request(t, "a.example", "h1", 5, 0).Domain.Name
+	name := request(t, "a.example", "h1", 0).Domain.Name
 	changes := func(name domain.DomainName, before domain.RevisionNumber, size int32) func() error {
 		return func() error { _, err := settings.Changes(t.Context(), name, before, size); return err }
 	}

@@ -160,7 +160,7 @@ func (t *Tokens) load(ctx context.Context, client *http.Client) error {
 		return fmt.Errorf("read the settings of the provider: %w", err)
 	}
 	// The library keeps this context for each later load of the keys. So it is new, without the trace of this request.
-	keys := oidc.NewRemoteKeySet(oidc.ClientContext(context.Background(), client), published.Keys)
+	keys := oidc.NewRemoteKeySet(oidc.ClientContext(context.Background(), client), published.Keys) //nolint:contextcheck // See above.
 	// The library loads the keys only to check a signature. This one is always wrong.
 	unsigned := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256"}`)) + ".e30.AA"
 	before := t.seen.complete.Load()

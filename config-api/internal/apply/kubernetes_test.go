@@ -14,17 +14,18 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
 
+	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
 
 func testPod(name, address string) *corev1.Pod {
 	labels := map[string]string{"app": "smtp-access"}
-	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "f2", Labels: labels}, Status: corev1.PodStatus{PodIP: address}}
+	return &corev1.Pod{Name: name, Namespace: "f2", Labels: labels, Status: corev1.PodStatus{PodIP: address}}
 }
 
 // kubernetesWith answers with these objects, and only for the label of the set.
 func kubernetesWith(set *appsv1.StatefulSet, pods []*corev1.Pod) http.Handler {
-	list := corev1.PodList{TypeMeta: metav1.TypeMeta{Kind: "PodList", APIVersion: "v1"}}
+	list := corev1.PodList{Kind: "PodList", APIVersion: "v1"}
 	for _, pod := range pods {
 		list.Items = append(list.Items, *pod)
 	}
@@ -42,7 +43,7 @@ func kubernetesWith(set *appsv1.StatefulSet, pods []*corev1.Pod) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(answer)
+		_, _ = w.Write(expect.Must(json.Marshal(answer)))
 	})
 }
 
@@ -50,8 +51,8 @@ func TestAddressesNeedEachPodOfTheSet(t *testing.T) {
 	t.Parallel()
 	replicas := int32(2)
 	set := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{Name: "smtp-access", Namespace: "f2"},
-		Spec:       appsv1.StatefulSetSpec{Replicas: &replicas, Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "smtp-access"}}},
+		Name: "smtp-access", Namespace: "f2",
+		Spec: appsv1.StatefulSetSpec{Replicas: &replicas, Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "smtp-access"}}},
 	}
 	first := testPod("smtp-access-0", "192.0.2.1")
 	tests := map[string]struct {

@@ -22,6 +22,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 
 	"github.com/Scrollout/scrollout-f2-shared/assert"
+	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
 
 // Client ID and secret of the admin UI. The secret has characters that need an escape in HTTP Basic.
@@ -244,6 +245,5 @@ func refuse(w http.ResponseWriter, status int, code string) {
 func write(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	// The caller sees a broken answer as a fault.
-	_ = json.NewEncoder(w).Encode(body)
+	_, _ = w.Write(expect.Must(json.Marshal(body)))
 }

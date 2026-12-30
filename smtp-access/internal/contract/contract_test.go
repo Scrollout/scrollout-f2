@@ -38,7 +38,7 @@ func options() *openapi3filter.Options {
 }
 
 // checkCall checks a request with its method, its path and its headers. It gives nil if the request breaks the contract.
-func checkCall(t *testing.T, router routers.Router, request *http.Request) *openapi3filter.RequestValidationInput {
+func checkCall(ctx context.Context, t *testing.T, router routers.Router, request *http.Request) *openapi3filter.RequestValidationInput {
 	t.Helper()
 	route, parameters, err := router.FindRoute(request)
 	if err != nil {
@@ -46,16 +46,16 @@ func checkCall(t *testing.T, router routers.Router, request *http.Request) *open
 		return nil
 	}
 	call := &openapi3filter.RequestValidationInput{Request: request, PathParams: parameters, Route: route, Options: options()}
-	if err := openapi3filter.ValidateRequest(context.WithoutCancel(t.Context()), call); err != nil {
+	if err := openapi3filter.ValidateRequest(context.WithoutCancel(ctx), call); err != nil {
 		t.Errorf("%s breaks the contract: %v", route.Operation.OperationID, err)
 		return nil
 	}
 	return call
 }
 
-func checkAnswer(t *testing.T, call *openapi3filter.RequestValidationInput, answer *httptest.ResponseRecorder) {
+func checkAnswer(ctx context.Context, t *testing.T, call *openapi3filter.RequestValidationInput, answer *httptest.ResponseRecorder) {
 	t.Helper()
-	err := openapi3filter.ValidateResponse(context.WithoutCancel(t.Context()), &openapi3filter.ResponseValidationInput{
+	err := openapi3filter.ValidateResponse(context.WithoutCancel(ctx), &openapi3filter.ResponseValidationInput{
 		RequestValidationInput: call,
 		Status:                 answer.Code, Header: answer.Header(), Body: io.NopCloser(bytes.NewReader(answer.Body.Bytes())),
 		Options: options(),
@@ -78,7 +78,7 @@ type configRead struct {
 const listTag = `"1"`
 
 func (c *configRead) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	call := checkCall(c.t, c.router, r)
+	call := checkCall(r.Context(), c.t, c.router, r)
 	if call == nil {
 		w.WriteHeader(http.StatusBadRequest)
 		return
@@ -94,7 +94,7 @@ func (c *configRead) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// The content of this revision is wrong on purpose.
 	if r.URL.Path != "/publishedRevisions/4" {
-		checkAnswer(c.t, call, answer)
+		checkAnswer(r.Context(), c.t, call, answer)
 	}
 	c.calls = append(c.calls, fmt.Sprintf("%s %s %d", r.URL.Path, tag, answer.Code))
 	maps.Copy(w.Header(), answer.Header())
@@ -119,7 +119,7 @@ func TestRevisionState(t *testing.T) {
 	expect.NoError(t, err)
 	defer func() { expect.NoError(t, folder.Close()) }()
 	logger := slog.New(slog.DiscardHandler)
-	settings, err := revisions.Open(logger, folder, expect.Must(revisions.NewClient(server.URL)))
+	settings, err := revisions.Open(t.Context(), logger, folder, expect.Must(revisions.NewClient(server.URL)))
 	expect.NoError(t, err)
 
 	want := []string{
@@ -133,8 +133,8 @@ func TestRevisionState(t *testing.T) {
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/revisionState", http.NoBody)
 		answer := httptest.NewRecorder()
 		expect.Must(settings.Handler(logger)).ServeHTTP(answer, request)
-		if call := checkCall(t, router, request); call != nil {
-			checkAnswer(t, call, answer)
+		if call := checkCall(t.Context(), t, router, request); call != nil {
+			checkAnswer(t.Context(), t, call, answer)
 		}
 		if got := answer.Body.String(); got != state {
 			t.Errorf("state %s, want %s", got, state)

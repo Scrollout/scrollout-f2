@@ -62,8 +62,10 @@ func TestEachCaseOfTheContract(t *testing.T) {
 func expectProblem(t *testing.T, name string, recorder *httptest.ResponseRecorder, status int, kind string) {
 	t.Helper()
 	var body struct {
-		Type, Title, Instance string
-		Status                int
+		Type     string `json:"type"`
+		Title    string `json:"title"`
+		Instance string `json:"instance"`
+		Status   int    `json:"status"`
 	}
 	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
 		t.Errorf("%s: %v", name, err)

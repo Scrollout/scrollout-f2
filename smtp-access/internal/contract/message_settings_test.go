@@ -61,7 +61,7 @@ func TestMessageSettings(t *testing.T) {
 			if answer.Code != test.status {
 				t.Errorf("status %d, want %d", answer.Code, test.status)
 			}
-			checkAnswer(t, call, answer)
+			checkAnswer(t.Context(), t, call, answer)
 		})
 	}
 }

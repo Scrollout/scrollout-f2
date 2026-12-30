@@ -246,13 +246,13 @@ const rounds = 3
 
 func (s *system) changes(t *testing.T, revisions ...domain.RevisionNumber) string {
 	t.Helper()
-	var all string
+	var all strings.Builder
 	for _, revision := range revisions {
 		change, err := s.reader.Change(t.Context(), revision)
 		expect.NoError(t, err)
-		all += fmt.Sprintf("%+v\n", change)
+		_, _ = fmt.Fprintf(&all, "%+v\n", change)
 	}
-	return all
+	return all.String()
 }
 
 // A worker crashes at each message to PostgreSQL, once before and once after the server got it.

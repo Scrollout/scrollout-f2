@@ -2,7 +2,6 @@ package apply_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -174,7 +173,7 @@ func (a addresses) Addresses(context.Context) ([]string, error) { return a, nil 
 func TestClientNeedsEachServer(t *testing.T) {
 	t.Parallel()
 	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"current": 7, "refused": []any{}, "removed": []any{}})
+		_, _ = fmt.Fprint(w, `{"current":7,"refused":[],"removed":[]}`)
 	}))
 	defer good.Close()
 	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))

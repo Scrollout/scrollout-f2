@@ -49,7 +49,7 @@ type Revisions struct {
 }
 
 // Open loads the copy, so this server can work while the control plane is away.
-func Open(logger *slog.Logger, folder *Folder, source Source) (*Revisions, error) {
+func Open(ctx context.Context, logger *slog.Logger, folder *Folder, source Source) (*Revisions, error) {
 	if err := errors.Join(
 		assert.Present("logger", logger), assert.Present("folder", folder), assert.Present("source", source),
 	); err != nil {
@@ -60,7 +60,6 @@ func Open(logger *slog.Logger, folder *Folder, source Source) (*Revisions, error
 		loaded: map[Number]*Revision{}, files: map[Number]bool{}, refused: map[Number]Reason{},
 		marked: map[Number]bool{}, old: map[Number]time.Time{},
 	}
-	ctx := context.Background()
 	state, stateErr := folder.readState()
 	if stateErr != nil {
 		state = savedState{}

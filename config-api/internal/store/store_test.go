@@ -24,11 +24,11 @@ func newSystem(t *testing.T) system {
 	return system{database.Open(t, storetest.Reader), database.Open(t, storetest.Writer), database.Open(t, storetest.Worker)}
 }
 
-func request(t *testing.T, name, hop string, level int, expected domain.RevisionNumber) store.SaveRequest {
+func request(t *testing.T, name, hop string, expected domain.RevisionNumber) store.SaveRequest {
 	t.Helper()
 	domainName, nameErr := domain.ParseDomainName(name)
 	nextHop, hopErr := domain.ParseNextHop(hop, domain.Gateway{})
-	spamLevel, levelErr := domain.ParseSpamLevel(level)
+	spamLevel, levelErr := domain.ParseSpamLevel(5)
 	if err := errors.Join(nameErr, hopErr, levelErr); err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func (s system) list(t *testing.T) store.PublishedList {
 
 func (s system) save(t *testing.T, name, hop string, expected domain.RevisionNumber) store.Change {
 	t.Helper()
-	change, err := s.writer.Save(t.Context(), request(t, name, hop, 5, expected))
+	change, err := s.writer.Save(t.Context(), request(t, name, hop, expected))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,10 +151,10 @@ func TestSaveChecksThePrecondition(t *testing.T) {
 		request store.SaveRequest
 		want    error
 	}{
-		"add an existing domain":   {request(t, "a.example", "h2", 5, 0), store.ErrDomainExists},
-		"change an absent domain":  {request(t, "c.example", "h2", 5, first.Revision), store.ErrNotFound},
-		"change with an old tag":   {request(t, "a.example", "h2", 5, first.Revision-1), store.ErrDomainChanged},
-		"change with the last tag": {request(t, "a.example", "h2", 5, first.Revision), nil},
+		"add an existing domain":   {request(t, "a.example", "h2", 0), store.ErrDomainExists},
+		"change an absent domain":  {request(t, "c.example", "h2", first.Revision), store.ErrNotFound},
+		"change with an old tag":   {request(t, "a.example", "h2", first.Revision-1), store.ErrDomainChanged},
+		"change with the last tag": {request(t, "a.example", "h2", first.Revision), nil},
 	}
 	for name, test := range tests {
 		if _, err := s.writer.Save(t.Context(), test.request); !errors.Is(err, test.want) {
@@ -179,8 +179,8 @@ func TestParallelChangesLoseNothing(t *testing.T) {
 	added, changed := make([]error, people), make([]error, people)
 	var group sync.WaitGroup
 	for i := range people {
-		add := request(t, fmt.Sprintf("d%02d.example", i), "h1", 5, 0)
-		change := request(t, "a.example", fmt.Sprintf("h%d", i), 5, first.Revision)
+		add := request(t, fmt.Sprintf("d%02d.example", i), "h1", 0)
+		change := request(t, "a.example", fmt.Sprintf("h%d", i), first.Revision)
 		group.Go(func() { _, added[i] = s.writer.Save(t.Context(), add) })
 		group.Go(func() { _, changed[i] = s.writer.Save(t.Context(), change) })
 	}

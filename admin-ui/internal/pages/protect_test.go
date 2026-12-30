@@ -41,7 +41,7 @@ func TestOnlyTheAdminUIChangesSomething(t *testing.T) {
 				func(*http.Request) store.Account { return store.Account{Subject: "7"} },
 				func(w http.ResponseWriter, _ *http.Request, _ store.Account) { w.WriteHeader(http.StatusForbidden) },
 				http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
-			r := httptest.NewRequest(test.method, own+"/domains/new", http.NoBody)
+			r := httptest.NewRequestWithContext(t.Context(), test.method, own+"/domains/new", http.NoBody)
 			r.Header.Set("X-Forwarded-For", "192.0.2.7")
 			for key, value := range test.header {
 				r.Header.Set(key, value)

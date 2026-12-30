@@ -76,21 +76,24 @@ func TestOnlyTheFirstFailureAtTheStartIsInTheLog(t *testing.T) {
 	ended, end := context.WithCancel(t.Context())
 	end()
 	for name, test := range map[string]struct {
-		ctx              context.Context
-		hasKeys, isFirst bool
-		lines            int
+		hasEnded, hasKeys, isFirst bool
+		lines                      int
 	}{
-		"first failure":  {t.Context(), false, true, 1},
-		"second failure": {t.Context(), false, false, 0},
-		"service ends":   {ended, false, true, 0},
-		"success":        {t.Context(), true, true, 0},
+		"first failure":  {false, false, true, 1},
+		"second failure": {false, false, false, 0},
+		"service ends":   {true, false, true, 0},
+		"success":        {false, true, true, 0},
 	} {
 		tokens := expect.Must(NewTokens(TokenRules{Issuer: provider.URL, Audience: "config-api", RoleClaim: "roles", Role: "Administrator"}))
 		if test.hasKeys {
 			tokens.verifier.Store(&oidc.IDTokenVerifier{})
 		}
+		ctx := t.Context()
+		if test.hasEnded {
+			ctx = ended
+		}
 		logger, log := logInto()
-		expect.Equal(t, name+": result", tokens.hasKeys(test.ctx, logger, test.isFirst), test.hasKeys)
+		expect.Equal(t, name+": result", tokens.hasKeys(ctx, logger, test.isFirst), test.hasKeys)
 		expect.Equal(t, name+": lines in the log", strings.Count(log.String(), "\n"), test.lines)
 	}
 }

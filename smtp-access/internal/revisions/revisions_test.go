@@ -67,7 +67,7 @@ func start(t *testing.T, path string, from *source) *server {
 	folder, err := OpenFolder(path)
 	expect.NoError(t, err)
 	t.Cleanup(func() { _ = folder.Close() })
-	revisions, err := Open(slog.New(slog.DiscardHandler), folder, from)
+	revisions, err := Open(t.Context(), slog.New(slog.DiscardHandler), folder, from)
 	expect.NoError(t, err)
 	return &server{revisions, folder, path, from}
 }
@@ -473,36 +473,41 @@ func TestAStopBeforeAnyStepDoesNoHarm(t *testing.T) {
 			},
 		}
 		for name, scene := range scenes {
-			for step := 0; ; step++ {
-				from := newSource(2)
-				s := start(t, t.TempDir(), from)
-				s.round(t)
-				scene.change(from)
-				stopped := s.stopAt(step)
-				_ = s.Round(t.Context())
-				// A confirmed revision has no file, so no later start can use it.
-				for _, removed := range s.State().Removed {
-					if slices.Contains(strings.Fields(s.filesOnDisk(t)), removed.String()) {
-						t.Errorf("%s, step %d: %d is confirmed and on the disk", name, step, removed)
-					}
-				}
-				s = s.restart(t)
-				if s.Current() == nil {
-					t.Errorf("%s, step %d: no settings after the start", name, step)
-				}
-				s.round(t)
-				if got := s.State(); !reflect.DeepEqual(got, scene.want) {
-					t.Errorf("%s, step %d: %+v, want %+v", name, step, got, scene.want)
-				}
-				if !*stopped {
-					if step < 3 {
-						t.Errorf("%s: only %d steps", name, step)
-					}
-					break
-				}
+			steps := 0
+			for stopBefore(t, fmt.Sprintf("%s, step %d", name, steps), steps, scene.change, scene.want) {
+				steps++
+			}
+			if steps < 3 {
+				t.Errorf("%s: only %d steps", name, steps)
 			}
 		}
 	})
+}
+
+// stopBefore says if there was such a step.
+func stopBefore(t *testing.T, what string, step int, change func(from *source), want State) bool {
+	t.Helper()
+	from := newSource(2)
+	s := start(t, t.TempDir(), from)
+	s.round(t)
+	change(from)
+	stopped := s.stopAt(step)
+	_ = s.Round(t.Context())
+	// A confirmed revision has no file, so no later start can use it.
+	for _, removed := range s.State().Removed {
+		if slices.Contains(strings.Fields(s.filesOnDisk(t)), removed.String()) {
+			t.Errorf("%s: %d is confirmed and on the disk", what, removed)
+		}
+	}
+	s = s.restart(t)
+	if s.Current() == nil {
+		t.Errorf("%s: no settings after the start", what)
+	}
+	s.round(t)
+	if got := s.State(); !reflect.DeepEqual(got, want) {
+		t.Errorf("%s: %+v, want %+v", what, got, want)
+	}
+	return *stopped
 }
 
 // The process stops after the rename and before the sync. After its start, it uses this revision, so a power failure must not take it away.
@@ -535,7 +540,7 @@ func TestARevisionInUseAfterAStartStaysAfterAPowerFailure(t *testing.T) {
 		}
 		return nil
 	})
-	again, err := Open(slog.New(slog.DiscardHandler), folder, from)
+	again, err := Open(t.Context(), slog.New(slog.DiscardHandler), folder, from)
 	expect.NoError(t, err)
 	used := again.State().Current
 
@@ -577,7 +582,7 @@ func TestTheServerAsksSoonAfterTheControlPlaneReturns(t *testing.T) {
 			defer func() { _ = folder.Close() }()
 			client := expect.Must(NewClient("http://config-read.example"))
 			client.http.Transport = returning{newSource(1), time.Now().Add(time.Minute)}
-			s, err := Open(slog.New(slog.DiscardHandler), folder, client)
+			s, err := Open(t.Context(), slog.New(slog.DiscardHandler), folder, client)
 			expect.NoError(t, err)
 			ctx, stop := context.WithTimeout(t.Context(), time.Minute+2*time.Second+time.Millisecond)
 			defer stop()

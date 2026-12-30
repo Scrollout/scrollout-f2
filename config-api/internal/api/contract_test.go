@@ -61,7 +61,7 @@ func newProvider(t *testing.T) *provider {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(body)
+		_, _ = w.Write(expect.Must(json.Marshal(body)))
 	}
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
 		write(w, r, map[string]any{

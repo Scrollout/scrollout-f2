@@ -171,11 +171,11 @@ func (s *system) send(r *http.Request) page {
 }
 
 func (s *system) get(path string) page {
-	return s.send(httptest.NewRequest(http.MethodGet, origin+path, http.NoBody))
+	return s.send(httptest.NewRequestWithContext(context.Background(), http.MethodGet, origin+path, http.NoBody))
 }
 
 func (s *system) post(path string, values url.Values) page {
-	r := httptest.NewRequest(http.MethodPost, origin+path, strings.NewReader(values.Encode()))
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, origin+path, strings.NewReader(values.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("Origin", origin)
 	return s.send(r)
@@ -285,7 +285,7 @@ func TestARefusalNamesTheAccount(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	refuse := func() {
-		r := httptest.NewRequest(http.MethodPost, "https://admin.example/domains/new", http.NoBody)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://admin.example/domains/new", http.NoBody)
 		r.Header.Set("Origin", "https://outside.example")
 		r.Header.Set("X-Forwarded-For", "192.0.2.7")
 		if s.id != "" {
@@ -359,7 +359,7 @@ func TestOnlyABrowserThatWentAwayIsInTheLog(t *testing.T) {
 	s := newSystem(t)
 	for i, path := range []string{"/domains/new", "/session"} {
 		for want, answer := range []http.ResponseWriter{httptest.NewRecorder(), closed{httptest.NewRecorder()}} {
-			r := httptest.NewRequest(http.MethodGet, origin+path, http.NoBody)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, origin+path, http.NoBody)
 			r.AddCookie(session.NewCookie("__Host-session", s.id, 0))
 			s.handler.ServeHTTP(answer, r)
 			expect.Equal(t, path+", lines in the log", strings.Count(s.log.String(), "the browser closed the connection"), i+want)
@@ -1016,7 +1016,7 @@ func TestAPersonExtendsTheSession(t *testing.T) {
 func TestTheSessionIsNotExtended(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
-	foreign := httptest.NewRequest(http.MethodPost, origin+"/session", http.NoBody)
+	foreign := httptest.NewRequestWithContext(t.Context(), http.MethodPost, origin+"/session", http.NoBody)
 	foreign.Header.Set("Origin", "https://outside.example")
 	s.database.Age(t, 50*time.Minute, 50*time.Minute)
 	s.send(foreign).has(t, "another origin", http.StatusForbidden)
@@ -1042,7 +1042,9 @@ func TestTheAccountOnOtherPages(t *testing.T) {
 	// The page only says something, so it needs no new token and does not extend the session.
 	s.logIn(t, -time.Second)
 	s.provider.Away.Store(true)
-	foreign := func() page { return s.send(httptest.NewRequest(http.MethodPost, origin+"/domains/new", http.NoBody)) }
+	foreign := func() page {
+		return s.send(httptest.NewRequestWithContext(t.Context(), http.MethodPost, origin+"/domains/new", http.NoBody))
+	}
 	const back, noName = "Go to the list of domains", "the page does not name the account"
 	s.get("/x").has(t, "unknown address", http.StatusNotFound, "A Person", "Log out", back)
 	foreign().has(t, "wrong origin", http.StatusForbidden, "A Person", "Log out", "!"+back)
@@ -1082,6 +1084,6 @@ func TestFilesAndOtherAddresses(t *testing.T) {
 			t.Errorf("%s has no content policy", path)
 		}
 	}
-	refused := s.send(httptest.NewRequest(http.MethodPost, origin+"/logout", http.NoBody))
+	refused := s.send(httptest.NewRequestWithContext(t.Context(), http.MethodPost, origin+"/logout", http.NoBody))
 	refused.has(t, "logout from another origin", http.StatusForbidden, `<html lang="en">`)
 }

@@ -107,7 +107,7 @@ export async function expectWrong(page: Page, name: FieldName, help: string): Pr
     (element.getAttribute("aria-describedby") ?? "")
       .split(/\s+/u)
       .map((id) => document.querySelector(`[id="${CSS.escape(id)}"]`))
-      .filter((part) => part !== null && part.checkVisibility())
+      .filter((part) => part?.checkVisibility() === true)
       .map((part) => part?.textContent.trim() ?? ""),
   );
   const messages = texts.filter((text) => text !== "" && !help.includes(text));

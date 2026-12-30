@@ -22,6 +22,7 @@ import {
 import { API, type Checker, type Program, type Type, TypeFlags } from "typescript/sync";
 
 /** What a call without a result gives. */
+// oxlint-disable-next-line no-bitwise -- the compiler gives its flags in this form.
 const empty = TypeFlags.Void | TypeFlags.Undefined | TypeFlags.Never;
 
 interface Fault {
@@ -54,6 +55,7 @@ function callOf(node: Node | undefined): Node | undefined {
 
 function isEmpty(type: Type): boolean {
   const parts = type.isUnionType() ? type.getTypes() : [type];
+  // oxlint-disable-next-line no-bitwise -- the compiler gives its flags in this form.
   return parts.every((part) => (part.flags & empty) !== 0);
 }
 

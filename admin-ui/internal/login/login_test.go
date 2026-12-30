@@ -2,6 +2,7 @@ package login_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -50,7 +51,7 @@ func newSystem(t *testing.T) *system {
 }
 
 func send(handler http.HandlerFunc, method, target string, cookies ...*http.Cookie) *http.Response {
-	r := httptest.NewRequest(method, target, http.NoBody)
+	r := httptest.NewRequestWithContext(context.Background(), method, target, http.NoBody)
 	r.Header.Set("X-Forwarded-For", "192.0.2.7")
 	for _, cookie := range cookies {
 		r.AddCookie(cookie)

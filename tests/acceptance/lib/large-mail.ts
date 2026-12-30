@@ -24,7 +24,7 @@ function filled(start: string, line: string, lastLine: string): string {
 }
 
 /** "The meeting starts at ten." in windows-874, with one byte for each Thai letter. In UTF-8, each one has three bytes. */
-const thaiLine = `${"ประชุมเริ่มเวลาสิบโมง".replaceAll(/./gu, (letter) => String.fromCodePoint((letter.codePointAt(0) ?? 0) - 0x0e00 + 0xa0))}\r\n`;
+const thaiLine = `${"ประชุมเริ่มเวลาสิบโมง".replaceAll(/./gu, (letter) => String.fromCodePoint((letter.codePointAt(0) ?? 0) - 0x0E_00 + 0xA0))}\r\n`;
 
 /** Large messages with a text at their end. */
 export const largeForms: Readonly<Record<string, (recipient: string, text: string) => string>> = {
