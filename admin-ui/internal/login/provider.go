@@ -219,9 +219,12 @@ func readTokens(answer *oauth2.Token) session.Tokens {
 	}
 }
 
+// isText has the rule of the store for an account. With another rule, the login fails there, as if the database were away.
+func isText(value string) bool { return assert.Text("claim", value) == nil }
+
 func readAccount(id *oidc.IDToken) (store.Account, error) {
 	// OpenID Connect Core 1.0, section 2. The library does not check this claim.
-	if id.Subject == "" {
+	if !isText(id.Subject) {
 		return store.Account{}, errors.New("the ID token names no person: the claim sub is absent or empty")
 	}
 	var claims struct {
@@ -233,7 +236,7 @@ func readAccount(id *oidc.IDToken) (store.Account, error) {
 	}
 	name := id.Subject
 	for _, candidate := range []string{claims.UserName, claims.Name} {
-		if candidate != "" {
+		if isText(candidate) {
 			name = candidate
 		}
 	}

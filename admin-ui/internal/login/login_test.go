@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -255,14 +256,19 @@ func TestTheMethodForTheClientSecret(t *testing.T) {
 	}
 }
 
+// A name of only spaces counts as an absent one, as in the settings API.
 func TestTheNameOfAnAccount(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
-	for _, step := range []struct{ without, want string }{{"name", "person"}, {"preferred_username", "7"}} {
-		s.provider.Claim(step.without, nil)
+	for _, step := range []struct {
+		claim string
+		value any
+		want  string
+	}{{"name", " ", "person"}, {"name", nil, "person"}, {"preferred_username", " \t", "7"}, {"preferred_username", nil, "7"}} {
+		s.provider.Claim(step.claim, step.value)
 		opened, err := s.sessions.Open(t.Context(), s.logIn(t).Value, session.Use)
 		expect.NoError(t, err)
-		expect.Equal(t, "name without "+step.without, opened.Account.Name, step.want)
+		expect.Equal(t, fmt.Sprintf("name with %s = %q", step.claim, step.value), opened.Account.Name, step.want)
 	}
 }
 
@@ -302,6 +308,8 @@ func TestWrongAnswersOfALogin(t *testing.T) {
 		"no nonce":       {before: func(p *logintest.Provider) { p.Claim("nonce", nil) }, reason: login.ReasonFailed},
 		"other audience": {before: func(p *logintest.Provider) { p.Claim("aud", "other") }, reason: login.ReasonFailed},
 		"old token":      {before: func(p *logintest.Provider) { p.Claim("exp", 1) }, reason: login.ReasonFailed},
+		"no person":      {before: func(p *logintest.Provider) { p.Claim("sub", nil) }, reason: login.ReasonFailed},
+		"only spaces":    {before: func(p *logintest.Provider) { p.Claim("sub", " ") }, reason: login.ReasonFailed},
 		"no answer":      {before: func(p *logintest.Provider) { p.Away.Store(true) }, reason: login.ReasonProviderAway},
 	}
 	for name, test := range tests {
