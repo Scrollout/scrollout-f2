@@ -148,8 +148,8 @@ func TestRunContinuesAfterAFault(t *testing.T) {
 	first := s.add(t, "a.example")
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
-	calls := 0
-	worker := expect.Must(apply.NewWorker(slog.New(slog.DiscardHandler), s.database.Open(t, storetest.Worker), statesFunc(func() ([]apply.State, error) {
+	calls, log := 0, new(strings.Builder)
+	worker := expect.Must(apply.NewWorker(slog.New(slog.NewTextHandler(log, nil)), s.database.Open(t, storetest.Worker), statesFunc(func() ([]apply.State, error) {
 		calls++
 		if calls == 1 {
 			return nil, errors.New("no answer")
@@ -160,6 +160,7 @@ func TestRunContinuesAfterAFault(t *testing.T) {
 	if err := worker.Run(ctx); !errors.Is(err, context.Canceled) || calls != 2 {
 		t.Errorf("Run = %v after %d calls", err, calls)
 	}
+	expect.Equal(t, "failed rounds in the log", strings.Count(log.String(), "the round failed"), 1)
 }
 
 type statesFunc func() ([]apply.State, error)
@@ -186,5 +187,43 @@ func TestClientNeedsEachServer(t *testing.T) {
 		if states, err := expect.Must(apply.NewClient(list)).States(t.Context()); err == nil {
 			t.Errorf("%s: %v", name, slices.Clone(states))
 		}
+	}
+}
+
+func TestTheLogHasEachResultOnce(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	log := new(strings.Builder)
+	s.worker = expect.Must(apply.NewWorker(slog.New(slog.NewTextHandler(log, nil)), s.database.Open(t, storetest.Worker), s.servers))
+	first := s.add(t, "a.example")
+	s.round(t, apply.State{Current: first})
+	next := s.add(t, "b.example")
+	refused := apply.State{Current: first, Refused: refuse(next), Removed: []domain.RevisionNumber{next}}
+	// More rounds without a new revision than with one.
+	for range 4 {
+		s.round(t, refused)
+	}
+	expect.Equal(t, "results", s.results(t, first, next), "applied, failed cannotStoreRevision")
+	for text, want := range map[string]int{"revisionsPublished": 2, "changeApplied": 1, "changeFailed": 1} {
+		expect.Equal(t, text+" in the log", strings.Count(log.String(), text), want)
+	}
+}
+
+type noServer struct{ calls int }
+
+func (n *noServer) Addresses(context.Context) ([]string, error) {
+	n.calls++
+	return nil, errors.New("away")
+}
+
+func TestFiveFaultsStopTheCalls(t *testing.T) {
+	t.Parallel()
+	finder := &noServer{}
+	client := expect.Must(apply.NewClient(finder))
+	for try := range 7 {
+		if _, err := client.States(t.Context()); err == nil {
+			t.Error("no error")
+		}
+		expect.Equal(t, "calls", finder.calls, min(try+1, 5))
 	}
 }

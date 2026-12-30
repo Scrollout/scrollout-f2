@@ -171,17 +171,17 @@ func TestTheServerLeavesAndRemovesRefusedRevisions(t *testing.T) {
 	s.round(t)
 	message := s.Get(2)
 	s.source.list.Refused = []Number{2, 3}
-	s.folder.before = func(step string) error {
+	s.folder.do = steps(func(step string) error {
 		if step == "remove" {
 			return errors.New("the disk takes no change")
 		}
 		return nil
-	}
+	})
 	if err := s.Round(t.Context()); err == nil {
 		t.Error("no error without a removal")
 	}
 	s.expect(t, "the files are still there", 1, nil, nil)
-	s.folder.before = func(string) error { return nil }
+	s.folder.do = work
 	s.round(t)
 	s.expect(t, "after the removal", 1, nil, []Number{2, 3})
 	if files := s.filesOnDisk(t); files != "1" {
@@ -221,12 +221,12 @@ func TestTheNewestAppliedRevisionIsNeverRefused(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		from := newSource(2)
 		s := start(t, t.TempDir(), from)
-		s.folder.before = func(string) error { return errors.New("the disk is full") }
+		s.folder.do = steps(func(string) error { return errors.New("the disk is full") })
 		if err := s.Round(t.Context()); err == nil {
 			t.Error("no error without the newest applied revision")
 		}
 		s.expect(t, "the disk is full", 0, nil, nil)
-		s.folder.before = func(string) error { return nil }
+		s.folder.do = work
 		s.round(t)
 		s.expect(t, "the disk has space again", 2, nil, nil)
 
@@ -333,7 +333,7 @@ func TestAStartUsesANewerCompleteRevision(t *testing.T) {
 	s.round(t)
 	*from = *newSource(3)
 	writes := 0
-	s.folder.before = func(step string) error {
+	s.folder.do = steps(func(step string) error {
 		if step == "write" {
 			writes++
 		}
@@ -341,7 +341,7 @@ func TestAStartUsesANewerCompleteRevision(t *testing.T) {
 			return errStopped
 		}
 		return nil
-	}
+	})
 	_ = s.Round(t.Context())
 	from.away = errors.New("away")
 	s.damage(t, revisionFile(2))
@@ -354,23 +354,23 @@ func TestARefusedRevisionStaysUntilCurrentJSONHasTheOlderNumber(t *testing.T) {
 	s := start(t, t.TempDir(), newSource(3))
 	s.round(t)
 	s.source.list.Refused = []Number{3}
-	s.folder.before = func(step string) error {
+	s.folder.do = steps(func(step string) error {
 		if step == "write" {
 			return errors.New("the disk takes no change")
 		}
 		return nil
-	}
+	})
 	s.round(t)
 	s.expect(t, "current.json is not written", 2, nil, nil)
 	if files := s.filesOnDisk(t); files != "1 2 3" {
 		t.Errorf("files %q", files)
 	}
-	s.folder.before = func(step string) error {
+	s.folder.do = steps(func(step string) error {
 		if step == "remove" {
 			return errStopped
 		}
 		return nil
-	}
+	})
 	if err := s.Round(t.Context()); !errors.Is(err, errStopped) {
 		t.Errorf("Round = %v", err)
 	}
@@ -421,19 +421,29 @@ func TestOldRevisionsStayWhileAMessageCanUseThem(t *testing.T) {
 	})
 }
 
+// steps calls check before each step on the disk. An error stops the step.
+func steps(check func(step string) error) func(string, func() error) error {
+	return func(step string, action func() error) error {
+		if err := check(step); err != nil {
+			return err
+		}
+		return action()
+	}
+}
+
 var errStopped = errors.New("the process stopped")
 
 // stopAt lets the disk do n steps, and then none.
 func (s *server) stopAt(n int) (stopped *bool) {
 	stopped = new(bool)
-	s.folder.before = func(string) error {
+	s.folder.do = steps(func(string) error {
 		if n == 0 {
 			*stopped = true
 			return errStopped
 		}
 		n--
 		return nil
-	}
+	})
 	return stopped
 }
 
@@ -503,13 +513,13 @@ func TestARevisionInUseAfterAStartStaysAfterAPowerFailure(t *testing.T) {
 	s.round(t)
 	*from = *newSource(2)
 	stopped := false
-	s.folder.before = func(step string) error {
+	s.folder.do = steps(func(step string) error {
 		stopped = stopped || step == "sync"
 		if stopped {
 			return errStopped
 		}
 		return nil
-	}
+	})
 	_ = s.Round(t.Context())
 	if files := s.filesOnDisk(t); !stopped || files != "1 2" {
 		t.Fatalf("stopped %t, files %q", stopped, files)
@@ -519,12 +529,12 @@ func TestARevisionInUseAfterAStartStaysAfterAPowerFailure(t *testing.T) {
 	expect.NoError(t, err)
 	t.Cleanup(func() { _ = folder.Close() })
 	durable := "1"
-	folder.before = func(step string) error {
+	folder.do = steps(func(step string) error {
 		if step == "sync" {
 			durable = s.filesOnDisk(t)
 		}
 		return nil
-	}
+	})
 	again, err := Open(slog.New(slog.DiscardHandler), folder, from)
 	expect.NoError(t, err)
 	used := again.State().Current
@@ -577,4 +587,78 @@ func TestTheServerAsksSoonAfterTheControlPlaneReturns(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAMessageKeepsTheRevisionInUse(t *testing.T) {
+	t.Parallel()
+	s := start(t, t.TempDir(), newSource(3))
+	s.round(t)
+	// The next applied revision does not arrive, so the refused one stays in use.
+	s.source.list = List{NewestApplied: 4, Revisions: []Number{4}, Refused: []Number{1, 2, 3}}
+	s.source.revisionAway = errors.New("away")
+	if err := s.Round(t.Context()); err == nil {
+		t.Error("no error without the newest applied revision")
+	}
+	if s.State().Current != 3 || s.Get(3) == nil || s.Get(2) != nil {
+		t.Errorf("state %+v, revision 3 %v, revision 2 %v", s.State(), s.Get(3), s.Get(2))
+	}
+}
+
+// The revision in use stays, but one that nobody uses yet has the values of the refused one.
+func TestARevisionFromARefusedOneIsRefusedToo(t *testing.T) {
+	t.Parallel()
+	s := start(t, t.TempDir(), newSource(4))
+	s.round(t)
+	s.source.list.Refused = []Number{2}
+	s.round(t)
+	s.expect(t, "after the refusal of 2", 4, []Number{3}, []Number{2})
+}
+
+func TestTheNewestAppliedRevisionIsNeverTooOld(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := start(t, t.TempDir(), newSource(3))
+		for range 3 {
+			s.round(t)
+			expect.Equal(t, "files", s.filesOnDisk(t), "1 2 3")
+			time.Sleep(MessageTime + time.Second)
+		}
+	})
+}
+
+// Each second counts for a change, so only a second try waits.
+func TestTheFirstTryDoesNotWait(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		from := newSource(2)
+		s, began := start(t, t.TempDir(), from), time.Now()
+		s.round(t)
+		expect.Equal(t, "time for good revisions", time.Since(began), time.Duration(0))
+		from.content[3] = "x"
+		from.list.Revisions = append(from.list.Revisions, 3)
+		s.round(t)
+		if waited := time.Since(began); waited == 0 || waited > 400*time.Millisecond {
+			t.Errorf("waited %v between three tries", waited)
+		}
+	})
+}
+
+func TestOnlyARoundThatFailsIsInTheLog(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		for isAway, name := range map[bool]string{false: "good source", true: "source away"} {
+			from, log := newSource(1), new(strings.Builder)
+			if isAway {
+				from.away = errors.New("away")
+			}
+			s := start(t, t.TempDir(), from)
+			s.logger = slog.New(slog.NewTextHandler(log, nil))
+			ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+			if err := s.Run(ctx); !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("%s: Run = %v", name, err)
+			}
+			stop()
+			expect.Equal(t, name, strings.Contains(log.String(), "the round failed"), isAway)
+		}
+	})
 }

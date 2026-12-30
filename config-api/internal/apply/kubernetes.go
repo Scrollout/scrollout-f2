@@ -29,31 +29,25 @@ type Pods struct {
 	port      string
 }
 
-// NewPods uses the account of this pod.
-func NewPods(namespace, set, port string) (*Pods, error) {
-	number, portErr := strconv.ParseUint(port, 10, 16)
-	if err := errors.Join(
-		assert.Parameter("namespace", len(validation.IsDNS1123Label(namespace)) == 0, "use the name of a namespace"),
-		assert.Parameter("set", len(validation.IsDNS1123Subdomain(set)) == 0, "use the name of a StatefulSet"),
-		assert.Parameter("port", portErr == nil && number > 0, "use a port from 1 to 65535"),
-	); err != nil {
-		return nil, err
-	}
-	config, err := rest.InClusterConfig()
-	if err != nil {
-		return nil, fmt.Errorf("account of this pod: %w", err)
-	}
-	return newPods(config, namespace, set, port)
-}
-
 // roundTrip is a function that sends requests.
 type roundTrip func(*http.Request) (*http.Response, error)
 
 // RoundTrip is for http.RoundTripper.
 func (send roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return send(r) }
 
-func newPods(config *rest.Config, namespace, set, port string) (*Pods, error) {
+// NewPods asks Kubernetes with the account of this pod.
+func NewPods(account *rest.Config, namespace, set, port string) (*Pods, error) {
+	number, portErr := strconv.ParseUint(port, 10, 16)
+	if err := errors.Join(
+		assert.Present("account", account),
+		assert.Parameter("namespace", len(validation.IsDNS1123Label(namespace)) == 0, "use the name of a namespace"),
+		assert.Parameter("set", len(validation.IsDNS1123Subdomain(set)) == 0, "use the name of a StatefulSet"),
+		assert.Parameter("port", portErr == nil && number > 0, "use a port from 1 to 65535"),
+	); err != nil {
+		return nil, err
+	}
 	// Each call carries the trace of the change that caused it (W3C Trace Context).
+	config := rest.CopyConfig(account)
 	config.Wrap(func(next http.RoundTripper) http.RoundTripper {
 		return roundTrip(func(r *http.Request) (*http.Response, error) { return next.RoundTrip(platform.PassTrace(r)) })
 	})

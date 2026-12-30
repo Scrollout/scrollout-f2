@@ -234,8 +234,8 @@ func (r *Revisions) newestUsable() Number {
 	var newest Number
 	for number, revision := range r.loaded {
 		_, refused := r.refused[number]
-		if number > newest && !refused && !r.marked[number] && !r.blocked(number, revision.Base) {
-			newest = number
+		if !refused && !r.marked[number] && !r.blocked(number, revision.Base) {
+			newest = max(newest, number)
 		}
 	}
 	return newest

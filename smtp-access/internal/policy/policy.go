@@ -102,15 +102,12 @@ func (p *Policy) decideRecipient(asked request) string {
 // hasRoute finds the forms that reject_unauth_destination in Postfix refuses, e.g. user%x.example@a.example.
 // Postfix gives the address without its quotes.
 func hasRoute(address string) bool {
-	local := address[:max(0, strings.LastIndexByte(address, '@'))]
+	local, _, _ := strings.CutLast(address, "@")
 	return strings.ContainsAny(local, "%!@")
 }
 
 // domainOf gives the part after the last @ in lower case, or nothing.
 func domainOf(address string) string {
-	at := strings.LastIndexByte(address, '@')
-	if at < 0 {
-		return ""
-	}
-	return strings.ToLower(address[at+1:])
+	_, domain, _ := strings.CutLast(address, "@")
+	return strings.ToLower(domain)
 }

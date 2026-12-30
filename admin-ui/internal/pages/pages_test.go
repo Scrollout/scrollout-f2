@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -345,6 +346,25 @@ func TestATokenThatTheAPIRefusesEndsTheSession(t *testing.T) {
 	expect.Equal(t, "first page", s.get("/domains").location, "/login?reason=session-ended")
 	s.api.set("GET /users/me", http.StatusOK, `{"name":"A Person"}`)
 	expect.Equal(t, "next page", s.get("/domains").location, "/login?reason=session-ended")
+	expect.Equal(t, "ended sessions in the log", strings.Count(s.log.String(), `"msg":"sessionEnded"`), 1)
+}
+
+// closed is a browser that went away.
+type closed struct{ http.ResponseWriter }
+
+func (closed) Write([]byte) (int, error) { return 0, errors.New("closed") }
+
+func TestOnlyABrowserThatWentAwayIsInTheLog(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	for i, path := range []string{"/domains/new", "/session"} {
+		for want, answer := range []http.ResponseWriter{httptest.NewRecorder(), closed{httptest.NewRecorder()}} {
+			r := httptest.NewRequest(http.MethodGet, origin+path, http.NoBody)
+			r.AddCookie(session.NewCookie("__Host-session", s.id, 0))
+			s.handler.ServeHTTP(answer, r)
+			expect.Equal(t, path+", lines in the log", strings.Count(s.log.String(), "the browser closed the connection"), i+want)
+		}
+	}
 }
 
 func TestAPartDoesNotAnswer(t *testing.T) {
@@ -812,7 +832,9 @@ func TestChangePage(t *testing.T) {
 		expect.Equal(t, test.result+", final", strings.Contains(only.body, "data-final"), test.final)
 		expect.Equal(t, "type", only.header.Get("Content-Type"), "text/html; charset=utf-8")
 	}
-	for _, wrong := range []string{"/domains/b.example/changes/7", "/domains/a.example/changes/8", "/domains/a.example/changes/x", "/domains/a.example/changes/-7"} {
+	s.api.set("GET /changes/1", http.StatusOK, strings.Replace(fmt.Sprintf(change, "applied"), `"revision":7`, `"revision":1`, 1))
+	s.get("/domains/a.example/changes/1").has(t, "first revision", http.StatusOK, "applied")
+	for _, wrong := range []string{"/domains/a.example/changes/0", "/domains/b.example/changes/7", "/domains/a.example/changes/8", "/domains/a.example/changes/x", "/domains/a.example/changes/-7"} {
 		s.get(wrong).has(t, wrong, http.StatusNotFound, "Log out", "!applied")
 		s.get(wrong+"/form").has(t, wrong+", form for the script", http.StatusNotFound, "!mail.a.example")
 		s.get(wrong+"/result").has(t, wrong+", for the script", http.StatusNotFound, "!applied")
@@ -1021,8 +1043,9 @@ func TestTheAccountOnOtherPages(t *testing.T) {
 	s.logIn(t, -time.Second)
 	s.provider.Away.Store(true)
 	foreign := func() page { return s.send(httptest.NewRequest(http.MethodPost, origin+"/domains/new", http.NoBody)) }
-	s.get("/x").has(t, "unknown address", http.StatusNotFound, "A Person", "Log out")
-	foreign().has(t, "wrong origin", http.StatusForbidden, "A Person", "Log out")
+	const back, noName = "Go to the list of domains", "the page does not name the account"
+	s.get("/x").has(t, "unknown address", http.StatusNotFound, "A Person", "Log out", back)
+	foreign().has(t, "wrong origin", http.StatusForbidden, "A Person", "Log out", "!"+back)
 	s.database.Age(t, 50*time.Minute, 50*time.Minute)
 	s.get("/x").has(t, "after 50 minutes", http.StatusNotFound, "A Person")
 	s.database.Age(t, 11*time.Minute, 11*time.Minute)
@@ -1032,10 +1055,12 @@ func TestTheAccountOnOtherPages(t *testing.T) {
 		foreign().has(t, "no session, wrong origin", http.StatusForbidden, "!A Person", "!Log out")
 	}
 	expect.Equal(t, "calls of the settings API", len(s.api.calls), 0)
+	expect.Equal(t, "warnings without a fault", strings.Count(s.log.String(), noName), 0)
 
 	expect.NoError(t, s.database.Drop(t.Context()))
 	s.id = "an-id"
 	s.get("/x").has(t, "no database", http.StatusNotFound, `<html lang="en">`, "!Log out")
+	expect.Equal(t, "warnings after a fault", strings.Count(s.log.String(), noName), 1)
 }
 
 func TestFilesAndOtherAddresses(t *testing.T) {

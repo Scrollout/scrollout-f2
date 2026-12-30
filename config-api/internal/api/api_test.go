@@ -233,6 +233,8 @@ func TestOnlyAdministratorsPass(t *testing.T) {
 	}{
 		"no token":                {"", 401, "unauthenticated"},
 		"other scheme":            {"Basic YTpi", 401, "unauthenticated"},
+		"token in other scheme":   {"Basic " + s.provider.token(t, nil), 401, "unauthenticated"},
+		"scheme without a token":  {"Bearer ", 401, "unauthenticated"},
 		"no real token":           {"Bearer abc", 401, "unauthenticated"},
 		"expired":                 {bearer(map[string]any{"exp": time.Now().Add(-time.Minute).Unix()}), 401, "unauthenticated"},
 		"other audience":          {bearer(map[string]any{"aud": "admin-ui"}), 401, "unauthenticated"},
@@ -263,7 +265,7 @@ func TestOnlyAdministratorsPass(t *testing.T) {
 	expect.Equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 0)
 
 	log := s.log.String()
-	expect.Equal(t, "refusals in the log", strings.Count(log, `"msg":"requestRefused"`), 17)
+	expect.Equal(t, "refusals in the log", strings.Count(log, `"msg":"requestRefused"`), 19)
 	expect.Equal(t, "refusals without a person", strings.Count(log, `"reason":"the token names no person: the claim sub is absent or empty"`), 2)
 	wrongClaim := `"reason":"the claim with the roles is not text or a list of texts","account":"7","caller":"admin-ui"`
 	expect.Equal(t, "refusals because of the type of the claim", strings.Count(log, wrongClaim), 2)

@@ -10,10 +10,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
+
+	"k8s.io/client-go/rest"
 
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2-shared/postgres"
@@ -21,18 +24,35 @@ import (
 )
 
 func main() {
-	process, err := readProcess(os.Args[1:])
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	code := program{os.LookupEnv, os.Stdout, os.Stderr, rest.InClusterConfig}.start(ctx, os.Args[1:])
+	stop()
+	os.Exit(code)
+}
+
+// program has all that comes from outside. So a test can start the service in its own process.
+type program struct {
+	lookup              func(name string) (string, bool)
+	output, errorOutput io.Writer
+	// The account of this pod in Kubernetes.
+	account func() (*rest.Config, error)
+}
+
+// start gives the exit code.
+func (p program) start(ctx context.Context, arguments []string) int {
+	process, err := readProcess(arguments)
 	if err != nil {
 		// A person reads this. Without a process type, the log has no name for the service.
-		_, _ = fmt.Fprintln(os.Stderr, "config-api:", err)
-		os.Exit(1)
+		_, _ = fmt.Fprintln(p.errorOutput, "config-api:", err)
+		return 1
 	}
-	config := platform.NewConfig(os.LookupEnv)
-	logger := platform.NewLogger(os.Stdout, "config-"+process, config.LogLevel())
-	if err := run(process, config, logger); err != nil {
+	config := platform.NewConfig(p.lookup)
+	logger := platform.NewLogger(p.output, "config-"+process, config.LogLevel())
+	if err := p.run(ctx, process, config, logger); err != nil {
 		logger.Error("the service ends with an error", slog.Any("error", err))
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func readProcess(arguments []string) (string, error) {
@@ -47,14 +67,16 @@ func readProcess(arguments []string) (string, error) {
 	}
 }
 
-func run(process string, config *platform.Config, logger *slog.Logger) error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-	defer stop()
-	if process == "migrate" {
+func (p program) run(ctx context.Context, process string, config *platform.Config, logger *slog.Logger) error {
+	switch process {
+	case "migrate":
 		if err := config.Err(); err != nil {
 			return err
 		}
 		return postgres.Migrate(ctx, logger, "", db.Files())
+	case "worker":
+		return serveWorker(ctx, config, logger, p.account)
+	default:
+		return serveAPI(ctx, process, config, logger)
 	}
-	return serve(ctx, process, config, logger)
 }

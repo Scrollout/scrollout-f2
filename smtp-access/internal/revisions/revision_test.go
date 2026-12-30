@@ -2,6 +2,7 @@ package revisions
 
 import (
 	"log/slog"
+	"math"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -87,5 +88,42 @@ func TestARevisionWithOnlyKnownFieldsGivesNoWarning(t *testing.T) {
 	s.round(t)
 	if strings.Contains(log.String(), "WARN") {
 		t.Error(log)
+	}
+}
+
+func TestOnlyAPositiveNumberIsARevision(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]Number{"1": 1, "9223372036854775807": math.MaxInt64, "0": 0, "-5": 0, "07": 0, "": 0, "9223372036854775808": 0} {
+		if got, err := ParseNumber(text); got != want || (err == nil) != (want != 0) {
+			t.Errorf("%q gives %d, %v", text, got, err)
+		}
+	}
+}
+
+func TestTheLimitsOfASetting(t *testing.T) {
+	t.Parallel()
+	longest := strings.Repeat("a.", 126) + "a"
+	for name, test := range map[string]struct {
+		domain   string
+		settings Domain
+		isGood   bool
+	}{
+		"lowest port":              {"a.example", Domain{"h", 1, 5}, true},
+		"highest port":             {"a.example", Domain{"h", 65535, 5}, true},
+		"port 0":                   {"a.example", Domain{"h", 0, 5}, false},
+		"port too high":            {"a.example", Domain{"h", 65536, 5}, false},
+		"IPv4 address":             {"a.example", Domain{"192.0.2.1", 25, 5}, true},
+		"IPv6 address":             {"a.example", Domain{"2001:db8::1", 25, 5}, true},
+		"address with a zone":      {"a.example", Domain{"fe80::1%eth0", 25, 5}, false},
+		"no next hop":              {"a.example", Domain{"", 25, 5}, false},
+		"longest name":             {longest, Domain{longest, 25, 5}, true},
+		"domain is too long":       {longest + "a", Domain{"h", 25, 5}, false},
+		"next hop is too long":     {"a.example", Domain{longest + "a", 25, 5}, false},
+		"domain without a dot":     {"example", Domain{"h", 25, 5}, false},
+		"domain with a wrong sign": {"a_b.example", Domain{"h", 25, 5}, false},
+	} {
+		if err := check(test.domain, test.settings); (err == nil) != test.isGood {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

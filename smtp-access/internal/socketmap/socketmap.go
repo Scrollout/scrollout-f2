@@ -57,7 +57,7 @@ func (m *Maps) find(name, key string) string {
 		return notFound
 	case "nexthops":
 		// Postfix also asks for "*". It has no @, so it is not found.
-		_, domainName, found := cutLast(key)
+		_, domainName, found := strings.CutLast(key, "@")
 		domain, hosted := revision.Domain(domainName)
 		if !found || !hosted {
 			return notFound
@@ -75,19 +75,11 @@ func (m *Maps) find(name, key string) string {
 // for outside servers. Each other message waits without a next hop.
 func wayOfBounce(revision *revisions.Revision, header string) string {
 	address, isRecipient := strings.CutPrefix(header, "to:")
-	_, domainName, found := cutLast(strings.TrimSpace(address))
+	_, domainName, found := strings.CutLast(strings.TrimSpace(address), "@")
 	if _, hosted := revision.Domain(domainName); !isRecipient || !found || hosted {
 		return notFound
 	}
 	return "OK FILTER smtp:"
-}
-
-func cutLast(address string) (user, domain string, found bool) {
-	at := strings.LastIndexByte(address, '@')
-	if at < 0 {
-		return address, "", false
-	}
-	return address[:at], address[at+1:], true
 }
 
 // readNetstring reads "<length>:<text>,".

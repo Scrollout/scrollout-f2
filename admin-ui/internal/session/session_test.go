@@ -541,3 +541,26 @@ func TestWarningsNameTheSender(t *testing.T) {
 	expect.Equal(t, "warnings", strings.Count(s.log.String(), `"level":"WARN"`), 2)
 	expect.Equal(t, "warnings with the sender", strings.Count(s.log.String(), `"sourceAddress":"192.0.2.7","account":"7"`), 2)
 }
+
+// Only an action of the person extends the session, also if the request renews the tokens.
+func TestARenewalForAQuestionDoesNotExtendTheSession(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	for name, test := range map[string]struct {
+		purpose session.Purpose
+		want    time.Duration
+	}{"use": {session.Use, 59 * time.Minute}, "question": {session.Watch, 9 * time.Minute}} {
+		given := tokens("a", -time.Second)
+		given.Refresh = name
+		id := s.start(t, given)
+		s.database.Age(t, 50*time.Minute, 50*time.Minute)
+		opened, err := s.sessions.Open(t.Context(), id, test.purpose)
+		expect.NoError(t, err)
+		expect.Equal(t, name+": access token", opened.Tokens.Access, "access new")
+		_, left, err := s.sessions.Left(t.Context(), id)
+		expect.NoError(t, err)
+		if left.Time > test.want || left.Time < test.want-10*time.Second {
+			t.Errorf("%s: %s left, want %s", name, left.Time, test.want)
+		}
+	}
+}

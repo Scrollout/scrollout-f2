@@ -32,6 +32,7 @@ func TestParseDomainName(t *testing.T) {
 		{"A.Example.", "a.example", nil},
 		{"xn--mller-kva.example", "xn--mller-kva.example", nil},
 		{"1.2.example", "1.2.example", nil},
+		{"azAZ09.example", "azaz09.example", nil},
 		{label63 + ".example", label63 + ".example", nil},
 		{longest, longest, nil},
 		{"", "", FaultRequired},

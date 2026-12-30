@@ -15,6 +15,7 @@ import (
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions"
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions/revisionstest"
+	"github.com/Scrollout/scrollout-f2/smtp-access/internal/tcp"
 )
 
 func newPolicy(t *testing.T) (*Policy, *revisionstest.Settings) {
@@ -73,6 +74,9 @@ func TestOtherRequests(t *testing.T) {
 	expect.Equal(t, "no empty line", ask(t, p, start), io.ErrUnexpectedEOF.Error())
 	expect.Equal(t, "broken line", ask(t, p, "a\n\n"), `line "a" has no name`)
 	expect.Equal(t, "too large", ask(t, p, start+"x="+strings.Repeat("a", 64<<10)+"\n\n"), "the request is too large")
+	largest := start + "x=" + strings.Repeat("a", tcp.MaxRequest-len(start)-4) + "\n\n"
+	expect.Equal(t, "largest one", ask(t, p, largest), tryAgain)
+	expect.Equal(t, "one byte more", ask(t, p, "a"+largest), "the request is too large")
 	expect.Equal(t, "too many lines", ask(t, p, strings.Repeat("a=b\n", 20000)+"\n"), "the request is too large")
 }
 

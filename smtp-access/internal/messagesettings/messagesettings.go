@@ -86,9 +86,9 @@ func readRequest(w http.ResponseWriter, r *http.Request) (request, error) {
 func commonDomain(revision *revisions.Revision, recipients []string) (revisions.Domain, bool) {
 	var common string
 	for i, recipient := range recipients {
-		at := strings.LastIndexByte(recipient, '@')
-		name := strings.ToLower(recipient[at+1:])
-		if at < 0 || i > 0 && name != common {
+		_, name, found := strings.CutLast(recipient, "@")
+		name = strings.ToLower(name)
+		if !found || i > 0 && name != common {
 			return revisions.Domain{}, false
 		}
 		common = name

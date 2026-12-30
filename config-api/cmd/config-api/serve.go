@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"k8s.io/client-go/rest"
+
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/api"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/apply"
@@ -16,15 +18,7 @@ import (
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
-// serve runs one of the process types read, write and worker.
-func serve(ctx context.Context, process string, config *platform.Config, logger *slog.Logger) error {
-	if process == "worker" {
-		return serveWorker(ctx, config, logger)
-	}
-	return serveAPI(ctx, process, config, logger)
-}
-
-func serveWorker(ctx context.Context, config *platform.Config, logger *slog.Logger) error {
+func serveWorker(ctx context.Context, config *platform.Config, logger *slog.Logger, account func() (*rest.Config, error)) error {
 	healthAddress, statePort := config.Port("F2_HEALTH_PORT"), config.Port("F2_STATE_PORT")
 	namespace, set := config.Required("F2_NAMESPACE"), config.Required("F2_MAIL_SERVERS")
 	if err := config.Err(); err != nil {
@@ -35,7 +29,11 @@ func serveWorker(ctx context.Context, config *platform.Config, logger *slog.Logg
 		return err
 	}
 	defer settings.Close()
-	pods, err := apply.NewPods(namespace, set, strings.TrimPrefix(statePort, ":"))
+	kubernetes, err := account()
+	if err != nil {
+		return fmt.Errorf("account of this pod: %w", err)
+	}
+	pods, err := apply.NewPods(kubernetes, namespace, set, strings.TrimPrefix(statePort, ":"))
 	if err != nil {
 		return err
 	}
@@ -90,6 +88,7 @@ func readAPISettings(process string, config *platform.Config) (apiSettings, erro
 	return found, errors.Join(config.Err(), err)
 }
 
+// serveAPI runs one of the process types read and write.
 func serveAPI(ctx context.Context, process string, config *platform.Config, logger *slog.Logger) error {
 	found, err := readAPISettings(process, config)
 	if err != nil {

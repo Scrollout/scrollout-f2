@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"k8s.io/client-go/rest"
+
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/apply"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
@@ -19,7 +21,7 @@ func TestWrongParametersAreRefused(t *testing.T) {
 	settings := expect.Must(store.Open(t.Context(), "postgres://a.example/settings"))
 	defer settings.Close()
 	pods := func(namespace, set, port string) func() error {
-		return func() error { _, err := apply.NewPods(namespace, set, port); return err }
+		return func() error { _, err := apply.NewPods(&rest.Config{}, namespace, set, port); return err }
 	}
 	worker := func(logger *slog.Logger, settings *store.Store, servers apply.MailServers) func() error {
 		return func() error { _, err := apply.NewWorker(logger, settings, servers); return err }
@@ -28,6 +30,7 @@ func TestWrongParametersAreRefused(t *testing.T) {
 		return func() error { _, err := apply.NewClient(finder); return err }
 	}
 	expect.RefuseAll(t, []expect.WrongCall{
+		{Function: "NewPods", Parameter: "account", Call: func() error { _, err := apply.NewPods(nil, "f2", "smtp-access", "8081"); return err }},
 		{Function: "NewPods", Parameter: "namespace", Call: pods("", "smtp-access", "8081")},
 		{Function: "NewPods", Parameter: "namespace", Call: pods("f2/pods", "smtp-access", "8081")},
 		{Function: "NewPods", Parameter: "set", Call: pods("f2", "", "8081")},

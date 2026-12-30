@@ -176,8 +176,11 @@ func (s *Sessions) Open(ctx context.Context, id string, purpose Purpose) (Sessio
 	wait := platform.Backoff{First: 50 * time.Millisecond, Max: 500 * time.Millisecond}
 	for {
 		opened, err := s.read(ctx, id, purpose)
-		if err != nil || !needsRenewal(opened.Tokens, purpose) {
+		if err != nil {
 			return opened, err
+		}
+		if !needsRenewal(opened.Tokens, purpose) {
+			return opened, nil
 		}
 		renewed, err := s.renew(ctx, id, opened.Account, purpose)
 		switch {
@@ -312,17 +315,22 @@ func (s *Sessions) Left(ctx context.Context, id string) (store.Account, TimeLeft
 			// Nothing can use this session. The next request that opens it logs its end.
 			return store.Change{}, fmt.Errorf("%w: %w", ErrEnded, err)
 		}
-		withoutActivity, limit := found.LeftWithoutActivity-providerDelay, found.LeftInTotal-providerDelay
-		if tokens.Refresh == "" && !tokens.hasUnknownEnd() {
-			limit = min(limit, time.Until(tokens.Expires)-renewBefore)
-		}
-		left = TimeLeft{Time: max(0, min(withoutActivity, limit)), CanExtend: limit > withoutActivity}
+		left = timeLeft(found.LeftWithoutActivity, found.LeftInTotal, tokens)
 		return store.Change{}, nil
 	})
 	if errors.Is(err, store.ErrNotFound) {
 		return store.Account{}, TimeLeft{}, ErrEnded
 	}
 	return account, left, err
+}
+
+// timeLeft counts from the limits of the stored session. The provider can end its own session one minute earlier.
+func timeLeft(withoutActivity, inTotal time.Duration, tokens Tokens) TimeLeft {
+	withoutActivity, limit := withoutActivity-providerDelay, inTotal-providerDelay
+	if tokens.Refresh == "" && !tokens.hasUnknownEnd() {
+		limit = min(limit, time.Until(tokens.Expires)-renewBefore)
+	}
+	return TimeLeft{Time: max(0, min(withoutActivity, limit)), CanExtend: limit > withoutActivity}
 }
 
 // askProvider gives the tokens to use, and their encrypted form if they are new.

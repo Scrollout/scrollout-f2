@@ -65,7 +65,7 @@ func TestAddressesNeedEachPodOfTheSet(t *testing.T) {
 	}
 	for name, test := range tests {
 		server := httptest.NewServer(kubernetesWith(set, test.pods))
-		pods, err := newPods(&rest.Config{Host: server.URL}, "f2", "smtp-access", "8081")
+		pods, err := NewPods(&rest.Config{Host: server.URL}, "f2", "smtp-access", "8081")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -94,7 +94,7 @@ func TestCallsOfKubernetesCarryTheTrace(t *testing.T) {
 		_, _ = w.Write([]byte(body))
 	}))
 	defer server.Close()
-	pods, err := newPods(&rest.Config{Host: server.URL}, "f2", "smtp-access", "8081")
+	pods, err := NewPods(&rest.Config{Host: server.URL}, "f2", "smtp-access", "8081")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestCallsOfKubernetesHaveNoOwnRetry(t *testing.T) {
 			w.Header().Set("Retry-After", "0")
 			fail(w)
 		}))
-		pods, err := newPods(&rest.Config{Host: server.URL}, "f2", "smtp-access", "8081")
+		pods, err := NewPods(&rest.Config{Host: server.URL}, "f2", "smtp-access", "8081")
 		if err != nil {
 			t.Fatal(err)
 		}

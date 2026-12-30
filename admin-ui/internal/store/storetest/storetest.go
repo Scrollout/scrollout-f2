@@ -58,7 +58,7 @@ func (d *Database) OpenThrough(t *testing.T, host string) *store.Store {
 // Age makes all sessions and login attempts older: total since the login, idle since the last use.
 func (d *Database) Age(t *testing.T, total, idle time.Duration) {
 	t.Helper()
-	err := assert.Parameter("total and idle", total >= 0 && idle >= 0, "set 0 or more")
+	err := assert.Parameter("total and idle", min(total, idle) >= 0, "set 0 or more")
 	if err != nil {
 		t.Fatal(err)
 	}
