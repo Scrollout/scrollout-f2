@@ -1,7 +1,8 @@
-import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
+import { filesOnce } from "./files.ts";
 import { isEvent, parse } from "./logs.ts";
 import { keptLogs, kubectl, run, runIn } from "./system.ts";
 
@@ -56,9 +57,8 @@ export async function readAllLogs(): Promise<AllLogs> {
     docker exec f2-node-1 tar -c -C /var/log pods ${keptLogs.replace("/var/log/", "")} | tar -x -C "$1"
     find "$1" -name '*.gz' -exec gunzip {} +`;
   void await run("bash", ["-c", script, "bash", source]);
-  const entries = await readdir(source, { recursive: true, withFileTypes: true });
-  const paths = entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name).slice(source.length + 1));
-  const files = await Promise.all(paths.map(async (path) => {
+  // A kept file of a pod that is still there has two names. tar copies it as one file with two names too.
+  const files = await Promise.all((await filesOnce(source)).map(async (path) => {
     const lines = programLines(await readFile(join(source, path), "utf8"));
     await writeFile(join(folder, path.replaceAll("/", "+")), lines.join("\n"));
     const { pod, container } = nameOf(path);
