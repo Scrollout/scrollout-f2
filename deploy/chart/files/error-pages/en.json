@@ -1,0 +1,8 @@
+{
+  "language": "en",
+  "product": "Scrollout F2",
+  "malformed.title": "The request is not correct",
+  "malformed.text": "Go back and try again.",
+  "unavailable.title": "This page is not available",
+  "unavailable.text": "Try again in a moment."
+}

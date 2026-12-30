@@ -6,7 +6,7 @@ import { expectReceived } from "./lib/clean-mail.ts";
 import { addSlowCheck, fillQueueDisk, freeQueueDisk, removeSettingsCopy, removeSlowCheck } from "./lib/fault.ts";
 import { receivedMails, sendMail, type Mail } from "./lib/mail.ts";
 import { testMessage, type TestMessage } from "./lib/messages.ts";
-import { accepted, closing, noSettings, refusalOf, relayDenied, tryAgain } from "./lib/replies.ts";
+import { accepted, badSyntax, closing, noSettings, refusalOf, relayDenied, tryAgain } from "./lib/replies.ts";
 import { retryWaits } from "./lib/retry-waits.ts";
 import { administratorApi } from "./lib/settings-api.ts";
 import type { SmtpResult } from "./lib/smtp-client.ts";
@@ -205,6 +205,10 @@ test("without settings, each recipient gets a 4xx reply (FR-039)", async () => {
     expect(refusalOf(result), address).toMatch(tryAgain);
     expect(result.data).toBeUndefined();
   }
+  // No settings can make this address correct, so its reply is final also now (edge case "Recipient with a local part that breaks RFC 5321").
+  const wrong = await send(message, { recipients: [`first..last@${domain}`] });
+  expect(refusalOf(wrong)).toBe(badSyntax);
+  expect(wrong.data).toBeUndefined();
   await startPart("config-read");
   await expect.poll(async () => (await send(message)).data, { intervals: retryWaits(), timeout: 30_000 }).toMatch(accepted);
   await expectReceived("next-hop-1", message.id);

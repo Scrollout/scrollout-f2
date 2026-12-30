@@ -33,6 +33,8 @@ func FuzzReadPrecondition(f *testing.F) {
 			permitted = []http.Header{{"If-None-Match": {"*"}}}
 		case noRevision:
 			permitted = append(permitted, http.Header{"If-Match": {match}})
+		default:
+			// Only the number itself.
 		}
 		if !slices.ContainsFunc(permitted, func(want http.Header) bool { return maps.EqualFunc(want, header, slices.Equal) }) {
 			t.Errorf("%v gives %d", header, revision)
@@ -61,16 +63,14 @@ func FuzzReadFields(f *testing.F) {
 }
 
 func FuzzReadChangeQuery(f *testing.F) {
-	for _, seed := range []string{"domain=a.example", "domain=a.example&before=7&pageSize=100", "domain=&pageSize=0", "domain=a.example&pageSize=101&before=-1"} {
+	for _, seed := range []string{"domain=a.example", "domain=a.example&before=7&pageSize=100", "domain=&pageSize=0", "domain=a.example&pageSize=101&before=-1", "domain=a.example&before=%zz"} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, text string) {
-		values, err := url.ParseQuery(text)
-		if err != nil {
-			return
-		}
-		query, detail := readChangeQuery(values)
-		isValid := query.domain.String() != "" && query.before > 0 && query.pageSize >= 1 && query.pageSize <= 100
+		query, detail := readChangeQuery(text)
+		// Each value of a faulty query can be absent or wrong, so none of them counts.
+		_, err := url.ParseQuery(text)
+		isValid := err == nil && query.domain.String() != "" && query.before > 0 && query.pageSize >= 1 && query.pageSize <= 100
 		if detail == "" && !isValid {
 			t.Errorf("%q gives %+v", text, query)
 		}

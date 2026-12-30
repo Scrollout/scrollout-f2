@@ -49,7 +49,7 @@ func serveWorker(ctx context.Context, config *platform.Config, logger *slog.Logg
 	if err != nil {
 		return err
 	}
-	if err = service.Go(worker.Run); err != nil {
+	if err := service.Go(worker.Run); err != nil {
 		return err
 	}
 	return service.Run(ctx)
@@ -111,14 +111,15 @@ func serveAPI(ctx context.Context, process string, config *platform.Config, logg
 	if err != nil {
 		return err
 	}
-	if err = service.Go(func(ctx context.Context) error { return tokens.Load(ctx, logger) }); err != nil {
+	err = service.Go(func(ctx context.Context) error { return tokens.Load(ctx, logger) })
+	if err != nil {
 		return err
 	}
 	certificate, err := platform.LoadCertificate(logger, found.certificateFile, found.keyFile)
 	if err != nil {
 		return err
 	}
-	if err = addHandlers(service, certificate, process, handlers, found); err != nil {
+	if err := addHandlers(service, certificate, process, handlers, found); err != nil {
 		return err
 	}
 	return service.Run(ctx)

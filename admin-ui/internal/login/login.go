@@ -130,7 +130,8 @@ func (l *Login) finish(r *http.Request) (string, store.Account, error) {
 		return "", store.Account{}, err
 	}
 	query := r.URL.Query()
-	if err = l.checkAnswer(query); err != nil {
+	err = l.checkAnswer(query)
+	if err != nil {
 		return "", store.Account{}, err
 	}
 	account, tokens, err := l.provider.finish(r.Context(), query.Get("code"), attempt)
@@ -188,6 +189,8 @@ func (l *Login) endOld(r *http.Request) {
 		l.logEvent(r, slog.LevelInfo, events.EventSessionEnded, old.Account, "", "new login")
 	case !errors.Is(err, session.ErrEnded):
 		l.logger.WarnContext(r.Context(), "the old session stays until its time limit", slog.Any("error", err))
+	default:
+		// It ended before.
 	}
 }
 

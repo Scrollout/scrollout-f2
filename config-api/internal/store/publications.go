@@ -46,7 +46,7 @@ func (s *Store) PublishedList(ctx context.Context) (PublishedList, error) {
 		Revisions:     toNumbers(row.Revisions),
 		Refused:       toNumbers(row.Refused),
 	}
-	if err = list.check(); err != nil {
+	if err := list.check(); err != nil {
 		return PublishedList{}, err
 	}
 	return list, nil
@@ -76,7 +76,7 @@ func (s *Store) PublishedRevision(ctx context.Context, number domain.RevisionNum
 		return PublishedRevision{}, fmt.Errorf("read the published revision: %w", err)
 	}
 	revision := PublishedRevision{number, optional(row.BaseNumber), row.Content}
-	if err = revision.check(); err != nil {
+	if err := revision.check(); err != nil {
 		return PublishedRevision{}, err
 	}
 	return revision, nil

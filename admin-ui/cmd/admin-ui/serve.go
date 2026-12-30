@@ -74,7 +74,7 @@ func serve(ctx context.Context, config *platform.Config, logger *slog.Logger) er
 	if err != nil {
 		return err
 	}
-	if err = service.Serve(platform.Port{
+	if err := service.Serve(platform.Port{
 		Address: found.address, Certificate: certificate, Sender: platform.ForwardedAddress, Handler: handler, Fail: handler.Fault,
 	}); err != nil {
 		return err

@@ -112,7 +112,9 @@ func (f *Folder) readState() (savedState, error) {
 	if err != nil {
 		return state, err
 	}
-	return state, json.Unmarshal(content, &state)
+	// Not in one line: Go does not say if it copies the state before or after this call.
+	err = json.Unmarshal(content, &state)
+	return state, err
 }
 
 // read checks the checksum.

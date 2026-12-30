@@ -3,4 +3,5 @@
 # Postfix closes the connection after 421. At the connect, it writes its own name in place of the enhanced status code.
 /^421 [^ ]+ (Service unavailable.*)$/ 421 4.3.0 ${1}
 /^4[0-9][0-9] 4\.[0-9]\.[0-9] (Service unavailable.*|Try again later.*|Settings not available.*)$/ 451 4.3.0 ${1}
-/^4[0-9][0-9] 4\.[0-9]\.[0-9] timeout processing message.*$/ 451 4.3.0 Service unavailable - try again later
+# Rspamd: the time for a check ended, or the same message stopped the filter before.
+/^4[0-9][0-9] 4\.[0-9]\.[0-9] (timeout (post-)?processing message|Temporary scan failure).*$/ 451 4.3.0 Service unavailable - try again later

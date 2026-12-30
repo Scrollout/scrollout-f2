@@ -8,6 +8,7 @@ import {
   createSecondTemporaryAccount,
   logInToProvider,
   nextCode,
+  provider,
   removeAccount,
   removeRole,
   temporaryAccount,
@@ -180,6 +181,18 @@ test("wrong passwords block an account for a limited time (FR-054)", async ({ pa
   await page.waitForTimeout(65_000);
   await fillPassword(page, account);
   await expect(page.getByLabel("One-time code")).toBeVisible();
+});
+
+test("the provider refuses a common password for an account (OWASP ASVS 5.0.0, 6.2.4 and 6.2.12)", async () => {
+  const account = await createAccount({ administrator: false });
+  const path = `/users/${await accountId(account)}/reset-password`;
+  // Each one is long enough, so only the list can refuse it. Upper case changes nothing.
+  for (const value of ["password1", "PassWord1", "1234567890"]) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other gives one clear message.
+    await expect(provider(path, "PUT", { type: "password", value, temporary: false }), value).rejects.toThrow("400 {\"error\":\"invalidPasswordBlacklistedMessage\"");
+  }
+  // The control: the same call takes another password.
+  expect((await provider(path, "PUT", { type: "password", value: randomUUID(), temporary: false })).status).toBe(204);
 });
 
 test("an account without the role gets no page and no data (FR-005, FR-057)", async ({ page, browser }) => {

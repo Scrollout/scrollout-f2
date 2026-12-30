@@ -11,6 +11,7 @@ import { normalMail } from "./normal.ts";
 import { repliesTo, waitForMailPath, type Level, type Message } from "./mail-path.ts";
 import { MessageSettings, publishSettings } from "./other-services.ts";
 import { summaryOf, type Difference, type Results } from "./summary.ts";
+import { withoutResult, withoutSettings, type WithReply } from "./temporary.ts";
 
 const levels: readonly Level[] = [1, 5, 10];
 
@@ -90,13 +91,19 @@ function checkHostile(messages: readonly Message[], results: readonly ReadonlyMa
   return { hidden: hidden.filter(({ messages: number }) => number > 0), delivered };
 }
 
+function checkTemporary(messages: readonly WithReply[], results: readonly ReadonlyMap<string, string>[]): Results["temporary"] {
+  const answered = messages.map(({ name, reply }, index) => ({ name, replies: levels.map((level) => results[index]?.get(String(level)) ?? "-"), wanted: [reply] }));
+  return { messages: messages.length, wrong: answered.filter(({ replies, wanted }) => replies.some((reply) => reply !== "-" && reply !== wanted[0])) };
+}
+
 const lines = (list: readonly Difference[]): string => list.map(({ name, replies, wanted }) => `${name}\t${replies.join("\t")}\t(wanted: ${wanted.join(", ")})`).join("\n");
 const total = (numbers: readonly number[]): number => numbers.reduce((sum, number) => sum + number, 0);
 
-function print({ sources, hidden, newRefusals, delivered, noLongerRefused, seconds }: Results): void {
+function print({ sources, hidden, newRefusals, delivered, noLongerRefused, temporary, seconds }: Results): void {
   const refused = levels.map((level, place) => `${total(sources.map((source) => source.refused[place] ?? 0))} at level ${level}`);
   console.log(`Normal mail: ${total(sources.map(({ messages }) => messages))} messages. Refused: ${refused.join(", ")}.`);
   console.log(`Hostile mail: ${total(hidden.map(({ messages }) => messages))} messages, each one must get a refusal.`);
+  console.log(`Mail with a temporary reply: ${temporary.messages} messages.`);
   console.log(`Time: ${seconds} s.`);
   if (noLongerRefused.length > 0) {
     console.log(`\nNo longer refused. Remove these lines from known-refusals.tsv:\n${lines(noLongerRefused)}`);
@@ -107,8 +114,11 @@ function print({ sources, hidden, newRefusals, delivered, noLongerRefused, secon
   if (delivered.length > 0) {
     console.log(`\n${delivered.length} hostile messages without a refusal:\n${lines(delivered)}`);
   }
-  if (newRefusals.length + delivered.length === 0) {
-    console.log("\nNo new refusal of normal mail, and each hostile message got a refusal.");
+  if (temporary.wrong.length > 0) {
+    console.log(`\n${temporary.wrong.length} messages without their temporary reply:\n${lines(temporary.wrong)}`);
+  }
+  if (newRefusals.length + delivered.length + temporary.wrong.length === 0) {
+    console.log("\nNo new refusal of normal mail, each hostile message got a refusal, and each temporary reply is correct.");
   }
 }
 
@@ -125,8 +135,10 @@ async function main(folder: string, step: number, wanted: RegExp): Promise<void>
   const recipient = "user@level-1.example";
   const normal = [...normalMail(recipient), ...collections(folder).filter((_, index) => index % step === 0)].filter(({ name }) => wanted.test(name));
   const hostile = hostileMail(recipient).filter(({ name }) => wanted.test(name));
-  const all = [...hostile, ...normal];
-  if (all.length === 0) {
+  const noResult = withoutResult(recipient).filter(({ name }) => wanted.test(name));
+  const noSettings = withoutSettings(recipient).filter(({ name }) => wanted.test(name));
+  const all = [...noResult, ...hostile, ...normal];
+  if (all.length + noSettings.length === 0) {
     throw new Error(`No message has a name like: ${wanted.source}`);
   }
   // Large messages one after the other, so each one has the complete memory of the filter.
@@ -136,8 +148,10 @@ async function main(folder: string, step: number, wanted: RegExp): Promise<void>
   const smallResults = await sendAll(small, 30);
   const resultOf = new Map([...large.map((message, index) => [message, largeResults[index]] as const), ...small.map((message, index) => [message, smallResults[index]] as const)]);
   const resultsOf = (messages: readonly Message[]): ReadonlyMap<string, string>[] => messages.map((message) => resultOf.get(message) ?? new Map<string, string>());
+  settings.goAway();
+  const temporaryResults = [...resultsOf(noResult), ...await sendAll(noSettings, 30)];
   const report: Results = {
-    levels, ...checkNormal(normal, resultsOf(normal)), ...checkHostile(hostile, resultsOf(hostile)), seconds: Math.round((Date.now() - start) / 1000),
+    levels, temporary: checkTemporary([...noResult, ...noSettings], temporaryResults), ...checkNormal(normal, resultsOf(normal)), ...checkHostile(hostile, resultsOf(hostile)), seconds: Math.round((Date.now() - start) / 1000),
   };
   print(report);
   writeFileSync("/output/summary.md", summaryOf(report));
@@ -145,7 +159,7 @@ async function main(folder: string, step: number, wanted: RegExp): Promise<void>
   if (faults.length > 0) {
     console.log(`\nRspamd breaks the contract of the message settings:\n${faults.join("\n")}`);
   }
-  process.exit(report.newRefusals.length + report.delivered.length + faults.length > 0 ? 1 : 0);
+  process.exit(report.newRefusals.length + report.delivered.length + report.temporary.wrong.length + faults.length > 0 ? 1 : 0);
 }
 
 await main(process.argv[2] ?? "", Number(process.argv[3] ?? "1"), new RegExp(process.argv[4] ?? "", "u"));

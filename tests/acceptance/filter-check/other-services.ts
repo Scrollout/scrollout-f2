@@ -54,12 +54,18 @@ export class MessageSettings {
   readonly #example = JSON.stringify(JSON.parse(readFileSync("/contracts/message-settings.example.json", "utf8")));
   readonly #faults = new Set<string>();
   #hasExample = false;
+  #isAway = false;
 
   /** Passes each call on to smtp-access, and the answer back to Rspamd. */
   listen(): void {
     void createServer((request, response) => {
       void this.#answer(request, response);
     }).listen(20_090);
+  }
+
+  /** From now on, no message gets its settings. */
+  goAway(): void {
+    this.#isAway = true;
   }
 
   async #answer(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -69,7 +75,11 @@ export class MessageSettings {
       void this.#faults.add(`${endpointOf(request)} ${body}`);
     }
     this.#hasExample ||= body === this.#example;
-    passOn(request, content, response);
+    if (this.#isAway) {
+      void response.writeHead(503).end();
+    } else {
+      passOn(request, content, response);
+    }
   }
 
   /** The calls that break the contract. The first message of the check is the one of the example. */

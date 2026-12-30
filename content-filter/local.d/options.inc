@@ -13,3 +13,6 @@ max_urls = 10240;
 max_lua_urls = 10240;
 # By default, no other rule starts after the points reach the limit. So a later rule with points below zero could let the message pass.
 check_all_filters = true;
+# By default, Rspamd itself rejects GTUBE in a small text before all rules, also without the settings of the message.
+# The rule F2_GTUBE finds it in each text.
+gtube_patterns = "disable";

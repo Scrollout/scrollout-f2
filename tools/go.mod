@@ -12,7 +12,7 @@ tool (
 
 require (
 	github.com/MakeNowJust/heredoc v1.0.0 // indirect
-	github.com/Scrollout/scrollout-f2-shared/checks v0.1.0 // indirect
+	github.com/Scrollout/scrollout-f2-shared/checks v0.1.4 // indirect
 	github.com/aymanbagabas/go-udiff v0.4.2 // indirect
 	github.com/bluekeyes/go-gitdiff v0.9.0 // indirect
 	github.com/fatih/color v1.19.0 // indirect

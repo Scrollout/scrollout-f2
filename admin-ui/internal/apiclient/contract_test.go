@@ -72,7 +72,7 @@ type contractServer struct {
 }
 
 // newServer starts the server and gives its address.
-func newServer(t *testing.T, a answer) (*contractServer, string) {
+func newServer(t *testing.T, a answer) (api *contractServer, address string) {
 	t.Helper()
 	contract, err := openapi3.NewLoader().LoadFromFile(contractFile)
 	if err != nil {

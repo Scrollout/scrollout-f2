@@ -9,6 +9,7 @@ trap 'rm -rf "${work}"' EXIT
 
 echo "== chart: with an own identity provider, and with Keycloak"
 failed=0
+chart="${root}/deploy/chart"
 fail() { echo "$1" >&2; failed=1; }
 
 images=()
@@ -18,7 +19,7 @@ for name in config-api smtp-access admin-ui keycloak mta-in content-filter; do i
 render() {
   local output=$1
   shift
-  if helm template f2 "${root}/deploy/chart" --namespace f2 --values "${root}/deploy/local/values.yaml" "${images[@]}" "$@" \
+  if helm template f2 "${chart}" --namespace f2 --values "${root}/deploy/local/values.yaml" "${images[@]}" "$@" \
     >"${output}" 2>"${work}/error"; then
     rendered=yes
   else
@@ -252,8 +253,35 @@ check_keycloak() {
   check_https_behind_proxy "${work}/keycloak"
 }
 
+# All words of a page come from a file of texts (FR-015). So other texts in this file give another page, and no word of the first one stays.
+check_error_page_texts() {
+  local file=files/error-pages/en.json page text texts
+  render "${work}/texts"
+  page=$(document "${work}/texts" BackendTrafficPolicy admin-ui)
+  has "${page}" "error page: the page does not have" '<html lang=\"en\">' "<h1>This page is not available</h1><p>Try again in a moment.</p>" \
+    "<title>The request is not correct (Scrollout F2)</title>"
+  if [[ ! -f ${chart}/${file} ]]; then
+    fail "error page: its texts are not in ${file}"
+    return
+  fi
+  cp -R "${chart}" "${work}/chart"
+  # Each value of the file, but not its keys.
+  sed --in-place --regexp-extended 's/(: *")[^"]*"/\1changed-text"/' "${work}/chart/${file}"
+  chart="${work}/chart"
+  render "${work}/other-texts"
+  chart="${root}/deploy/chart"
+  page=$(document "${work}/other-texts" BackendTrafficPolicy admin-ui)
+  has "${page}" "error page: another text does not change" '<html lang=\"changed-text\">' "<title>changed-text (changed-text)</title>" \
+    "<h1>changed-text</h1><p>changed-text</p>"
+  texts=$(sed --regexp-extended --quiet 's/.*: *"([^"]{3,})".*/\1/p' "${chart}/${file}")
+  while read -r text; do
+    [[ ${page} != *">${text}"* ]] || fail "error page: a text is in the template too: ${text}"
+  done <<<"${texts}"
+}
+
 check_own_provider
 check_own_port
+check_error_page_texts
 refuses "${work}/none" "own provider without its networks: the chart does not refuse it" "own provider without its networks" \
   'Set identityProvider.networks' "${own[@]}"
 check_own_ca

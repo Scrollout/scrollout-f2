@@ -32,6 +32,7 @@ type Pages struct {
 	api       *apiclient.Client
 	templates templateSet
 	texts     texts
+	faultPage []byte
 	handler   http.Handler
 }
 
@@ -54,7 +55,11 @@ func New(parts Parts) (*Pages, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Pages{logger: parts.Logger, sessions: parts.Sessions, api: parts.API, templates: templates, texts: known}
+	faultPage, err := makeFaultPage(templates)
+	if err != nil {
+		return nil, err
+	}
+	p := &Pages{logger: parts.Logger, sessions: parts.Sessions, api: parts.API, templates: templates, texts: known, faultPage: faultPage}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { redirect(w, r, "/domains") })
 	mux.HandleFunc("GET /login", p.loginPage)
@@ -87,9 +92,12 @@ func New(parts Parts) (*Pages, error) {
 // ServeHTTP is for http.Handler.
 func (p *Pages) ServeHTTP(w http.ResponseWriter, r *http.Request) { p.handler.ServeHTTP(w, r) }
 
-// Fault answers after an unexpected fault. It needs no template and no store, because one of them can be the cause.
-func (p *Pages) Fault(w http.ResponseWriter, _ *http.Request) {
-	http.Error(w, p.texts[textKey("unexpected.text")], http.StatusInternalServerError)
+// Fault answers after an unexpected fault. Its page is complete since the start of the program: a template or the store can be
+// the cause of the fault.
+func (p *Pages) Fault(w http.ResponseWriter, r *http.Request) {
+	// It can be the length of the answer that failed.
+	w.Header().Del("Content-Length")
+	p.send(w, r, http.StatusInternalServerError, p.faultPage)
 }
 
 // staticFile sends a file of the program. A new version of the program can change it, so the browser asks each time.

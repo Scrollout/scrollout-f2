@@ -2,4 +2,4 @@ module github.com/Scrollout/scrollout-f2/log-filter
 
 go 1.27.5
 
-require github.com/Scrollout/scrollout-f2-shared v0.1.3
+require github.com/Scrollout/scrollout-f2-shared v0.1.4

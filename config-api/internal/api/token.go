@@ -201,9 +201,12 @@ func (t *Tokens) check(ctx context.Context, header string) (caller, error) {
 	return t.read(token)
 }
 
+// isText has the rule of the store for the person of a change. With another rule, a login could succeed, and each save would fail.
+func isText(value string) bool { return assert.Text("claim", value) == nil }
+
 func (t *Tokens) read(token *oidc.IDToken) (caller, error) {
 	// RFC 9068, section 2.2. The library does not check this claim, and the record of a change needs the person.
-	if token.Subject == "" {
+	if !isText(token.Subject) {
 		return caller{}, errNoPerson
 	}
 	var claims struct {
@@ -218,7 +221,7 @@ func (t *Tokens) read(token *oidc.IDToken) (caller, error) {
 	roles, err := readRoles(all[t.rules.RoleClaim])
 	name := token.Subject
 	for _, candidate := range []string{claims.UserName, claims.Name} {
-		if candidate != "" {
+		if isText(candidate) {
 			name = candidate
 		}
 	}

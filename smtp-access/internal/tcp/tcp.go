@@ -72,7 +72,7 @@ func (s *Server) Run(ctx context.Context) error {
 		if err != nil {
 			// E.g. too many open files. The next connection can work.
 			s.logger.ErrorContext(ctx, "accept a connection", slog.Any("error", err))
-			if err = wait.For(ctx, backoff.Next()); err != nil {
+			if err := wait.For(ctx, backoff.Next()); err != nil {
 				return err
 			}
 			continue
@@ -111,7 +111,8 @@ func (s *Server) next(ctx, request context.Context, connection net.Conn, reader 
 			err = fmt.Errorf("internal error: %v", fault)
 		}
 	}()
-	if err = connection.SetReadDeadline(time.Now().Add(idleTime)); err != nil {
+	err = connection.SetReadDeadline(time.Now().Add(idleTime))
+	if err != nil {
 		return err
 	}
 	// The deadline of the stop comes only once, so it can be gone now.
@@ -122,7 +123,8 @@ func (s *Server) next(ctx, request context.Context, connection net.Conn, reader 
 	if err != nil {
 		return err
 	}
-	if err = connection.SetWriteDeadline(time.Now().Add(writeTime)); err != nil {
+	err = connection.SetWriteDeadline(time.Now().Add(writeTime))
+	if err != nil {
 		return err
 	}
 	_, err = connection.Write(content)

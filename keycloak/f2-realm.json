@@ -9,7 +9,7 @@
   "rememberMe": false,
   "loginWithEmailAllowed": false,
   "duplicateEmailsAllowed": true,
-  "passwordPolicy": "length(8) and notUsername",
+  "passwordPolicy": "length(8) and notUsername and passwordBlacklist(common-passwords.txt)",
   "accessTokenLifespan": 300,
   "ssoSessionIdleTimeout": 3600,
   "ssoSessionMaxLifespan": 86400,

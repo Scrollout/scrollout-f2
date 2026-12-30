@@ -32,6 +32,8 @@ export interface Results {
   readonly newRefusals: readonly Difference[];
   readonly delivered: readonly Difference[];
   readonly noLongerRefused: readonly Difference[];
+  /** Messages that must get a temporary reply. */
+  readonly temporary: { readonly messages: number; readonly wrong: readonly Difference[] };
   readonly seconds: number;
 }
 
@@ -64,10 +66,10 @@ function refusedCells(refused: readonly number[], messages: number): string[] {
   return refused.map((value) => `${count(value)} (${(messages === 0 ? 0 : (value / messages) * 100).toFixed(1)} %)`);
 }
 
-export function summaryOf({ levels, sources, hidden, newRefusals, delivered, noLongerRefused, seconds }: Results): string {
+export function summaryOf({ levels, sources, hidden, newRefusals, delivered, noLongerRefused, temporary, seconds }: Results): string {
   const normal = sum(sources.map(({ messages }) => messages));
-  const all = normal + sum(hidden.map(({ messages }) => messages));
-  const faults = newRefusals.length + delivered.length;
+  const all = normal + sum(hidden.map(({ messages }) => messages)) + temporary.messages;
+  const faults = newRefusals.length + delivered.length + temporary.wrong.length;
   const refused = levels.map((_, place) => sum(sources.map((source) => source.refused[place] ?? 0)));
   const levelTitles = levels.map((level) => `Level ${level}`);
   return [
@@ -79,7 +81,9 @@ export function summaryOf({ levels, sources, hidden, newRefusals, delivered, noL
         const wrong = delivered.filter(({ name }) => name.toLowerCase().startsWith(prefix)).length;
         return [`**Hostile mail** with ${what}`, count(messages), `Refused at ${at.length === 1 ? "level" : "levels"} ${at.join(", ")}`, wrong === 0 ? "✅ All refused" : `❌ Not refused: ${count(wrong)}`];
       }),
+      ["**Mail without settings or without a result**", count(temporary.messages), "A temporary reply", temporary.wrong.length === 0 ? "✅ All correct" : `❌ Wrong replies: ${count(temporary.wrong.length)}`],
     ]),
+    ...differences("❌ Mail without its temporary reply", levels, temporary.wrong),
     ...differences("❌ Hostile mail without a refusal", levels, delivered),
     ...differences("❌ Normal mail with a new refusal", levels, newRefusals),
     ...differences("⚠️ Normal mail that is no longer refused: remove these lines from known-refusals.tsv", levels, noLongerRefused),

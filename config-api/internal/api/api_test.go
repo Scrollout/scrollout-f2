@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -112,6 +113,8 @@ func TestAnswersToWrongRequests(t *testing.T) {
 		"changes, page too large":   {get("/changes?domain=a.example&pageSize=101"), 400, "malformed"},
 		"changes, page without end": {get("/changes?domain=a.example&pageSize=x"), 400, "malformed"},
 		"changes before nothing":    {get("/changes?domain=a.example&before=0"), 400, "malformed"},
+		"changes, no real query":    {get("/changes?domain=a.example&before=%zz"), 400, "malformed"},
+		"changes, a semicolon":      {get("/changes?domain=a.example&before=7;x=1"), 400, "malformed"},
 		"unknown path":              {get("/x"), 404, "not-found"},
 		"unknown method":            {call{method: http.MethodDelete, path: "/domains/a.example"}, 405, "method-not-allowed"},
 	}
@@ -244,6 +247,7 @@ func TestOnlyAdministratorsPass(t *testing.T) {
 		"symmetric key":           {"Bearer " + sign(t, jose.HS256, []byte(strings.Repeat("k", 32)), s.provider.claims(nil)), 401, "unauthenticated"},
 		"no person":               {bearer(map[string]any{"sub": nil}), 401, "unauthenticated"},
 		"an empty person":         {bearer(map[string]any{"sub": ""}), 401, "unauthenticated"},
+		"a person of spaces":      {bearer(map[string]any{"sub": " \t"}), 401, "unauthenticated"},
 		"no role":                 {bearer(map[string]any{"roles": nil}), 403, "role-missing"},
 		"other role":              {bearer(map[string]any{"roles": []string{"administrator", "User"}}), 403, "role-missing"},
 		"roles as an object":      {bearer(map[string]any{"roles": map[string]any{"Administrator": true}}), 403, "role-missing"},
@@ -265,8 +269,8 @@ func TestOnlyAdministratorsPass(t *testing.T) {
 	expect.Equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 0)
 
 	log := s.log.String()
-	expect.Equal(t, "refusals in the log", strings.Count(log, `"msg":"requestRefused"`), 19)
-	expect.Equal(t, "refusals without a person", strings.Count(log, `"reason":"the token names no person: the claim sub is absent or empty"`), 2)
+	expect.Equal(t, "refusals in the log", strings.Count(log, `"msg":"requestRefused"`), 20)
+	expect.Equal(t, "refusals without a person", strings.Count(log, `"reason":"the token names no person: the claim sub is absent or empty"`), 3)
 	wrongClaim := `"reason":"the claim with the roles is not text or a list of texts","account":"7","caller":"admin-ui"`
 	expect.Equal(t, "refusals because of the type of the claim", strings.Count(log, wrongClaim), 2)
 	for _, text := range []string{`"sourceAddress":"192.0.2.7"`, `"account":"7","caller":"admin-ui"`} {
@@ -276,6 +280,30 @@ func TestOnlyAdministratorsPass(t *testing.T) {
 	}
 	if strings.Contains(log, "eyJ") {
 		t.Error("the log has a token")
+	}
+}
+
+// A name that the record of a change would refuse is no name (FR-020). So each person who passes the login can save.
+func TestTheNameOfAPerson(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	for name, test := range map[string]struct {
+		claims map[string]any
+		want   string
+	}{
+		"name of the person": {map[string]any{"preferred_username": "person"}, "A Person"},
+		"empty name":         {map[string]any{"name": "", "preferred_username": "person"}, "person"},
+		"name of spaces":     {map[string]any{"name": " \t", "preferred_username": "person"}, "person"},
+		"only spaces":        {map[string]any{"name": " ", "preferred_username": " "}, "7"},
+		"no name":            {map[string]any{"name": nil}, "7"},
+	} {
+		header := map[string]string{"Authorization": "Bearer " + s.provider.token(t, test.claims)}
+		sent := get("/users/me")
+		sent.header = header
+		expect.Equal(t, name, s.settings.send(t, sent).body["name"], any(test.want))
+		sent = put("/domains/"+strings.ReplaceAll(name, " ", "-")+".example", goodBody, "If-None-Match", "*")
+		maps.Copy(sent.header, header)
+		wantAnswer(t, name+", save", s.settings.send(t, sent), http.StatusAccepted, "")
 	}
 }
 

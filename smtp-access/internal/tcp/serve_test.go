@@ -33,7 +33,7 @@ func (f *failing) Accept() (net.Conn, error) {
 
 func (f *failing) Close() error { close(f.closed); return nil }
 
-func (f *failing) Addr() net.Addr { return &net.TCPAddr{Port: 1} }
+func (*failing) Addr() net.Addr { return &net.TCPAddr{Port: 1} }
 
 func echo(_ context.Context, request *bufio.Reader) ([]byte, error) {
 	line, err := request.ReadString('\n')

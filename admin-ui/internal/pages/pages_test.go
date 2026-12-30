@@ -88,6 +88,19 @@ func (a *settingsAPI) changes() []call {
 	return found
 }
 
+// count says how often the page asked the same question.
+func (a *settingsAPI) count(request string) int {
+	a.mutex.Lock()
+	defer a.mutex.Unlock()
+	number := 0
+	for _, made := range a.calls {
+		if made.request == request {
+			number++
+		}
+	}
+	return number
+}
+
 func problem(kind string, status int) string {
 	return fmt.Sprintf(`{"type":"/problems/%s","title":"Title","status":%d,"instance":"urn:trace:1"}`, kind, status)
 }
@@ -99,6 +112,7 @@ type system struct {
 	proxy    *postgrestest.Proxy
 	sessions *session.Sessions
 	handler  http.Handler
+	fault    func(http.ResponseWriter, *http.Request)
 	log      *bytes.Buffer
 	id       string
 }
@@ -127,6 +141,7 @@ func newSystem(t *testing.T) *system {
 		API: expect.Must(apiclient.New(server.URL)),
 	})
 	expect.NoError(t, err)
+	s.fault = handler.Fault
 	s.handler = expect.Must(platform.Observe(logger, platform.ForwardedAddress, handler, handler.Fault))
 	s.logIn(t, time.Hour)
 	return s
@@ -367,6 +382,22 @@ func TestOnlyABrowserThatWentAwayIsInTheLog(t *testing.T) {
 	}
 }
 
+// The page after an unexpected fault has a language and a title, and it needs no other part (FR-015, FR-016).
+func TestAnUnexpectedFaultGivesACompletePage(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.handler = expect.Must(platform.Observe(platform.NewLogger(s.log, "admin-ui", slog.LevelInfo), platform.ForwardedAddress,
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "7")
+			panic("cause")
+		}), s.fault))
+	got := s.get("/domains")
+	got.has(t, "unexpected fault", http.StatusInternalServerError, `<html lang="en">`, "<title>The request failed (Scrollout F2)</title>",
+		"<h1>The request failed</h1>", "Try again in a moment.", `<a href="/domains">`, "</html>", "!cause", "!Log out")
+	expect.Equal(t, "type", got.header.Get("Content-Type"), "text/html; charset=utf-8")
+	expect.Equal(t, "length of another answer", got.header.Get("Content-Length"), "")
+}
+
 func TestAPartDoesNotAnswer(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
@@ -559,7 +590,7 @@ func TestForms(t *testing.T) {
 func (p page) hasLevels(t *testing.T, name, selected string) {
 	t.Helper()
 	for _, level := range []string{"1", "5", "10"} {
-		button := fmt.Sprintf(`type="radio" id="spam-level-%s" name="spamLevel" value="%s"`, level, level)
+		button := fmt.Sprintf(`type="radio" id="spam-level-%s" name="spamLevel" value=%q`, level, level)
 		p.has(t, name, p.status, button)
 		expect.Equal(t, name+", level "+level+" is on", strings.Contains(p.body, button+" checked"), level == selected)
 	}
@@ -809,6 +840,44 @@ func TestFormAfterAFailedChange(t *testing.T) {
 	}
 	s.api.set("GET /changes", http.StatusServiceUnavailable, problem("unavailable", 503))
 	s.get("/domains/a.example").has(t, "no answer", http.StatusServiceUnavailable, "Try again")
+}
+
+// The note stays in each answer to a save (FR-049). If the person saw the values of a change that failed later, no other
+// person changed the domain.
+func TestTheNoteAboutAFailedChangeStaysAfterASave(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	const request, another = "PUT /domains/a.example", "Another person changed this domain."
+	const changedBack = "The settings of this domain changed back after a failed change."
+	const note, link = "The last change of this domain failed.", `href="/domains/a.example/changes/7"`
+	save := func(etag string) page {
+		return s.post("/domains/a.example", form("a.example", "entered.a.example", "5", etag))
+	}
+	s.api.set("GET /domains/a.example", http.StatusOK, oneDomain)
+	for _, test := range []struct{ etag, result, isNoted, message, absent string }{
+		{`"7"`, "failed", "", changedBack, another}, {`"5"`, "failed", "", another, changedBack},
+		{`"7"`, "applied", "!", another, changedBack}, {`"5"`, "waiting", "!", another, changedBack},
+	} {
+		what := "version " + test.etag + ", " + test.result
+		s.api.set("GET /changes", http.StatusOK, `{"changes":[`+fmt.Sprintf(change, test.result)+`]}`)
+		s.api.set(request, http.StatusUnprocessableEntity, `{"type":"/problems/invalid-values","status":422,"errors":[{"field":"nextHop","code":"required","detail":"x"}]}`)
+		save(test.etag).has(t, what+", wrong value", http.StatusUnprocessableEntity, test.isNoted+note, test.isNoted+link, `value="entered.a.example"`)
+		s.api.set(request, http.StatusPreconditionFailed, problem("domain-changed", 412))
+		save(test.etag).has(t, what+", conflict", http.StatusConflict, test.isNoted+note, test.isNoted+link, `value="entered.a.example"`,
+			test.message, "!"+test.absent, "Compare your values with the current ones, then save again.")
+		s.api.set(request, http.StatusServiceUnavailable, problem("unavailable", 503))
+		save(test.etag).has(t, what+", not saved", http.StatusServiceUnavailable, test.isNoted+note, test.isNoted+link, `value="entered.a.example"`)
+	}
+	// Without an answer about the last change, the entered values are more important than the note.
+	s.api.set("GET /changes", http.StatusServiceUnavailable, problem("unavailable", 503))
+	s.api.set(request, http.StatusPreconditionFailed, problem("domain-changed", 412))
+	save(`"7"`).has(t, "no answer", http.StatusConflict, "!"+note, another, `value="entered.a.example"`)
+	// A new domain has no settings in use, so its form has no note, and the page does not ask for its changes.
+	asked := s.api.count("GET /changes")
+	s.api.set("GET /changes", http.StatusOK, `{"changes":[`+fmt.Sprintf(change, "failed")+`]}`)
+	s.api.set(request, http.StatusUnprocessableEntity, `{"type":"/problems/invalid-values","status":422,"errors":[]}`)
+	s.post("/domains/new", form("a.example", "entered.a.example", "5", "")).has(t, "new domain", http.StatusUnprocessableEntity, "!"+note)
+	expect.Equal(t, "questions about the changes of a new domain", s.api.count("GET /changes"), asked)
 }
 
 func TestChangePage(t *testing.T) {

@@ -72,7 +72,7 @@ func serve(ctx context.Context, logger *slog.Logger, ports addresses, folder *re
 	if err != nil {
 		return err
 	}
-	if err = errors.Join(
+	if err := errors.Join(
 		addPostfix(ctx, logger, service, ports, settings),
 		addHandlers(logger, service, ports, settings),
 		service.Go(settings.Run),
