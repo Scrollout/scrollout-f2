@@ -157,7 +157,7 @@ linters:
       analyze-types: true
       forbid:
         # Only the shared package postgres sends a query. The checker sqltext checks that SQL text is only in .sql files.
-        - pattern: \.(Exec|ExecContext|ExecParams|ExecPrepared|Query|QueryContext|QueryRow|QueryRowContext|Prepare|PrepareContext|Queue|SendBatch)$
+        - pattern: \.(Exec|ExecContext|ExecParams|ExecPrepared|Query|QueryContext|QueryRow|QueryRowContext|Prepare|PrepareContext|Queue|SendBatch|CopyFrom|CopyTo)$
           pkg: ^(database/sql|github\.com/jackc/pgx/v5(/.*)?)$
           msg: write the query in internal/store/queries/*.sql
 
