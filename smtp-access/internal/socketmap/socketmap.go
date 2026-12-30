@@ -9,9 +9,9 @@ import (
 	"io"
 	"strings"
 
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/revisions"
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/tcp"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/tcp"
 )
 
 const notFound = "NOTFOUND "

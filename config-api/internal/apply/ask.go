@@ -12,9 +12,9 @@ import (
 
 	"github.com/sony/gobreaker/v2"
 
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
 )
 
 const (

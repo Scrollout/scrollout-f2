@@ -10,9 +10,9 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3filter"
 
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/messagesettings"
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/revisions/revisionstest"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/messagesettings"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions/revisionstest"
 )
 
 func askSettings(t *testing.T, body string) *http.Request {

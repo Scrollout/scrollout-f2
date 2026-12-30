@@ -18,10 +18,10 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
 func TestOneDomainFromAddToApplied(t *testing.T) {

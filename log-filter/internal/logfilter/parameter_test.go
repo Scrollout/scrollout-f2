@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Scrollout/scrollout-f2/log-filter/internal/logfilter"
+	"github.com/Scrollout/scrollout-f2-gateway/log-filter/internal/logfilter"
 )
 
 func TestWrongParametersAreRefused(t *testing.T) {

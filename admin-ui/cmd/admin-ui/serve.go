@@ -9,12 +9,12 @@ import (
 	"os"
 	"strings"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/apiclient"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/pages"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/session"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/apiclient"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/login"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/pages"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 )
 
 // uiSettings are all settings of the pages.

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/problem"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/problem"
 )
 
 func TestWrongParametersAreRefused(t *testing.T) {

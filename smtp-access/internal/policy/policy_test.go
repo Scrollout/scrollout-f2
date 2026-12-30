@@ -12,10 +12,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/revisions"
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/revisions/revisionstest"
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/tcp"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions/revisionstest"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/tcp"
 )
 
 func newPolicy(t *testing.T) (*Policy, *revisionstest.Settings) {

@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions"
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/revisions"
 )
 
 // maxMessages limits the memory. If a message is lost, its next recipient counts as a first one,

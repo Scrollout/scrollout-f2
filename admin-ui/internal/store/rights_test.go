@@ -8,7 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store/storetest"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store/storetest"
 )
 
 //go:embed testdata/state.sql

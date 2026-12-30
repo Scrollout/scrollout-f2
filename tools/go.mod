@@ -1,4 +1,4 @@
-module github.com/Scrollout/scrollout-f2/tools
+module github.com/Scrollout/scrollout-f2-gateway/tools
 
 go 1.27.5
 

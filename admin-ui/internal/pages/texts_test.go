@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	adminui "github.com/Scrollout/scrollout-f2/admin-ui"
+	adminui "github.com/Scrollout/scrollout-f2-gateway/admin-ui"
 )
 
 // A template uses a text as {{t "key"}}, and Go code as textKey("key").

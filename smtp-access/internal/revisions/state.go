@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/problem"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/problem"
 )
 
 // State is the model RevisionState of contracts/published-revisions.tsp.

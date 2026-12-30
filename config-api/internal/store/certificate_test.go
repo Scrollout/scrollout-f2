@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
 // authority signs the certificates of one test.

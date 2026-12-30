@@ -10,9 +10,9 @@ import (
 
 	"k8s.io/client-go/rest"
 
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/apply"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/apply"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
 func TestWrongParametersAreRefused(t *testing.T) {

@@ -11,13 +11,13 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/messagesettings"
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/policy"
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/problem"
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/revisions"
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/socketmap"
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/tcp"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/messagesettings"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/policy"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/problem"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/socketmap"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/tcp"
 )
 
 func main() {

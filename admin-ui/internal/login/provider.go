@@ -12,10 +12,10 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/session"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2-shared/identity"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 )
 
 // A page waits at most this long for the provider.

@@ -9,10 +9,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/db"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2-shared/postgrestest"
-	"github.com/Scrollout/scrollout-f2/admin-ui/db"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 )
 
 //go:embed age_sessions.sql

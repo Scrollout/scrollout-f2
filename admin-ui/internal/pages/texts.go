@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	adminui "github.com/Scrollout/scrollout-f2/admin-ui"
+	adminui "github.com/Scrollout/scrollout-f2-gateway/admin-ui"
 )
 
 // textKey names one text of texts/en.json. A test finds each missing and each unused key.

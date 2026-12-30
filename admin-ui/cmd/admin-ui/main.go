@@ -14,9 +14,9 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/db"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2-shared/postgres"
-	"github.com/Scrollout/scrollout-f2/admin-ui/db"
 )
 
 func main() {

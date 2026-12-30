@@ -9,10 +9,10 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/levels"
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/problem"
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/revisions"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/levels"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/problem"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions"
 )
 
 const maxBody = 1 << 20

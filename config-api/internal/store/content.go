@@ -7,7 +7,7 @@ import (
 	"net"
 	"strconv"
 
-	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
 )
 
 // These types are the stored form. The published revisions have the same form.

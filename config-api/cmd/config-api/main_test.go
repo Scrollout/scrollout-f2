@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
 )
 
 func TestMain(m *testing.M) { expect.Program(m, main) }

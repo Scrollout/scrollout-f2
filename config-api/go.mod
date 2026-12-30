@@ -1,4 +1,4 @@
-module github.com/Scrollout/scrollout-f2/config-api
+module github.com/Scrollout/scrollout-f2-gateway/config-api
 
 go 1.27.5
 

@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
 )
 
 // These types are the models of contracts/published-revisions.tsp.

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
 )
 
 func FuzzReadState(f *testing.F) {

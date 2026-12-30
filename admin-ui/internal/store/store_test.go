@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store/storetest"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store/storetest"
 )
 
 func hash(text string) store.Hash { return sha256.Sum256([]byte(text)) }

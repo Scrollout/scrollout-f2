@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store/queries"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store/queries"
 )
 
 // AddLoginAttempt also deletes the expired ones.

@@ -7,14 +7,14 @@ import (
 	"net/http"
 	"path"
 
+	adminui "github.com/Scrollout/scrollout-f2-gateway/admin-ui"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/apiclient"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/events"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/session"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
-	adminui "github.com/Scrollout/scrollout-f2/admin-ui"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/apiclient"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/events"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/login"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 )
 
 // Parts are what the pages need.

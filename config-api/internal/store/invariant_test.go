@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
 )
 
 // PostgreSQL never gives these rows. If it does, no mail server and no person may see them.

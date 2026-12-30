@@ -9,8 +9,8 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/Scrollout/scrollout-f2-gateway/log-filter/internal/logfilter"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
-	"github.com/Scrollout/scrollout-f2/log-filter/internal/logfilter"
 )
 
 func main() {

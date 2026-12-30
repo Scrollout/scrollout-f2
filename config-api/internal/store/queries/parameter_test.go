@@ -5,8 +5,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store/queries"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/store/queries"
 )
 
 // Each query refuses a wrong value before PostgreSQL gets it.

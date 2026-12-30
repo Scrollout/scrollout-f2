@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store"
 )
 
 // These types are the models of contracts/settings-api.tsp.

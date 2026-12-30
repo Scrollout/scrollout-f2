@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 
+	adminui "github.com/Scrollout/scrollout-f2-gateway/admin-ui"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
-	adminui "github.com/Scrollout/scrollout-f2/admin-ui"
 )
 
 // view is the content of one page.

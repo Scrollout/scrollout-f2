@@ -11,9 +11,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store/queries"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2-shared/postgres"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store/queries"
 )
 
 // ErrNotFound says that there is no such session or login attempt, or not any more.
