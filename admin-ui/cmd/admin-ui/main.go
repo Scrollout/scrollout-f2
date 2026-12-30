@@ -51,11 +51,11 @@ func (p program) start(ctx context.Context, arguments []string) int {
 
 // The names of the two services in the log.
 const (
-	pagesService     = "admin-ui"
 	migrationService = "admin-ui-migrate"
 )
 
 func readService(arguments []string) (string, error) {
+	const pagesService = "admin-ui"
 	switch {
 	case len(arguments) == 0:
 		return pagesService, nil

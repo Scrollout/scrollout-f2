@@ -158,7 +158,7 @@ export const typesNotRead = ["foo", "plain", '"text/plain"', "multipart/mixed", 
 
 export const hiddenForms = { longLines, characterSets, boundaries, joinedLines, conversion, base64AfterEnd } as const;
 
-/** Clean mail that is like the forms above. The filter must not refuse it. */
+/** Clean mail that is like the forms above. The filter must not reject it. */
 export const similarForms: Readonly<Record<string, string>> = {
   "a boundary on its own line": `Content-Type: multipart/mixed;\r\n\tboundary="c1"\r\n\r\n--c1\r\n${cleanText}--c1--`,
   "a boundary of 40 characters in the form of RFC 2231": oneBoundary(`boundary*=us-ascii'en'${"%61".repeat(40)}`, "a".repeat(40))(cleanLine),

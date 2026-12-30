@@ -16,8 +16,8 @@ type changeView struct {
 	Address string
 }
 
-func changeAddress(domain string, revision int64) string {
-	return domainAddress(domain) + "/changes/" + strconv.FormatInt(revision, 10)
+func changeAddress(domain string, revision apiclient.Revision) string {
+	return domainAddress(domain) + "/changes/" + revision.String()
 }
 
 // confirmationTime is how long the result page waits before it says that a confirmation is missing (FR-030).
@@ -107,7 +107,7 @@ func (p *Pages) readChange(v visit) (apiclient.Change, bool) {
 		p.notFound(v)
 		return apiclient.Change{}, false
 	}
-	change, err := p.api.GetChange(v.r.Context(), v.token, revision)
+	change, err := p.api.GetChange(v.r.Context(), v.token, apiclient.Revision(revision))
 	if err != nil {
 		p.fail(v, err)
 		return apiclient.Change{}, false

@@ -15,7 +15,9 @@ concurrency:
 jobs:
   filter-check:
     name: Send all normal and hostile messages to the filter
-    runs-on: ubuntu-latest
+    # Normally, the variable does not exist. In an outage of the runners of GitHub, the owner sets it for the organization,
+    # with the label of an own runner. Then a restart of the waiting runs uses that runner.
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 40
     steps:
       - name: Check out the gateway repository

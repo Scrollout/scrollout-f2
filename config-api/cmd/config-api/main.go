@@ -40,14 +40,14 @@ type program struct {
 
 // start gives the exit code.
 func (p program) start(ctx context.Context, arguments []string) int {
-	process, err := readProcess(arguments)
+	process, err := processOf(arguments)
 	if err != nil {
 		// A person reads this. Without a process type, the log has no name for the service.
 		_, _ = fmt.Fprintln(p.errorOutput, "config-api:", err)
 		return 1
 	}
 	config := platform.NewConfig(p.lookup)
-	logger := platform.NewLogger(p.output, "config-"+process, config.LogLevel())
+	logger := platform.NewLogger(p.output, "config-"+string(process), config.LogLevel())
 	if err := p.run(ctx, process, config, logger); err != nil {
 		logger.Error("the service ends with an error", slog.Any("error", err))
 		return 1
@@ -55,28 +55,40 @@ func (p program) start(ctx context.Context, arguments []string) int {
 	return 0
 }
 
-func readProcess(arguments []string) (string, error) {
+// processType says which part of the settings service runs in this process.
+type processType string
+
+const (
+	readProcess    processType = "read"
+	writeProcess   processType = "write"
+	workerProcess  processType = "worker"
+	migrateProcess processType = "migrate"
+)
+
+func processOf(arguments []string) (processType, error) {
 	if len(arguments) != 1 {
 		return "", errors.New("usage: config-api read | write | worker | migrate")
 	}
-	switch process := arguments[0]; process {
-	case "read", "write", "worker", "migrate":
+	switch process := processType(arguments[0]); process {
+	case readProcess, writeProcess, workerProcess, migrateProcess:
 		return process, nil
 	default:
 		return "", fmt.Errorf("unknown process type %q: use read, write, worker or migrate", process)
 	}
 }
 
-func (p program) run(ctx context.Context, process string, config *platform.Config, logger *slog.Logger) error {
+func (p program) run(ctx context.Context, process processType, config *platform.Config, logger *slog.Logger) error {
 	switch process {
-	case "migrate":
+	case migrateProcess:
 		if err := config.Err(); err != nil {
 			return err
 		}
 		return postgres.Migrate(ctx, logger, "", db.Files())
-	case "worker":
+	case workerProcess:
 		return serveWorker(ctx, config, logger, p.account)
-	default:
+	case readProcess, writeProcess:
 		return serveAPI(ctx, process, config, logger)
+	default:
+		return fmt.Errorf("the process type %q has no program", process)
 	}
 }

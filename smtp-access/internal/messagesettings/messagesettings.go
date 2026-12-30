@@ -15,11 +15,6 @@ import (
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 )
 
-const maxBody = 1 << 20
-
-// Rspamd adds the weights as binary numbers, so the sum of a message exactly at the limit can be slightly lower than the limit.
-const roundingError = 0.000001
-
 type request struct {
 	Revision   string   `json:"revision"`
 	Recipients []string `json:"recipients"`
@@ -27,7 +22,7 @@ type request struct {
 
 type settings struct {
 	Actions actions `json:"actions"`
-	// Rspamd refuses a message for now if it does not find this symbol.
+	// Rspamd rejects a message for now if it does not find this symbol.
 	Symbols []string `json:"symbols"`
 }
 
@@ -41,6 +36,8 @@ func Handler(logger *slog.Logger, get func(number revisions.Number) *revisions.R
 		return nil, err
 	}
 	mux := http.NewServeMux()
+	// Rspamd adds the weights as binary numbers, so the sum of a message exactly at the limit can be slightly lower than the limit.
+	const roundingError = 0.000001
 	mux.HandleFunc("POST /messageSettings", func(w http.ResponseWriter, r *http.Request) {
 		asked, err := readRequest(w, r)
 		if err != nil {
@@ -69,6 +66,7 @@ func Handler(logger *slog.Logger, get func(number revisions.Number) *revisions.R
 }
 
 func readRequest(w http.ResponseWriter, r *http.Request) (request, error) {
+	const maxBody = 1 << 20
 	content, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	if err != nil {
 		return request{}, err
@@ -80,11 +78,11 @@ func readRequest(w http.ResponseWriter, r *http.Request) (request, error) {
 
 // commonDomain finds the one hosted domain of all recipients.
 func commonDomain(revision *revisions.Revision, recipients []string) (revisions.Domain, bool) {
-	var common string
+	var common revisions.DomainName
 	for i, recipient := range recipients {
-		_, name, found := strings.CutLast(recipient, "@")
-		name = strings.ToLower(name)
-		if !found || i > 0 && name != common {
+		_, text, found := strings.CutLast(recipient, "@")
+		name, valid := revisions.ParseDomainName(text)
+		if !found || !valid || i > 0 && name != common {
 			return revisions.Domain{}, false
 		}
 		common = name

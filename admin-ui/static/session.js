@@ -4,11 +4,8 @@
 import { Backoff } from "./wait.js";
 
 const second = 1000;
-/** The warning comes 5 minutes before the end. WCAG asks for 20 seconds. */
-const warnAt = 300;
 /** Another tab can extend the session, so an open warning asks again. */
 const askAgain = 10 * second;
-const answerTime = 10 * second;
 /** The longest wait is short, so a fault that ends in time does not hide the warning. */
 const failures = new Backoff(second, askAgain);
 
@@ -33,7 +30,6 @@ function dialogOf(id) {
 const warning = dialogOf("session-warning");
 const lastWarning = dialogOf("session-last-warning");
 const ended = dialogOf("session-ended");
-const fault = warning.querySelector("[role=alert]");
 
 /** @type {HTMLDialogElement | null} */
 let current = null;
@@ -62,6 +58,7 @@ function show(next) {
  * @returns {void}
  */
 function showFault(isWrong) {
+  const fault = warning.querySelector("[role=alert]");
   if (fault instanceof HTMLElement) {
     fault.hidden = !isWrong;
   }
@@ -72,6 +69,8 @@ function showFault(isWrong) {
  * @returns {void}
  */
 function useTime({ secondsLeft, canExtend }) {
+  /** The warning comes 5 minutes before the end. WCAG asks for 20 seconds. */
+  const warnAt = 300;
   failures.reset();
   if (secondsLeft > warnAt) {
     show(null);
@@ -104,10 +103,11 @@ function useNoTime(method, status) {
 }
 
 /**
- * @param {"GET" | "POST"} method POST extends the session.
+ * @param {"GET" | "POST"} method - POST extends the session.
  * @returns {Promise<void>}
  */
 async function ask(method) {
+  const answerTime = 10 * second;
   clearTimeout(timer);
   turn += 1;
   const own = turn;

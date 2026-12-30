@@ -121,7 +121,7 @@ func TestTheNewestRevisionIsInUseAlsoAfterAStartWithoutTheControlPlane(t *testin
 		t.Errorf("Round = %v", err)
 	}
 	again.expect(t, "after a round without an answer", 3, nil, nil)
-	if _, found := again.Current().Domain("d3.example"); !found {
+	if _, found := again.Current().Domain(DomainName{"d3.example"}); !found {
 		t.Error("the revision has lost its domain")
 	}
 	if !slices.Equal(s.source.fetched, []Number{1, 2, 3}) {
@@ -239,6 +239,23 @@ func TestTheNewestAppliedRevisionIsNeverRefused(t *testing.T) {
 		from.list = List{NewestApplied: 3, Revisions: []Number{3}}
 		s.round(t)
 		s.expect(t, "3 is applied", 3, nil, nil)
+	})
+}
+
+// The next round repeats the load of the newest applied revision, so one round tries only once.
+func TestOnlyOneLayerRepeatsALoad(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		from := newSource(2)
+		s := start(t, t.TempDir(), from)
+		s.folder.do = steps(func(string) error { return errors.New("the disk is full") })
+		began := time.Now()
+		for range 2 {
+			if err := s.Round(t.Context()); err == nil {
+				t.Error("no error without the newest applied revision")
+			}
+		}
+		expect.Equal(t, "waits in two rounds", time.Since(began), time.Duration(0))
 	})
 }
 

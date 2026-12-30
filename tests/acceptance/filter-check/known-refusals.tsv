@@ -1,4 +1,4 @@
-# Normal mail that the filter refuses, with its reason. Each other normal message gets 250 at levels 1, 5 and 10.
+# Normal mail that the filter rejects, with its reason. Each other normal message gets 250 at levels 1, 5 and 10.
 # Message, reply at level 1, at level 5, at level 10, reason.
 # "spam": the points reach the limit of the level (5.0, 7.0 and 9.5). The reason has all points, and the three rules with the most.
 # "complex": the filter cannot read all of the message. The reason has the symbol of the rule and the part.

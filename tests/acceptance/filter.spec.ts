@@ -50,14 +50,6 @@ type Level = DomainSettings["spamLevel"];
 const levels: readonly Level[] = [1, 5, 10];
 const nextHop = "next-hop-1.f2.test:1025";
 
-/** research.md, R9: what each level does with each message. */
-const expected: Record<MessageName, Record<Level, string | RegExp>> = {
-  clean: { 1: accepted, 5: accepted, 10: accepted },
-  low: { 1: spam, 5: accepted, 10: accepted },
-  high: { 1: spam, 5: spam, 10: accepted },
-  gtube: { 1: gtube, 5: gtube, 10: gtube },
-};
-
 function newDomain(): string {
   return `s-${randomUUID().slice(0, 13)}.example`;
 }
@@ -97,6 +89,13 @@ test.beforeAll(async () => {
 });
 
 for (const level of levels) {
+  /** research.md, R9: what each level does with each message. */
+  const expected: Record<MessageName, Record<Level, string | RegExp>> = {
+    clean: { 1: accepted, 5: accepted, 10: accepted },
+    low: { 1: spam, 5: accepted, 10: accepted },
+    high: { 1: spam, 5: spam, 10: accepted },
+    gtube: { 1: gtube, 5: gtube, 10: gtube },
+  };
   for (const name of messageNames) {
     const reply = expected[name][level];
     const isAccepted = reply instanceof RegExp;
@@ -217,7 +216,7 @@ for (const level of levels) {
     const recipient = `user@${domain}`;
     const messages = new Map<string, string>();
     const wanted: Record<string, unknown> = {};
-    // Rspamd refuses GTUBE with its own reply, if it reads the text.
+    // Rspamd rejects GTUBE with its own reply, if it reads the text.
     for (const [text, reply] of [[gtubeLine, expect.stringMatching(gtubeOrTooComplex)], [phishing, tooComplex], [cleanLine, tooComplex]] as [string, unknown][]) {
       for (const [name, part] of Object.entries(wrongHeaders)) {
         for (const [place, message] of [["message", partAlone(recipient, part(text))], ["part", partAfterText(recipient, part(text))]] as const) {
@@ -249,7 +248,7 @@ for (const level of levels) {
   test(`level ${level} reads text that Rspamd skips (FR-035, FR-036, edge case)`, async () => {
     const domain = domains[level];
     const recipient = `user@${domain}`;
-    // The link has 6 points, so only level 1 refuses it.
+    // The link has 6 points, so only level 1 rejects it.
     const texts: [string, unknown][] = [[gtubeLine, gtube], [cleanLine, expect.stringMatching(accepted)], ...(level === 1 ? [[phishing, spam] as [string, unknown]] : [])];
     const messages = new Map<string, string>();
     const wanted: Record<string, unknown> = {};
@@ -277,7 +276,7 @@ for (const level of levels) {
     const wanted: Record<string, unknown> = { "GTUBE after a rule with many points": gtube };
     const texts = level === 1 ? [gtubeLine, phishing] : [gtubeLine];
     for (const text of texts) {
-      const reply = expect.stringMatching(text === gtubeLine ? gtubeOrTooComplex : spamOrTooComplex) as unknown;
+      const reply: unknown = expect.stringMatching(text === gtubeLine ? gtubeOrTooComplex : spamOrTooComplex);
       for (const [name, part] of Object.values(hiddenForms).flatMap((group) => Object.entries(group))) {
         void messages.set(`${name}, alone, ${text}`, partAlone(recipient, part(text)));
         wanted[`${name}, alone, ${text}`] = reply;
@@ -538,7 +537,7 @@ for (const [name, build] of Object.entries({ "many signs": manySigns, "the most 
 }
 
 // research.md, R10, "Limits against overload": they count for the complete message.
-test("the filter refuses a message whose parts need too much memory together (FR-042, FR-033)", async () => {
+test("the filter rejects a message whose parts need too much memory together (FR-042, FR-033)", async () => {
   test.setTimeout(120_000);
   const domain = domains[10];
   const recipient = `user@${domain}`;

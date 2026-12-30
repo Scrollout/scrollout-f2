@@ -37,8 +37,6 @@ export type Proxy = "mail-proxy" | "admin-proxy";
 /** Mail does not depend on these parts. */
 export const controlPlane = ["admin-ui", "config-read", "config-worker", "config-write", "keycloak", "postgresql"] as const satisfies readonly Part[];
 
-const statefulParts: ReadonlySet<Part> = new Set<Part>(["mta-in", "smtp-access", "postgresql"]);
-
 interface RunOptions {
   readonly input?: string;
   /** Milliseconds. */
@@ -84,6 +82,7 @@ export async function kubectl(args: readonly string[], options: RunOptions = {})
 }
 
 function workload(part: Part): string {
+  const statefulParts: ReadonlySet<Part> = new Set<Part>(["mta-in", "smtp-access", "postgresql"]);
   return `${statefulParts.has(part) ? "statefulset" : "deployment"}/${part}`;
 }
 

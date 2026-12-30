@@ -18,9 +18,6 @@ import (
 	"github.com/Scrollout/scrollout-f2-shared/identity"
 )
 
-// A page waits at most this long for the provider.
-const providerTime = 5 * time.Second
-
 // errAway means that the same login can work later. Each other error of a login is final.
 var errAway = errors.New("the identity provider does not answer")
 
@@ -66,6 +63,8 @@ func NewProvider(settings Settings) (*Provider, error) {
 	if err := settings.check(); err != nil {
 		return nil, err
 	}
+	// A page waits at most this long for the provider.
+	const providerTime = 5 * time.Second
 	return &Provider{settings: settings, client: &http.Client{Transport: identity.NewTransport(), Timeout: providerTime}, loading: make(chan struct{}, 1)}, nil
 }
 

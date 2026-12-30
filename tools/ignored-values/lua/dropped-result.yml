@@ -1,0 +1,111 @@
+# An assignment with fewer names than results drops the other ones without a sign: "local text = a:gsub(b, c)" loses the number.
+# "local text, _ = ..." and brackets around the call are explicit. "local _ = ..." discards all results.
+# It knows the number of results of a function in the same file, from its "return" with up to four values, and of the lists below.
+# No standard tool does this, as for the rule ignored-value.
+id: dropped-result
+language: Lua
+severity: error
+message: "This assignment drops a result of the call: add _ for it, or put the call in brackets."
+rule:
+  all:
+    - kind: assignment_statement
+    - not: { has: { kind: variable_list, regex: ^_$ } }
+    # With more than one expression, only the last one can give several results. No file here has this.
+    - has: { kind: expression_list, not: { has: { nthChild: 2 } } }
+    - any:
+        - all:
+            - has: { kind: expression_list, has: { kind: function_call, matches: call with two results } }
+            - not: { has: { kind: variable_list, has: { nthChild: 2 } } }
+        - all:
+            - has: { kind: expression_list, has: { kind: function_call, matches: call with three results } }
+            - not: { has: { kind: variable_list, has: { nthChild: 3 } } }
+        - all:
+            - has: { kind: expression_list, has: { kind: function_call, matches: call with four results } }
+            - not: { has: { kind: variable_list, has: { nthChild: 4 } } }
+utils:
+  call with two results:
+    any:
+      - matches: function of Lua or Rspamd with two results
+      - matches: own function with two results
+  call with three results:
+    any:
+      - matches: own function with three results
+      # The function of content-filter/tests/rules.lua. The rule cannot read another file, so a new one needs its line here.
+      - pattern: rules_of_test.load($$$)
+  call with four results: { matches: own function with four results }
+  # Each of them gives at least two results.
+  function of Lua or Rspamd with two results:
+    any:
+      - pattern: $TEXT:gsub($$$)
+      - pattern: string.gsub($$$)
+      - pattern: $TEXT:find($$$)
+      - pattern: string.find($$$)
+      - pattern: pcall($$$)
+      - pattern: $PART:get_type()
+      - pattern: rspamd_task.load_from_string($$$)
+  gives two results:
+    has:
+      field: body
+      has:
+        stopBy: { any: [{ kind: function_declaration }, { kind: function_definition }] }
+        kind: return_statement
+        has: { kind: expression_list, has: { nthChild: 2 } }
+  assignment of two results:
+    kind: assignment_statement
+    all:
+      - has: { kind: variable_list, has: { nthChild: 1, pattern: $NAME } }
+      - has: { kind: expression_list, has: { nthChild: 1, kind: function_definition, matches: gives two results } }
+  own function with two results:
+    all:
+      - has: { field: name, kind: identifier, pattern: $NAME }
+      - inside:
+          stopBy: end
+          has:
+            any:
+              - { kind: function_declaration, all: [{ has: { field: name, pattern: $NAME } }, { matches: gives two results }] }
+              - { matches: assignment of two results }
+              - { kind: variable_declaration, has: { matches: assignment of two results } }
+  gives three results:
+    has:
+      field: body
+      has:
+        stopBy: { any: [{ kind: function_declaration }, { kind: function_definition }] }
+        kind: return_statement
+        has: { kind: expression_list, has: { nthChild: 3 } }
+  assignment of three results:
+    kind: assignment_statement
+    all:
+      - has: { kind: variable_list, has: { nthChild: 1, pattern: $NAME } }
+      - has: { kind: expression_list, has: { nthChild: 1, kind: function_definition, matches: gives three results } }
+  own function with three results:
+    all:
+      - has: { field: name, kind: identifier, pattern: $NAME }
+      - inside:
+          stopBy: end
+          has:
+            any:
+              - { kind: function_declaration, all: [{ has: { field: name, pattern: $NAME } }, { matches: gives three results }] }
+              - { matches: assignment of three results }
+              - { kind: variable_declaration, has: { matches: assignment of three results } }
+  gives four results:
+    has:
+      field: body
+      has:
+        stopBy: { any: [{ kind: function_declaration }, { kind: function_definition }] }
+        kind: return_statement
+        has: { kind: expression_list, has: { nthChild: 4 } }
+  assignment of four results:
+    kind: assignment_statement
+    all:
+      - has: { kind: variable_list, has: { nthChild: 1, pattern: $NAME } }
+      - has: { kind: expression_list, has: { nthChild: 1, kind: function_definition, matches: gives four results } }
+  own function with four results:
+    all:
+      - has: { field: name, kind: identifier, pattern: $NAME }
+      - inside:
+          stopBy: end
+          has:
+            any:
+              - { kind: function_declaration, all: [{ has: { field: name, pattern: $NAME } }, { matches: gives four results }] }
+              - { matches: assignment of four results }
+              - { kind: variable_declaration, has: { matches: assignment of four results } }

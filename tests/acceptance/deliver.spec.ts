@@ -85,14 +85,14 @@ test("the domain name can have upper case (FR-034)", async () => {
   void await waitForMail("next-hop-2", subject);
 });
 
-test("a domain that was refused before gets mail after its change is applied (FR-033)", async () => {
+test("a domain that was rejected before gets mail after its change is applied (FR-033)", async () => {
   test.setTimeout(90_000);
   const domain = `late-${run}.example`;
   const recipient = `user@${domain}`;
   const subject = `late ${randomUUID()}`;
   const mail = { from: "sender@outside.example", recipients: [recipient], message: cleanMessage(recipient, subject) };
-  const refused = await sendMail(mail);
-  expect(refused.recipients).toEqual([expect.stringMatching(/^550 5\.7\.1 /u)]);
+  const rejected = await sendMail(mail);
+  expect(rejected.recipients).toEqual([expect.stringMatching(/^550 5\.7\.1 /u)]);
   const api = await administratorApi();
   void await api.apply(domain, { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 });
   // The same sender and recipient: Postfix must not answer from memory.
@@ -138,7 +138,7 @@ test("no address form opens the relay (1.3, SC-005)", async () => {
     ...doubleBounces,
   ];
   for (const recipient of recipients) {
-    // A session for each one: a refused recipient never changes the answer for the next one.
+    // A session for each one: a rejected recipient never changes the answer for the next one.
     // oxlint-disable-next-line no-await-in-loop -- one session after the other stays below the limit of connections.
     const result = await sendMail({ from: "sender@outside.example", recipients: [recipient], message: "x\r\n" });
     expect.soft(result.recipients, recipient).toEqual([expect.stringMatching(/^550 5\.7\.1 .*Relay access denied/u)]);
@@ -178,7 +178,7 @@ function each(commands: readonly string[], reply: RegExp): Record<string, unknow
   return Object.fromEntries(commands.map((command) => [command, expect.stringMatching(reply)]));
 }
 
-test("postmaster without a domain is refused at once (1.3, FR-034, SC-005)", async () => {
+test("postmaster without a domain is rejected at once (1.3, FR-034, SC-005)", async () => {
   const forms = [
     "<postmaster>",
     "<Postmaster>",

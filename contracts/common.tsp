@@ -1,8 +1,6 @@
 import "@typespec/http";
-import "@typespec/openapi";
 
 using TypeSpec.Http;
-using TypeSpec.OpenAPI;
 
 /** Types that both APIs share. */
 namespace ScrolloutF2;
@@ -30,11 +28,12 @@ scalar UriReference extends string;
 @friendlyName("Problem")
 model Problem {
   /**
-   * `/problems/` and one of: `unauthenticated`, `role-missing`, `not-found`, `malformed`, `invalid-values`,
+   * Address of the description. It ends with one of: `unauthenticated`, `role-missing`, `not-found`, `malformed`, `invalid-values`,
    * `precondition-required`, `domain-changed`, `domain-exists`, `domains-not-in-revision`, `too-large`,
    * `unsupported-media-type`, `method-not-allowed`, `unavailable`, `internal`.
    */
-  type: UriReference;
+  @pattern("^https://github\\.com/Scrollout/scrollout-f2-gateway/blob/main/docs/problems\\.md#[a-z]+(-[a-z]+)*$")
+  type: url;
 
   title: string;
   status: int32;

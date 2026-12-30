@@ -8,21 +8,16 @@ local rspamd_text = require 'rspamd_text'
 local rspamd_trie = require 'rspamd_trie'
 local rspamd_util = require 'rspamd_util'
 
--- At the delivery, Postfix breaks each line after this number of bytes, and starts the next one with a space.
-local line_limit = 998
-
--- A token of RFC 2045, section 5.1: ASCII without spaces, control characters and "tspecials".
-local token = '^[^%s%c\128-\255()<>@,;:\\"/%[%]?=]+$'
-
--- Rspamd finds these formats in the text itself, and then does not read the part as text.
-local text_formats = { csv = true, ics = true, svg = true, vcf = true, xml = true }
-
 local function has_valid_type(part)
+  -- A token of RFC 2045, section 5.1: ASCII without spaces, control characters and "tspecials".
+  local token = '^[^%s%c\128-\255()<>@,;:\\"/%[%]?=]+$'
   local main, sub = part:get_type()
   return not part:is_broken() and tostring(main or ''):find(token) ~= nil and tostring(sub or ''):find(token) ~= nil
 end
 
 local function has_long_line(text)
+  -- At the delivery, Postfix breaks each line after this number of bytes, and starts the next one with a space.
+  local line_limit = 998
   local start = 1
   repeat
     local line_end = text:find('\n', start, true) or #text + 1
@@ -50,10 +45,6 @@ local function has_only_header_lines(part)
   return true
 end
 
--- The start of a word that is the name of a parameter. After "=", the word is part of a value.
--- This also finds a name in a comment, because not each mail program knows comments.
-local name_start = '%f[^%s%c\128-\255()<>@,;:\\"/%[%]?]'
-
 -- The value of a parameter in a header as it was sent, and if it has quotes: a word or a text in quotes.
 local function read_value(text, value_start)
   local quoted = text:match('^"([^"]*)"%s*[;(]', value_start)
@@ -70,7 +61,7 @@ local function decode_piece(value, is_first)
       return nil
     end
   end
-  value = value:sub(start):gsub('%%(%x%x)', function(code) return string.char(tonumber(code, 16)) end)
+  value = (value:sub(start):gsub('%%(%x%x)', function(code) return string.char(tonumber(code, 16)) end))
   -- Not each mail program uses this character set. So the characters must be the same with it and without it.
   local is_same = character_set == '' or value == ''
     or tostring(rspamd_util.to_utf8(value, character_set) or '') == value
@@ -120,6 +111,9 @@ end
 -- A parameter that decides how a mail program reads the part. Mail programs read each other value in different ways.
 -- Gives false if its form is not valid, and nil if it is absent.
 local function read_parameter(header, name)
+  -- The start of a word that is the name of a parameter. After "=", the word is part of a value.
+  -- This also finds a name in a comment, because not each mail program knows comments.
+  local name_start = '%f[^%s%c\128-\255()<>@,;:\\"/%[%]?]'
   local text = header .. ';'
   local lower = text:lower()
   local pieces, count = {}, 0
@@ -156,7 +150,7 @@ end
 local function headers_of(part, name)
   local values = {}
   for _, header in ipairs(part:get_header_full(name) or {}) do
-    values[#values + 1] = tostring(header.raw or ''):gsub('^[^:]*:', '')
+    values[#values + 1] = (tostring(header.raw or ''):gsub('^[^:]*:', ''))
   end
   return values
 end
@@ -177,7 +171,7 @@ end
 local function has_valid_content_type(part)
   local first
   for _, value in ipairs(headers_of(part, 'Content-Type')) do
-    local same = value:gsub('%s+', ' ')
+    local same, _ = value:gsub('%s+', ' ')
     if has_long_line('Content-Type:' .. value) or (first and first ~= same) then
       return false
     end
@@ -189,11 +183,6 @@ local function has_valid_content_type(part)
   return true
 end
 
--- RFC 2045, section 6.1. The first three do not change the text.
-local encodings = {
-  ['7bit'] = 'same', ['8bit'] = 'same', binary = 'same', ['quoted-printable'] = 'other', base64 = 'other',
-}
-
 -- RFC 2045, section 6.8: "=" stands only at the end of the data. Rspamd stops there, and some mail programs read on.
 local function goes_on_after_end(part)
   local text = part:get_raw_content()
@@ -202,6 +191,10 @@ local function goes_on_after_end(part)
 end
 
 local function has_valid_encoding(part)
+  -- RFC 2045, section 6.1. The first three do not change the text.
+  local encodings = {
+    ['7bit'] = 'same', ['8bit'] = 'same', binary = 'same', ['quoted-printable'] = 'other', base64 = 'other',
+  }
   local first
   for _, header in ipairs(headers_of(part, 'Content-Transfer-Encoding')) do
     if #header > 200 then
@@ -221,7 +214,7 @@ end
 -- For a next hop that does not offer 8BITMIME, Postfix writes "=", control characters and 8-bit characters as "=" and
 -- two digits, and also a space at the end of a line. Gives the text that becomes this boundary, or nil.
 local function text_before_conversion(boundary)
-  local text = boundary:gsub('=([0-9A-F][0-9A-F])', function(code)
+  local text, _ = boundary:gsub('=([0-9A-F][0-9A-F])', function(code)
     local character = string.char(tonumber(code, 16))
     return character:find('[%c\128-\255= ]') and character or nil
   end)
@@ -289,7 +282,7 @@ end
 
 -- The sender calls the part a text, but Rspamd does not read it as one.
 local function is_skipped_text(part)
-  local main = part:get_type()
+  local main, _ = part:get_type()
   return not part:is_text() and not part:is_multipart() and tostring(main or ''):lower() == 'text'
 end
 
@@ -310,38 +303,43 @@ local function without_gaps(text)
   return clean:find(unknown_sign, 1, true) and rspamd_text.fromstring((tostring(clean):gsub(unknown_sign, ''))) or clean
 end
 
--- Each ASCII character, and the codes that change to other characters in UTF-7, HZ and ISO 2022.
-local ascii_sample = '+ADo- ~{!!~} \27$B!!\27(B \14!!\15'
-for code = 0, 127 do
-  ascii_sample = ascii_sample .. string.char(code)
-end
-
 -- The character sets in the header, and in the text itself in HTML and XML, that change ASCII characters.
 -- No other one can hide a word or a link.
-local function character_sets(part, text)
-  local names, known = {}, {}
-  local function add(name)
-    if name and name ~= '' and not known[name] then
-      known[name] = true
-      local sample = rspamd_util.to_utf8(ascii_sample, name)
-      if sample and tostring(sample) ~= ascii_sample then
-        names[#names + 1] = name
+local character_sets
+do
+  -- Each ASCII character, and the codes that change to other characters in UTF-7, HZ and ISO 2022.
+  local ascii_sample = '+ADo- ~{!!~} \27$B!!\27(B \14!!\15'
+  for code = 0, 127 do
+    ascii_sample = ascii_sample .. string.char(code)
+  end
+
+  character_sets = function(part, text)
+    local names, known = {}, {}
+    local function add(name)
+      if name and name ~= '' and not known[name] then
+        known[name] = true
+        local sample = rspamd_util.to_utf8(ascii_sample, name)
+        if sample and tostring(sample) ~= ascii_sample then
+          names[#names + 1] = name
+        end
       end
     end
-  end
-  add(read_parameter(headers_of(part, 'Content-Type')[1] or '', 'charset'))
-  local source = part:is_text() and not part:get_text():is_html() and '' or tostring(ascii_of(text))
-  for _, pattern in ipairs({ '[Cc][Hh][Aa][Rr][Ss][Ee][Tt]', '[Ee][Nn][Cc][Oo][Dd][Ii][Nn][Gg]' }) do
-    for name in source:gmatch(pattern .. '%s*=%s*["\']?%s*([%w_:.+-]+)') do
-      add(name)
+    add(read_parameter(headers_of(part, 'Content-Type')[1] or '', 'charset'))
+    local source = part:is_text() and not part:get_text():is_html() and '' or tostring(ascii_of(text))
+    for _, pattern in ipairs({ '[Cc][Hh][Aa][Rr][Ss][Ee][Tt]', '[Ee][Nn][Cc][Oo][Dd][Ii][Nn][Gg]' }) do
+      for name in source:gmatch(pattern .. '%s*=%s*["\']?%s*([%w_:.+-]+)') do
+        add(name)
+      end
     end
+    return names
   end
-  return names
 end
 
 -- A text in a format that Rspamd skips. Rspamd does not find the format after a byte order mark, after an empty line,
 -- in lower case and in some character sets.
 local function has_text_format(part, text)
+  -- Rspamd finds these formats in the text itself, and then does not read the part as text.
+  local text_formats = { csv = true, ics = true, svg = true, vcf = true, xml = true }
   if text_formats[part:get_detected_ext() or ''] then
     return true
   end
@@ -369,32 +367,32 @@ local function joined(text)
   return (text:gsub(' \r?\n>* ?', ''))
 end
 
--- Rspamd keeps about 130 bytes for each start of a link or a mail address in each reading, also if no link follows.
--- The memory of the filter is enough for one complete message full of them, and for these numbers in all other readings
--- of the message together. The size is the one of the largest message.
-local most_character_sets = 4
-local most_link_starts = 1000000
-local most_bytes = 26214400
-
--- The starts that Rspamd looks for. The point is for "www.", "ftp." and each known end of a domain name, e.g. ".com".
--- In HTML, "&" can be the code of each character of them. With only this flag, no character has a special meaning.
-local link_starts = rspamd_trie.create({
-  '@', '&', '.', 'ftp:', 'http:', 'https:', 'tel:', 'mailto:', 'callto:', 'h323:', 'sip:', 'file:', 'news:', 'nntp:',
-  'telnet:', 'webcal:',
-}, rspamd_trie.flags.icase)
-
 -- Counts a reading. Gives false if the other readings of the message are too large.
-local function has_memory_for(used, text)
-  used.bytes = used.bytes + #text
-  if used.bytes <= most_bytes then
-    -- The result says only if a start is there. The function counts all of them.
-    local _ = link_starts:match(text, function()
-      used.links = used.links + 1
-      return used.links > most_link_starts and 1 or 0
-    end)
+local has_memory_for
+do
+  -- The starts that Rspamd looks for. The point is for "www.", "ftp." and each known end of a domain name, e.g. ".com".
+  -- In HTML, "&" can be the code of each character of them. With only this flag, no character has a special meaning.
+  local link_starts = rspamd_trie.create({
+    '@', '&', '.', 'ftp:', 'http:', 'https:', 'tel:', 'mailto:', 'callto:', 'h323:', 'sip:', 'file:', 'news:', 'nntp:',
+    'telnet:', 'webcal:',
+  }, rspamd_trie.flags.icase)
+
+  has_memory_for = function(used, text)
+    -- Rspamd keeps about 130 bytes for each start of a link or a mail address in each reading, also if no link follows.
+    -- The memory of the filter is enough for one complete message full of them, and for these numbers in all other
+    -- readings of the message together. The size is the one of the largest message.
+    local most_link_starts, most_bytes = 1000000, 26214400
+    used.bytes = used.bytes + #text
+    if used.bytes <= most_bytes then
+      -- The result says only if a start is there. The function counts all of them.
+      local _ = link_starts:match(text, function()
+        used.links = used.links + 1
+        return used.links > most_link_starts and 1 or 0
+      end)
+    end
+    used.is_incomplete = used.is_incomplete or used.bytes > most_bytes or used.links > most_link_starts
+    return not used.is_incomplete
   end
-  used.is_incomplete = used.is_incomplete or used.bytes > most_bytes or used.links > most_link_starts
-  return not used.is_incomplete
 end
 
 -- Gives a reading of a part to the rules, if it has other ASCII characters than the readings before it.
@@ -444,6 +442,7 @@ end
 -- Gives each reading of the part to the rules. "used" counts for the complete message.
 -- Gives false if it cannot read the part completely.
 local function add_readings(task, part, used)
+  local most_character_sets = 4
   local readings, source, decoded
   if part:is_text() then
     readings, source, decoded = readings_of_text(task, part, used)

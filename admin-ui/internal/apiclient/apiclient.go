@@ -23,13 +23,9 @@ import (
 )
 
 const (
-	callTime = 5 * time.Second
 	// Far above the largest list, but it protects the memory of this service.
 	maxAnswer = 16 << 20
 )
-
-// One entity tag (RFC 9110, section 8.8.3). The browser sends it back in a form, so it can have any text.
-var entityTag = regexp.MustCompile(`^(W/)?"[\x21\x23-\x7e]*"$`)
 
 // Client makes each call once. After a failure, the person decides about a second try.
 type Client struct {
@@ -49,6 +45,7 @@ func New(address string) (*Client, error) {
 	if err := assert.WebAddress("address", address); err != nil {
 		return nil, err
 	}
+	const callTime = 5 * time.Second
 	return &Client{
 		address: strings.TrimSuffix(address, "/"),
 		http: &http.Client{
@@ -74,7 +71,7 @@ func isHealthy(err error) bool {
 	return err == nil
 }
 
-// GetCurrentUser gives the person behind the token. The API refuses a person without the role Administrator.
+// GetCurrentUser gives the person behind the token. The API rejects a person without the role Administrator.
 func (c *Client) GetCurrentUser(ctx context.Context, token string) (User, error) {
 	var user User
 	_, err := c.read(ctx, token, "/users/me", &user)
@@ -102,12 +99,12 @@ func (c *Client) GetDomain(ctx context.Context, token, domain string) (Domain, e
 }
 
 // GetChange gives the record of one change with its result.
-func (c *Client) GetChange(ctx context.Context, token string, revision int64) (Change, error) {
+func (c *Client) GetChange(ctx context.Context, token string, revision Revision) (Change, error) {
 	if err := assert.Parameter("revision", revision > 0, "use the number of a revision"); err != nil {
 		return Change{}, err
 	}
 	var change Change
-	_, err := c.read(ctx, token, "/changes/"+strconv.FormatInt(revision, 10), &change)
+	_, err := c.read(ctx, token, "/changes/"+revision.String(), &change)
 	return change, err
 }
 
@@ -141,6 +138,8 @@ func (c *Client) AddDomain(ctx context.Context, token, domain string, values Dom
 
 // ChangeDomain stores new values, if the domain still has the version of this ETag.
 func (c *Client) ChangeDomain(ctx context.Context, token, domain, etag string, values DomainValues) (Change, error) {
+	// One entity tag (RFC 9110, section 8.8.3). The browser sends it back in a form, so it can have any text.
+	entityTag := regexp.MustCompile(`^(W/)?"[\x21\x23-\x7e]*"$`)
 	if err := assert.Parameter("etag", entityTag.MatchString(etag), "use the ETag of the domain"); err != nil {
 		return Change{}, err
 	}

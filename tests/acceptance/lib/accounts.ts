@@ -15,7 +15,6 @@ export interface Account {
 }
 
 const base = `https://${system.loginHost}`;
-const stepSeconds = 30;
 
 /** The account that the installation created. */
 export async function temporaryAccount(): Promise<Account> {
@@ -142,6 +141,7 @@ function codeOf(secret: string, step: number): string {
 
 /** The next code that the provider has not seen. It also takes the code of the next step, so this rarely waits. */
 export async function nextCode(account: Account): Promise<string> {
+  const stepSeconds = 30;
   if (account.oneTimeSecret === undefined) {
     throw new Error("the account has no one-time code yet");
   }

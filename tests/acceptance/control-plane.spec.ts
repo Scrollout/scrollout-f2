@@ -38,7 +38,6 @@ import {
 
 const before = { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 } as const;
 const after = { nextHop: "next-hop-2.f2.test:1025", spamLevel: 5 } as const;
-const mailPath = ["smtp-access", "content-filter", "mta-in"] as const;
 
 function newDomain(): string {
   return `c-${randomUUID().slice(0, 13)}.example`;
@@ -93,6 +92,7 @@ async function expectApplied(): Promise<void> {
 }
 
 test("mail flows without the control plane, also after a restart of the mail path (3.1, 3.8, FR-044, FR-052, SC-007, Q-33, Q-47)", async () => {
+  const mailPath = ["smtp-access", "content-filter", "mta-in"] as const;
   await expectNormalMail();
   await stopControlPlane();
   await expectNormalMail();
@@ -141,9 +141,8 @@ for (const moment of [0, 300, 700]) {
   });
 }
 
-const notConfirmed = "The mail server has not confirmed this change yet. The previous settings can still be in use.";
-
-test("after 60 seconds without an answer of the mail server, the page says so (FR-030)", async ({ page }) => {
+test("after 60 seconds without an answer of the gateway, the page says so (FR-030)", async ({ page }) => {
+  const notConfirmed = "The gateway has not confirmed this change yet. The previous settings can still be in use.";
   void await logInNewAdministrator(page);
   await openDomain(page, domain);
   await field(page, "Next hop").fill(after.nextHop);

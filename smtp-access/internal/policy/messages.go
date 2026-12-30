@@ -7,13 +7,9 @@ import (
 	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/revisions"
 )
 
-// maxMessages limits the memory. If a message is lost, its next recipient counts as a first one,
-// and the check of all recipients in package messagesettings still refuses a second domain.
-const maxMessages = 100_000
-
 type message struct {
 	revision revisions.Number
-	domain   string
+	domain   revisions.DomainName
 }
 
 // messages remembers each message until a time after its first recipient.

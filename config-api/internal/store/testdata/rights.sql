@@ -1,22 +1,23 @@
 -- Each attempt runs alone after state.sql. A number is the error code that PostgreSQL must give (42501: no right).
+-- "SELECT *" needs the right for each column, and nothing reads the columns.
 
 -- attempt: config-read | allowed | reads revision
-SELECT * FROM revision;
+SELECT * FROM revision; -- noqa: AM04
 
 -- attempt: config-read | allowed | reads change_record
-SELECT * FROM change_record;
+SELECT * FROM change_record; -- noqa: AM04
 
 -- attempt: config-read | allowed | reads publication
-SELECT * FROM publication;
+SELECT * FROM publication; -- noqa: AM04
 
 -- attempt: config-read | allowed | reads refusal
-SELECT * FROM refusal;
+SELECT * FROM refusal; -- noqa: AM04
 
 -- attempt: config-read | allowed | reads apply_result
-SELECT * FROM apply_result;
+SELECT * FROM apply_result; -- noqa: AM04
 
 -- attempt: config-read | allowed | reads current_publication
-SELECT * FROM current_publication;
+SELECT * FROM current_publication; -- noqa: AM04
 
 -- attempt: config-write | allowed | reads revisions
 SELECT number, base_number, content FROM revision;
@@ -36,16 +37,16 @@ VALUES (600, 'i', 's', 'n', 'b.example', 'add', '{}') RETURNING changed_at;
 SELECT number, base_number FROM revision;
 
 -- attempt: config-worker | allowed | reads publication
-SELECT * FROM publication;
+SELECT * FROM publication; -- noqa: AM04
 
 -- attempt: config-worker | allowed | reads refusal
-SELECT * FROM refusal;
+SELECT * FROM refusal; -- noqa: AM04
 
 -- attempt: config-worker | allowed | reads apply_result
-SELECT * FROM apply_result;
+SELECT * FROM apply_result; -- noqa: AM04
 
 -- attempt: config-worker | allowed | reads current_publication
-SELECT * FROM current_publication;
+SELECT * FROM current_publication; -- noqa: AM04
 
 -- attempt: config-worker | allowed | publishes and raises the number
 INSERT INTO publication (revision_number) VALUES (500);
@@ -243,13 +244,13 @@ SELECT new_values FROM change_record;
 SELECT finished_at FROM apply_result;
 
 -- attempt: config-write | 42501 | reads publication
-SELECT * FROM publication;
+SELECT * FROM publication; -- noqa: AM04
 
 -- attempt: config-write | 42501 | reads refusal
-SELECT * FROM refusal;
+SELECT * FROM refusal; -- noqa: AM04
 
 -- attempt: config-write | 42501 | reads current_publication
-SELECT * FROM current_publication;
+SELECT * FROM current_publication; -- noqa: AM04
 
 -- attempt: config-write | 42501 | sets the time of a change
 INSERT INTO revision (number, base_number, content) VALUES (600, 500, '[]');
@@ -339,7 +340,7 @@ INSERT INTO apply_result (revision_number, result, finished_at) VALUES (400, 'ap
 CREATE TABLE x (y int);
 
 -- attempt: config-read | 42501 | reads the list of migrations
-SELECT * FROM goose_db_version;
+SELECT * FROM goose_db_version; -- noqa: AM04
 
 -- attempt: config-read | 42501 | switches a rule off
 ALTER TABLE revision DISABLE ROW LEVEL SECURITY;
@@ -351,7 +352,7 @@ SET ROLE "config-migrate";
 CREATE TABLE x (y int);
 
 -- attempt: config-write | 42501 | reads the list of migrations
-SELECT * FROM goose_db_version;
+SELECT * FROM goose_db_version; -- noqa: AM04
 
 -- attempt: config-write | 42501 | switches a rule off
 ALTER TABLE revision DISABLE ROW LEVEL SECURITY;
@@ -363,7 +364,7 @@ SET ROLE "config-migrate";
 CREATE TABLE x (y int);
 
 -- attempt: config-worker | 42501 | reads the list of migrations
-SELECT * FROM goose_db_version;
+SELECT * FROM goose_db_version; -- noqa: AM04
 
 -- attempt: config-worker | 42501 | switches a rule off
 ALTER TABLE revision DISABLE ROW LEVEL SECURITY;

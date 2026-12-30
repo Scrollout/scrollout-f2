@@ -195,7 +195,7 @@ export const wrongHeaders: Record<string, PartWith> = {
   "two encodings": encoded("Content-Transfer-Encoding: 7bit\r\nContent-Transfer-Encoding: base64"),
 };
 
-/** `b` must not be the start of the boundary, see twoBoundaries: the filter refuses such a message (RFC 2046, section 5.1.1). */
+/** `b` must not be the start of the boundary, see twoBoundaries: the filter rejects such a message (RFC 2046, section 5.1.1). */
 export function oneBoundary(parameters: string, boundary = "c2"): PartWith {
   return (text) => `Content-Type: multipart/mixed; ${parameters}\r\n\r\n--${boundary}\r\nContent-Type: text/plain\r\n\r\n${text}\r\n--${boundary}--`;
 }

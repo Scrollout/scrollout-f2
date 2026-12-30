@@ -15,19 +15,13 @@ import (
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 )
 
-const (
-	// A new form shows this level ("Valid values" of the specification).
-	standardLevel = 5
-	// The values need less than 1 KB.
-	maxForm = 16 << 10
-)
-
 // formView is the form for one domain, with the values that the person entered.
 type formView struct {
-	Action    string
-	IsNew     bool
-	Domain    string
-	NextHop   string
+	Action  string
+	IsNew   bool
+	Domain  string
+	NextHop apiclient.NextHop
+	// SpamLevel is the text that the browser sent. It can be no number.
 	SpamLevel string
 	// ETag is the version of the domain that the person has seen.
 	ETag string
@@ -66,30 +60,22 @@ type fault struct {
 	Address string
 }
 
-// faultTexts has a text for each code of the settings API.
-var faultTexts = map[string]textKey{
-	"required":             textKey("fault.required"),
-	"not-a-domain-name":    textKey("fault.notADomainName"),
-	"not-a-next-hop":       textKey("fault.notANextHop"),
-	"port-out-of-range":    textKey("fault.portOutOfRange"),
-	"is-the-gateway":       textKey("fault.isTheGateway"),
-	"not-an-offered-level": textKey("fault.notAnOfferedLevel"),
-}
-
 func newDomainForm(domain string, values apiclient.DomainValues) formView {
 	return formView{
-		Action: "/domains/new", IsNew: true, Domain: domain, NextHop: values.NextHop, SpamLevel: strconv.Itoa(values.SpamLevel),
+		Action: "/domains/new", IsNew: true, Domain: domain, NextHop: values.NextHop, SpamLevel: values.SpamLevel.String(),
 	}
 }
 
 func existingDomainForm(found apiclient.Domain) formView {
 	return formView{
 		Action: domainAddress(found.Domain), Domain: found.Domain, ETag: found.ETag,
-		NextHop: found.NextHop, SpamLevel: strconv.Itoa(found.SpamLevel),
+		NextHop: found.NextHop, SpamLevel: found.SpamLevel.String(),
 	}
 }
 
 func (p *Pages) newForm(v visit) {
+	// A new form shows this level ("Valid values" of the specification).
+	const standardLevel = 5
 	p.showForm(v, http.StatusOK, newDomainForm("", apiclient.DomainValues{SpamLevel: standardLevel}))
 }
 
@@ -163,6 +149,8 @@ func (p *Pages) keepForm(v visit, err error) {
 
 // readForm answers itself if the form is not readable. It checks no value, because the API does this (FR-017).
 func (p *Pages) readForm(v visit) (formView, bool) {
+	// The values need less than 1 KB.
+	const maxForm = 16 << 10
 	v.r.Body = http.MaxBytesReader(v.w, v.r.Body, maxForm)
 	if err := v.r.ParseForm(); err != nil {
 		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
@@ -173,7 +161,7 @@ func (p *Pages) readForm(v visit) (formView, bool) {
 		return formView{}, false
 	}
 	form := formView{
-		NextHop: v.r.PostFormValue("nextHop"), SpamLevel: v.r.PostFormValue("spamLevel"), ETag: v.r.PostFormValue("etag"),
+		NextHop: apiclient.NextHop(v.r.PostFormValue("nextHop")), SpamLevel: v.r.PostFormValue("spamLevel"), ETag: v.r.PostFormValue("etag"),
 	}
 	if form.Domain = v.r.PathValue("domain"); form.Domain != "" {
 		form.Action = domainAddress(form.Domain)
@@ -183,13 +171,13 @@ func (p *Pages) readForm(v visit) (formView, bool) {
 	return form, true
 }
 
-// values are for the API. A level that is no number becomes 0, and the API refuses it.
+// values are for the API. A level that is no number becomes 0, and the API rejects it.
 func (f *formView) values() apiclient.DomainValues {
 	level, err := strconv.Atoi(f.SpamLevel)
 	if err != nil {
 		level = 0
 	}
-	return apiclient.DomainValues{NextHop: f.NextHop, SpamLevel: level}
+	return apiclient.DomainValues{NextHop: f.NextHop, SpamLevel: apiclient.SpamLevel(level)}
 }
 
 // toChange shows the page of a stored change. A reload of this page does not save again.
@@ -203,7 +191,7 @@ func (p *Pages) afterSave(v visit, form formView, change apiclient.Change, err e
 		// The settings API gets the call from the admin UI, so only this log line has the address of the person. The revision
 		// joins both. A second save that stores nothing gets no line.
 		events.LogEvent(v.r, p.logger, slog.LevelInfo, events.EventChangeStored,
-			slog.String("revision", strconv.FormatInt(change.Revision, 10)), slog.String("account", v.account.Subject))
+			slog.String("revision", change.Revision.String()), slog.String("account", v.account.Subject))
 		toChange(v, change)
 		return
 	}
@@ -226,8 +214,10 @@ func (p *Pages) afterSave(v visit, form formView, change apiclient.Change, err e
 		p.showForm(v, http.StatusConflict, form)
 	case apiclient.TypeDomainChanged:
 		p.showConflict(v, form, last)
-	default:
+	case apiclient.TypeUnauthenticated, apiclient.TypeRoleMissing, apiclient.TypeNotFound:
 		p.notSaved(v, form, err)
+	default:
+		p.noAnswerToSave(v, form, err)
 	}
 }
 
@@ -255,12 +245,12 @@ func (f *formView) isStoredBy(account store.Account, last apiclient.Change) bool
 }
 
 // storedForm writes a next hop as the settings API stores it, but always with its port. It checks nothing:
-// the API refuses a text that is no next hop.
-func storedForm(nextHop string) string {
-	host, port, err := net.SplitHostPort(nextHop)
+// the API rejects a text that is no next hop.
+func storedForm(nextHop apiclient.NextHop) apiclient.NextHop {
+	host, port, err := net.SplitHostPort(string(nextHop))
 	if err != nil {
 		// A name without a port, or an IPv6 address, whose brackets are optional.
-		host, port = strings.Trim(nextHop, "[]"), "25"
+		host, port = strings.Trim(string(nextHop), "[]"), "25"
 	}
 	if strings.ContainsAny(host, "[]") {
 		return nextHop
@@ -269,13 +259,13 @@ func storedForm(nextHop string) string {
 	if address, err := netip.ParseAddr(host); err == nil {
 		host = address.Unmap().String()
 	}
-	return net.JoinHostPort(host, strings.TrimLeft(port, "0"))
+	return apiclient.NextHop(net.JoinHostPort(host, strings.TrimLeft(port, "0")))
 }
 
 // conflictText names the cause of the other version. A version is the number of a change (contract of the settings API). If the
 // form shows a change that failed later, its values went back, and no other person changed them.
 func (f *formView) conflictText(last apiclient.Change) textKey {
-	if last.Result == apiclient.Failed && f.ETag == `"`+strconv.FormatInt(last.Revision, 10)+`"` {
+	if last.Result == apiclient.Failed && f.ETag == `"`+last.Revision.String()+`"` {
 		return textKey("error.domainChangedBack")
 	}
 	return textKey("error.domainChanged")
@@ -297,7 +287,9 @@ func (p *Pages) showConflict(v visit, form formView, last apiclient.Change) {
 
 func (p *Pages) notSaved(v visit, form formView, err error) {
 	switch problemType(err) {
-	case apiclient.TypeUnauthenticated, apiclient.TypeRoleMissing:
+	case apiclient.TypeUnauthenticated, apiclient.TypeRoleMissing,
+		// afterSave answers them, and the question for the values in use never gets one.
+		apiclient.TypeInvalidValues, apiclient.TypeDomainChanged, apiclient.TypeDomainExists:
 		p.fail(v, err)
 	case apiclient.TypeNotFound:
 		// Nobody can remove a domain. So the person changed a domain that waited, and its addition has failed.
@@ -306,16 +298,30 @@ func (p *Pages) notSaved(v visit, form formView, err error) {
 		again.Summary = &summary{Text: textKey("form.additionFailed")}
 		p.showForm(v, http.StatusConflict, again)
 	default:
-		p.logger.WarnContext(v.r.Context(), "a change was not saved", slog.Any("error", err))
-		form.Summary = &summary{Text: textKey("error.notSaved")}
-		p.showForm(v, http.StatusServiceUnavailable, form)
+		p.noAnswerToSave(v, form, err)
 	}
+}
+
+// noAnswerToSave is for no answer, and for a type of a later version of the API. The form keeps all entered values.
+func (p *Pages) noAnswerToSave(v visit, form formView, err error) {
+	p.logger.WarnContext(v.r.Context(), "a change was not saved", slog.Any("error", err))
+	form.Summary = &summary{Text: textKey("error.notSaved")}
+	p.showForm(v, http.StatusServiceUnavailable, form)
 }
 
 // addFaults puts each message next to its field and into the summary.
 func (f *formView) addFaults(err error) {
 	f.Summary = &summary{Text: textKey("error.values")}
 	problem, _ := errors.AsType[*apiclient.Problem](err)
+	// faultTexts has a text for each code of the settings API.
+	faultTexts := map[string]textKey{
+		"required":             textKey("fault.required"),
+		"not-a-domain-name":    textKey("fault.notADomainName"),
+		"not-a-next-hop":       textKey("fault.notANextHop"),
+		"port-out-of-range":    textKey("fault.portOutOfRange"),
+		"is-the-gateway":       textKey("fault.isTheGateway"),
+		"not-an-offered-level": textKey("fault.notAnOfferedLevel"),
+	}
 	for _, wrong := range problem.Errors {
 		found := &fault{Key: faultTexts[wrong.Code], Detail: wrong.Detail}
 		field := fieldFault{Fault: found}

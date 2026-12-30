@@ -47,9 +47,9 @@ async function mailpit(server: NextHop, path: string, method = "GET", body?: unk
   return await runIn("client-1", ["node", "--input-type=module", "--eval", script, url, method, ...values]);
 }
 
-/** The server refuses each recipient for good, or takes all of them again. */
-export async function refuseRecipients(server: "next-hop-2", refuse: boolean): Promise<void> {
-  void await mailpit(server, "/api/v1/chaos", "PUT", { Recipient: { ErrorCode: 550, Probability: refuse ? 100 : 0 } });
+/** The server rejects each recipient for good, or takes all of them again. */
+export async function rejectRecipients(server: "next-hop-2", reject: boolean): Promise<void> {
+  void await mailpit(server, "/api/v1/chaos", "PUT", { Recipient: { ErrorCode: 550, Probability: reject ? 100 : 0 } });
 }
 
 /** Messages with this text in a header or in the body that a server received, newest first. */

@@ -11,8 +11,6 @@ import (
 	adminui "github.com/Scrollout/scrollout-f2-gateway/admin-ui"
 )
 
-var colourToken = regexp.MustCompile(`(--color-[a-z-]+):\s*#([0-9a-f]{6});`)
-
 // luminance is the relative luminance of WCAG 2.1.
 func luminance(t *testing.T, colour string) float64 {
 	t.Helper()
@@ -35,6 +33,7 @@ func luminance(t *testing.T, colour string) float64 {
 
 func colours(css string) map[string]string {
 	found := map[string]string{}
+	colourToken := regexp.MustCompile(`(--color-[a-z-]+):\s*#([0-9a-f]{6});`)
 	for _, token := range colourToken.FindAllStringSubmatch(css, -1) {
 		found[token[1]] = token[2]
 	}

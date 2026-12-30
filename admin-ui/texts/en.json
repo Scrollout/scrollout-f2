@@ -46,7 +46,8 @@
   "tooLarge.text": "Nothing was saved. Go back and enter shorter values.",
   "badRequest.title": "The form is not readable",
   "badRequest.text": "Nothing was saved. Open the form again and repeat your change.",
-  "wrongOrigin.title": "Request refused",
+  "wrongMethod.text": "This address answers only GET, HEAD and POST. Send one of these methods.",
+  "wrongOrigin.title": "Request rejected",
   "wrongOrigin.text": "This request does not come from the admin UI, so nothing was changed. Open the admin UI and repeat your action there.",
 
   "list.title": "Domains",
@@ -93,5 +94,5 @@
   "result.applied": "applied",
   "result.failed": "failed",
   "result.previousInUse": "The previous settings are still in use.",
-  "result.notConfirmed": "The mail server has not confirmed this change yet. The previous settings can still be in use."
+  "result.notConfirmed": "The gateway has not confirmed this change yet. The previous settings can still be in use."
 }

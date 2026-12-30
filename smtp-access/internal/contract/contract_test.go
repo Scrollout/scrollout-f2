@@ -65,7 +65,7 @@ func checkAnswer(ctx context.Context, t *testing.T, call *openapi3filter.Request
 	}
 }
 
-// configRead knows only the contract. It refuses each other call.
+// configRead knows only the contract. It rejects each other call.
 // Its own answers must match the contract too, or the test would prove nothing.
 type configRead struct {
 	t       *testing.T
@@ -75,8 +75,6 @@ type configRead struct {
 	calls []string
 }
 
-const listTag = `"1"`
-
 func (c *configRead) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	call := checkCall(r.Context(), c.t, c.router, r)
 	if call == nil {
@@ -85,6 +83,7 @@ func (c *configRead) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	answer := httptest.NewRecorder()
 	tag := r.Header.Get("If-None-Match")
+	const listTag = `"1"`
 	if tag == listTag {
 		answer.WriteHeader(http.StatusNotModified)
 	} else {

@@ -18,7 +18,6 @@ import (
 )
 
 const (
-	fetchTime = 2 * time.Second
 	// Far above the largest set of settings, but it protects the memory of this server.
 	maxAnswer = 64 << 20
 )
@@ -67,6 +66,7 @@ func NewClient(address string) (*Client, error) {
 	if err := assert.WebAddress("address", address); err != nil {
 		return nil, err
 	}
+	const fetchTime = 2 * time.Second
 	return &Client{
 		address: strings.TrimSuffix(address, "/"),
 		http:    &http.Client{Timeout: fetchTime},

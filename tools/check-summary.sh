@@ -6,6 +6,7 @@ set -euo pipefail
 sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
   BEGIN {
     names["check-shell"] = "ShellCheck"
+    names["check-sql"] = "SQLFluff"
     names["check-docker"] = "hadolint"
     names["check-lua"] = "Luacheck"
     names["check-helm"] = "helm lint"

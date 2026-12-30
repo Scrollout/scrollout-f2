@@ -3,10 +3,8 @@
 package login
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -54,15 +52,10 @@ func (r Reason) isKnown() bool {
 const (
 	// It binds a login attempt to one browser.
 	cookieName = "__Host-login"
-	// The database has the same limit for an attempt.
-	attemptSeconds = 24 * 60 * 60
 )
 
 var (
-	errWrongState = errors.New("the answer does not belong to a login of this browser")
-	errStore      = errors.New("the database does not answer")
-	// Error codes of RFC 6749. Any other text could be too long, or a secret.
-	errorCode = regexp.MustCompile(`^[a-z_]{1,40}$`)
+	errStore = errors.New("the database does not answer")
 )
 
 // Login answers the requests that start or end a session.
@@ -90,8 +83,9 @@ type ShowLink func(w http.ResponseWriter, r *http.Request, target string)
 // Start sends the browser to the identity provider.
 func (l *Login) Start(w http.ResponseWriter, r *http.Request, show ShowLink) {
 	assert.Require(assert.Present("show", show))
-	state := randomText()
-	attempt := store.LoginAttempt{Nonce: randomText(), CodeVerifier: oauth2.GenerateVerifier()}
+	// The library gives each text 256 random bits.
+	state := oauth2.GenerateVerifier()
+	attempt := store.LoginAttempt{Nonce: oauth2.GenerateVerifier(), CodeVerifier: oauth2.GenerateVerifier()}
 	target, err := l.provider.loginAddress(r.Context(), state, attempt)
 	if err == nil {
 		if err = l.store.AddLoginAttempt(r.Context(), sha256.Sum256([]byte(state)), attempt); err != nil {
@@ -103,6 +97,8 @@ func (l *Login) Start(w http.ResponseWriter, r *http.Request, show ShowLink) {
 		redirect(w, r, Address(reasonOf(err)))
 		return
 	}
+	// The database has the same limit for an attempt.
+	const attemptSeconds = 24 * 60 * 60
 	http.SetCookie(w, session.NewCookie(cookieName, state, attemptSeconds))
 	goOn(w, r, target, show)
 }
@@ -149,6 +145,7 @@ func (l *Login) finish(r *http.Request) (string, store.Account, error) {
 func (l *Login) takeAttempt(r *http.Request) (store.LoginAttempt, error) {
 	state := r.URL.Query().Get("state")
 	browser, err := r.Cookie(cookieName)
+	errWrongState := errors.New("the answer does not belong to a login of this browser")
 	if err != nil || state == "" || subtle.ConstantTimeCompare([]byte(browser.Value), []byte(state)) != 1 {
 		return store.LoginAttempt{}, errWrongState
 	}
@@ -171,6 +168,8 @@ func (l *Login) checkAnswer(query url.Values) error {
 	if code == "" {
 		return nil
 	}
+	// Error codes of RFC 6749. Any other text could be too long, or a secret.
+	errorCode := regexp.MustCompile(`^[a-z_]{1,40}$`)
 	if !errorCode.MatchString(code) {
 		code = "unknown error"
 	}
@@ -248,12 +247,4 @@ func redirect(w http.ResponseWriter, r *http.Request, target string) {
 func goOn(w http.ResponseWriter, r *http.Request, target string, show ShowLink) {
 	w.Header().Set("Refresh", "0; url="+target)
 	show(w, r, target)
-}
-
-// randomText has 256 bits.
-func randomText() string {
-	value := make([]byte, 32)
-	// Read never returns an error. The program ends if the system has no random numbers.
-	_, _ = rand.Read(value)
-	return base64.RawURLEncoding.EncodeToString(value)
 }

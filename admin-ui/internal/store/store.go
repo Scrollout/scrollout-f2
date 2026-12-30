@@ -69,12 +69,6 @@ type Store struct {
 	renewals chan struct{}
 }
 
-const (
-	maxConnections = 10
-	// Each renewal keeps a connection while it waits for the identity provider. The others stay for all other requests.
-	maxRenewals = 5
-)
-
 // Open prepares the pool. It does not wait for PostgreSQL, so the service can start before it.
 // An empty address uses the standard variables of PostgreSQL, e.g. PGHOST and PGSSLCERT.
 func Open(ctx context.Context, address string) (*Store, error) {
@@ -83,6 +77,7 @@ func Open(ctx context.Context, address string) (*Store, error) {
 		// The error text can have parts of the address.
 		return nil, errors.New("the PostgreSQL settings are not correct")
 	}
+	const maxConnections = 10
 	config.MaxConns = maxConnections
 	config.ConnConfig.ConnectTimeout = 3 * time.Second
 	config.ConnConfig.RuntimeParams["statement_timeout"] = "5000"
@@ -102,6 +97,8 @@ func Open(ctx context.Context, address string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Each renewal keeps a connection while it waits for the identity provider. The others stay for all other requests.
+	const maxRenewals = 5
 	return &Store{pool: pool, queries: sender, guard: guard, renewals: make(chan struct{}, maxRenewals)}, nil
 }
 

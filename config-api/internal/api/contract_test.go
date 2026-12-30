@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -245,8 +246,13 @@ func (s *system) as(t *testing.T, sent call) answer {
 func wantAnswer(t *testing.T, name string, got answer, status int, problem string) {
 	t.Helper()
 	kind, _ := got.body["type"].(string)
-	if got.status != status || strings.TrimPrefix(kind, "/problems/") != problem {
+	const page = "https://github.com/Scrollout/scrollout-f2-gateway/blob/main/docs/problems.md#"
+	if got.status != status || strings.TrimPrefix(kind, page) != problem {
 		t.Errorf("%s: %d %q %v, want %d %q", name, got.status, kind, got.body, status, problem)
+	}
+	description := expect.Must(os.ReadFile("../../../docs/problems.md"))
+	if problem != "" && !strings.Contains(string(description), "\n## "+problem+"\n") {
+		t.Errorf("%s: docs/problems.md does not describe %q", name, problem)
 	}
 	if instance, _ := got.body["instance"].(string); problem != "" && !strings.HasPrefix(instance, "urn:trace:") {
 		t.Errorf("%s: instance = %q", name, instance)

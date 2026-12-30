@@ -43,7 +43,6 @@ export async function damageSettingsCopy(): Promise<void> {
 }
 
 const queue = "/var/lib/f2/mail-queue";
-const isMounted = `grep -q ' ${queue} ' /proc/mounts`;
 
 /** A real full disk: the mail queue is on a small file system with less space than one message can need. */
 export async function fillQueueDisk(): Promise<void> {
@@ -54,6 +53,7 @@ export async function fillQueueDisk(): Promise<void> {
 
 /** Brings the queue of before the fault back. It does nothing if there is no fault. */
 export async function freeQueueDisk(): Promise<void> {
+  const isMounted = `grep -q ' ${queue} ' /proc/mounts`;
   const state = await runIn("node", ["sh", "-c", `${isMounted} && echo full || true`]);
   if (state.trim() === "full") {
     await stopPart("mta-in");
@@ -64,14 +64,6 @@ export async function freeQueueDisk(): Promise<void> {
 
 const slowCheck = "slow-check";
 const rulesFile = "rspamd.local.lua";
-
-/** The mail port of the filter waits for a request that never comes. So this check does not end by itself. */
-const slowRule = `
-  local tcp = require "rspamd_tcp"
-  local function wait(task)
-    tcp.request({ task = task, host = "127.0.0.1", port = 11332, timeout = 60, callback = function() wait(task) end })
-  end
-  rspamd_config:register_symbol({ name = "SLOW_CHECK", type = "normal", callback = wait })`;
 
 /** Changes the pod of the filter. Kubernetes merges both lists by their keys, so all other entries stay. */
 async function patchFilter(volume: object, mount: object): Promise<void> {
@@ -84,6 +76,13 @@ async function patchFilter(volume: object, mount: object): Promise<void> {
 
 /** Gives the filter one more check, which never ends. */
 export async function addSlowCheck(): Promise<void> {
+  /** The mail port of the filter waits for a request that never comes. So this check does not end by itself. */
+  const slowRule = `
+  local tcp = require "rspamd_tcp"
+  local function wait(task)
+    tcp.request({ task = task, host = "127.0.0.1", port = 11332, timeout = 60, callback = function() wait(task) end })
+  end
+  rspamd_config:register_symbol({ name = "SLOW_CHECK", type = "normal", callback = wait })`;
   await stopPart("content-filter");
   void await kubectl(["create", "configmap", slowCheck, `--from-literal=${rulesFile}=${slowRule}`]);
   await patchFilter({ configMap: { name: slowCheck } }, { name: slowCheck, subPath: rulesFile });

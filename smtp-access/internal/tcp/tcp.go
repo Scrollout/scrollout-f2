@@ -20,8 +20,7 @@ import (
 
 const (
 	// Postfix keeps a connection open for 300 s without a request, and closes it itself.
-	idleTime  = 10 * time.Minute
-	writeTime = 5 * time.Second
+	idleTime = 10 * time.Minute
 )
 
 // MaxRequest is the largest request of Postfix that this service accepts.
@@ -123,6 +122,7 @@ func (s *Server) next(ctx, request context.Context, connection net.Conn, reader 
 	if err != nil {
 		return err
 	}
+	const writeTime = 5 * time.Second
 	err = connection.SetWriteDeadline(time.Now().Add(writeTime))
 	if err != nil {
 		return err

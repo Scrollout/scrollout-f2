@@ -14,27 +14,46 @@ import (
 )
 
 // kind is one type of error in contracts/common.tsp.
-type kind struct {
-	name   string
-	status int
-	title  string
-}
+type kind string
 
-var (
-	kindUnauthenticated      = kind{"unauthenticated", http.StatusUnauthorized, "Log in first"}
-	kindRoleMissing          = kind{"role-missing", http.StatusForbidden, "The role Administrator is missing"}
-	kindNotFound             = kind{"not-found", http.StatusNotFound, "This resource does not exist"}
-	kindMalformed            = kind{"malformed", http.StatusBadRequest, "The request is not correct"}
-	kindInvalidValues        = kind{"invalid-values", http.StatusUnprocessableEntity, "Correct the values"}
-	kindPreconditionRequired = kind{"precondition-required", http.StatusPreconditionRequired, "State the version of the domain"}
-	kindDomainChanged        = kind{"domain-changed", http.StatusPreconditionFailed, "Another person changed this domain"}
-	kindDomainExists         = kind{"domain-exists", http.StatusPreconditionFailed, "This domain exists"}
-	kindTooLarge             = kind{"too-large", http.StatusRequestEntityTooLarge, "The request is too large"}
-	kindUnsupportedMediaType = kind{"unsupported-media-type", http.StatusUnsupportedMediaType, "Send application/json"}
-	kindMethodNotAllowed     = kind{"method-not-allowed", http.StatusMethodNotAllowed, "This resource does not have this method"}
-	kindUnavailable          = kind{"unavailable", http.StatusServiceUnavailable, "Try again later"}
-	kindInternal             = kind{"internal", http.StatusInternalServerError, "The request failed"}
+const (
+	kindUnauthenticated      kind = "unauthenticated"
+	kindRoleMissing          kind = "role-missing"
+	kindNotFound             kind = "not-found"
+	kindMalformed            kind = "malformed"
+	kindInvalidValues        kind = "invalid-values"
+	kindPreconditionRequired kind = "precondition-required"
+	kindDomainChanged        kind = "domain-changed"
+	kindDomainExists         kind = "domain-exists"
+	kindTooLarge             kind = "too-large"
+	kindUnsupportedMediaType kind = "unsupported-media-type"
+	kindMethodNotAllowed     kind = "method-not-allowed"
+	kindUnavailable          kind = "unavailable"
+	kindInternal             kind = "internal"
 )
+
+// answerOf gives the status code and the title of each kind.
+func answerOf(k kind) (status int, title string) {
+	answer := map[kind]struct {
+		status int
+		title  string
+	}{
+		kindUnauthenticated:      {http.StatusUnauthorized, "Log in first"},
+		kindRoleMissing:          {http.StatusForbidden, "The role Administrator is missing"},
+		kindNotFound:             {http.StatusNotFound, "This resource does not exist"},
+		kindMalformed:            {http.StatusBadRequest, "The request is not correct"},
+		kindInvalidValues:        {http.StatusUnprocessableEntity, "Correct the values"},
+		kindPreconditionRequired: {http.StatusPreconditionRequired, "State the version of the domain"},
+		kindDomainChanged:        {http.StatusPreconditionFailed, "Another person changed this domain"},
+		kindDomainExists:         {http.StatusPreconditionFailed, "This domain exists"},
+		kindTooLarge:             {http.StatusRequestEntityTooLarge, "The request is too large"},
+		kindUnsupportedMediaType: {http.StatusUnsupportedMediaType, "Send application/json"},
+		kindMethodNotAllowed:     {http.StatusMethodNotAllowed, "This resource does not have this method"},
+		kindUnavailable:          {http.StatusServiceUnavailable, "Try again later"},
+		kindInternal:             {http.StatusInternalServerError, "The request failed"},
+	}[k]
+	return answer.status, answer.title
+}
 
 // problem is the format of RFC 9457.
 type problem struct {
@@ -55,16 +74,17 @@ type valueError struct {
 // writeProblem answers with an error. The detail is for the caller, so it never names an internal cause.
 func (a *API) writeProblem(w http.ResponseWriter, r *http.Request, k kind, detail string, faults ...valueError) {
 	trace, _ := platform.TraceFrom(r.Context())
+	status, title := answerOf(k)
 	content, err := json.Marshal(problem{
-		Type:     "/problems/" + k.name,
-		Title:    k.title,
-		Status:   k.status,
+		Type:     "https://github.com/Scrollout/scrollout-f2-gateway/blob/main/docs/problems.md#" + string(k),
+		Title:    title,
+		Status:   status,
 		Detail:   detail,
 		Instance: "urn:trace:" + trace.TraceID(),
 		Errors:   faults,
 	})
 	assert.Require(err)
-	a.send(w, r, "application/problem+json", k.status, content)
+	a.send(w, r, "application/problem+json", status, content)
 }
 
 // writeFault answers an error of the store. Only the log has its cause.

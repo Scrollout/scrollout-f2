@@ -1,10 +1,9 @@
 import { text as readText } from "node:stream/consumers";
 import { connect } from "node:tls";
 
-const limit = 10_000;
-
 /** Sends a text as it is, because `fetch` sends only correct HTTP. The server must close the connection after its answer. */
 export async function sendRaw(host: string, text: string): Promise<Response> {
+  const limit = 10_000;
   const socket = connect({ host, port: 443, servername: host, ALPNProtocols: ["http/1.1"], timeout: limit });
   void socket.on("timeout", () => {
     void socket.destroy(new Error(`${host} does not end the connection`));

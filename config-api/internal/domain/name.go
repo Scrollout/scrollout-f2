@@ -2,11 +2,6 @@ package domain
 
 import "strings"
 
-const (
-	maxNameLength  = 253
-	maxLabelLength = 63
-)
-
 // DomainName is a complete mail domain in lower case, without a final dot.
 type DomainName struct {
 	name string
@@ -29,6 +24,7 @@ func ParseDomainName(text string) (DomainName, error) {
 // normalName gives the stored form of a name with one or more labels.
 func normalName(text string) (string, bool) {
 	name := strings.TrimSuffix(text, ".")
+	const maxNameLength = 253
 	if name == "" || len(name) > maxNameLength {
 		return "", false
 	}
@@ -47,6 +43,7 @@ func normalName(text string) (string, bool) {
 }
 
 func isLabel(label string) bool {
+	const maxLabelLength = 63
 	if label == "" || len(label) > maxLabelLength || label[0] == '-' || label[len(label)-1] == '-' {
 		return false
 	}

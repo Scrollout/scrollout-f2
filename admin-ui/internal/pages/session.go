@@ -8,8 +8,12 @@ import (
 	"time"
 
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/session"
+	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
+
+// sessionPath has answers only for a script: JSON, and each error in the format of RFC 9457.
+const sessionPath = "/session"
 
 // sessionTime answers the script that warns before the end of the session (WCAG 2.2.1). It does not extend the session.
 func (p *Pages) sessionTime(w http.ResponseWriter, r *http.Request) {
@@ -25,6 +29,12 @@ func (p *Pages) extendSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.writeTime(v)
+}
+
+// rejectMethod answers each other method. Without it, the script would get a page.
+func (p *Pages) rejectMethod(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Allow", "GET, HEAD, POST")
+	p.sendProblem(w, r, http.StatusMethodNotAllowed, textKey("wrongMethod.text"))
 }
 
 func (p *Pages) writeTime(v visit) {
@@ -44,7 +54,6 @@ func (p *Pages) writeTime(v visit) {
 	}
 }
 
-// failTime sends plain text. The script uses only the status, because the page has all texts already.
 func (p *Pages) failTime(v visit, err error) {
 	switch {
 	case session.IDOf(v.r) == "":
@@ -53,6 +62,20 @@ func (p *Pages) failTime(v visit, err error) {
 		p.toLogin(v, "session ended", "")
 	default:
 		p.logger.WarnContext(v.r.Context(), "no time for the session", slog.Any("error", err))
-		http.Error(v.w, p.texts[textKey("unavailable.text")], http.StatusServiceUnavailable)
+		p.sendProblem(v.w, v.r, http.StatusServiceUnavailable, textKey("unavailable.text"))
 	}
+}
+
+// sendProblem answers a script in the format of RFC 9457. The type about:blank says that the status code has the complete meaning.
+func (p *Pages) sendProblem(w http.ResponseWriter, r *http.Request, status int, detail textKey) {
+	trace, _ := platform.TraceFrom(r.Context())
+	content, err := json.Marshal(struct {
+		Type     string `json:"type"`
+		Title    string `json:"title"`
+		Status   int    `json:"status"`
+		Detail   string `json:"detail"`
+		Instance string `json:"instance"`
+	}{"about:blank", http.StatusText(status), status, p.texts[detail], "urn:trace:" + trace.TraceID()})
+	assert.Require(err)
+	p.send(w, r, status, "application/problem+json", content)
 }

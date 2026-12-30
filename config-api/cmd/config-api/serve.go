@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"time"
 
 	"k8s.io/client-go/rest"
 
@@ -66,7 +67,7 @@ type apiSettings struct {
 	gateway domain.Gateway
 }
 
-func readAPISettings(process string, config *platform.Config) (apiSettings, error) {
+func readAPISettings(process processType, config *platform.Config) (apiSettings, error) {
 	found := apiSettings{
 		healthAddress:   config.Port("F2_HEALTH_PORT"),
 		settingsAddress: config.Port("F2_SETTINGS_PORT"),
@@ -79,7 +80,7 @@ func readAPISettings(process string, config *platform.Config) (apiSettings, erro
 			Role:      config.Required("F2_ADMINISTRATOR_ROLE"),
 		},
 	}
-	if process == "read" {
+	if process == readProcess {
 		found.publishedAddress = config.Port("F2_PUBLISHED_PORT")
 		return found, config.Err()
 	}
@@ -89,7 +90,7 @@ func readAPISettings(process string, config *platform.Config) (apiSettings, erro
 }
 
 // serveAPI runs one of the process types read and write.
-func serveAPI(ctx context.Context, process string, config *platform.Config, logger *slog.Logger) error {
+func serveAPI(ctx context.Context, process processType, config *platform.Config, logger *slog.Logger) error {
 	found, err := readAPISettings(process, config)
 	if err != nil {
 		return err
@@ -111,7 +112,10 @@ func serveAPI(ctx context.Context, process string, config *platform.Config, logg
 	if err != nil {
 		return err
 	}
-	err = service.Go(func(ctx context.Context) error { return tokens.Load(ctx, logger) })
+	// loadTime is the limit for the tries to load the keys of the identity provider at the start. An access token of Keycloak ends
+	// after this time. So each open session then needs the provider itself, and a request loads the keys.
+	const loadTime = 5 * time.Minute
+	err = service.Go(func(ctx context.Context) error { return tokens.Load(ctx, logger, loadTime) })
 	if err != nil {
 		return err
 	}
@@ -126,11 +130,11 @@ func serveAPI(ctx context.Context, process string, config *platform.Config, logg
 }
 
 // The admin proxy is outside the mesh, so its port has an own certificate.
-func addHandlers(service *platform.Service, certificate *platform.Certificate, process string, handlers *api.API, found apiSettings) error {
+func addHandlers(service *platform.Service, certificate *platform.Certificate, process processType, handlers *api.API, found apiSettings) error {
 	settings := platform.Port{
 		Address: found.settingsAddress, Certificate: certificate, Sender: platform.ForwardedAddress, Handler: handlers.Read(), Fail: handlers.Fault,
 	}
-	if process == "write" {
+	if process == writeProcess {
 		write, err := handlers.Write()
 		if err != nil {
 			return err

@@ -116,12 +116,13 @@ func TestUnknownProgram(t *testing.T) {
 	}
 }
 
-func FuzzWithoutTime(f *testing.F) {
+func FuzzTimeRemover(f *testing.F) {
+	withoutTime := logfilter.TimeRemover()
 	for _, line := range []string{"I1228 12:51:13.666198       1 a.go:1] x\n", "2026/12/28 12:09:32 x\n", "x", ""} {
 		f.Add([]byte(line))
 	}
 	f.Fuzz(func(t *testing.T, line []byte) {
-		got := logfilter.WithoutTime(line)
+		got := withoutTime(line)
 		// Only the start of the line can change, so its end is the same.
 		rest := got
 		if len(got) != len(line) && len(got) >= 2 && strings.IndexByte("IWEF", line[0]) >= 0 {

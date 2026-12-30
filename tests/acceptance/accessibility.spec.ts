@@ -72,7 +72,7 @@ test("page that goes on to the provider (FR-015, FR-016, Q-16)", async ({ page }
       await route.continue();
       return;
     }
-    // The browser adds this header after the route, and without it the admin UI refuses the form.
+    // The browser adds this header after the route, and without it the admin UI rejects the form.
     const sent = { ...route.request().headers(), origin: adminUi };
     const answer = await route.fetch({ headers: sent, maxRedirects: 0 });
     expect(answer.status()).toBe(200);
@@ -318,10 +318,13 @@ test("the page of a waiting change says that the role is missing (FR-005)", asyn
 
 /** WCAG 2.2.1 has an exception for a limit of more than 20 hours. */
 test("the login pages of the provider have no limit below 20 hours (FR-016, SC-009)", async () => {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- format of the administration API.
-  const realm = (await (await provider("")).json()) as Record<string, number>;
-  for (const limit of ["accessCodeLifespanLogin", "accessCodeLifespanUserAction"]) {
-    expect.soft(realm[limit], limit).toBeGreaterThan(20 * 60 * 60);
+  // The first administrator logs in at the realm "master".
+  for (const name of ["f2", "master"] as const) {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion, no-await-in-loop -- format of the administration API. Only two realms.
+    const realm = (await (await provider("", "GET", undefined, { realm: name })).json()) as Record<string, number>;
+    for (const limit of ["accessCodeLifespanLogin", "accessCodeLifespanUserAction"]) {
+      expect.soft(realm[limit], `${limit} of ${name}`).toBeGreaterThan(20 * 60 * 60);
+    }
   }
 });
 

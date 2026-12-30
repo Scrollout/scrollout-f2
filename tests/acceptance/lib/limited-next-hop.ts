@@ -8,8 +8,6 @@ import { execFileSync } from "node:child_process";
 import { connect, createServer, type Socket } from "node:net";
 import { TLSSocket } from "node:tls";
 
-const mailpit = { host: "next-hop-1", port: 1025 } as const;
-
 /** The replies to STARTTLS. */
 const replies: Readonly<Record<number, string>> = {
   2501: "501 5.5.4 Syntax error",
@@ -26,6 +24,7 @@ const pem = execFileSync(
 );
 
 function serve(client: Socket, port: number): void {
+  const mailpit = { host: "next-hop-1", port: 1025 } as const;
   const server = connect(mailpit);
   let visible: Socket = client;
   const end = (): void => {

@@ -19,7 +19,9 @@ import (
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
 
-var person = store.Account{Issuer: "https://login.example", Subject: "7", Name: "A Person"}
+func person() store.Account {
+	return store.Account{Issuer: "https://login.example", Subject: "7", Name: "A Person"}
+}
 
 func tokens(name string, lifetime time.Duration) session.Tokens {
 	now := time.Now().UTC().Truncate(time.Second)
@@ -92,7 +94,7 @@ func newSystem(t *testing.T) *system {
 
 func (s *system) start(t *testing.T, given session.Tokens) string {
 	t.Helper()
-	id, err := s.sessions.Start(t.Context(), person, given)
+	id, err := s.sessions.Start(t.Context(), person(), given)
 	expect.NoError(t, err)
 	return id
 }
@@ -105,7 +107,7 @@ func (s *system) ended(t *testing.T, reason string) {
 	expect.NoError(t, json.Unmarshal([]byte(lines[len(lines)-1]), &line))
 	expect.Equal(t, "event", line["msg"], any("sessionEnded"))
 	expect.Equal(t, "reason", line["reason"], any(reason))
-	expect.Equal(t, "account", line["account"], any(person.Subject))
+	expect.Equal(t, "account", line["account"], any(person().Subject))
 }
 
 func isError(t *testing.T, what string, got, want error) {
@@ -125,7 +127,7 @@ func TestASessionKeepsItsTokens(t *testing.T) {
 	}
 	got, err := s.sessions.Open(t.Context(), first, session.Use)
 	expect.NoError(t, err)
-	expect.Equal(t, "account", got.Account, person)
+	expect.Equal(t, "account", got.Account, person())
 	expect.Equal(t, "tokens", got.Tokens, given)
 	expect.Equal(t, "calls of the provider", s.provider.calls.Load(), int32(0))
 	for _, wrong := range []string{"", "x", second + "x", strings.Repeat("A", 43)} {
@@ -184,7 +186,7 @@ func TestTimeLimits(t *testing.T) {
 	expect.NoError(t, open(session.Watch))
 	s.database.Age(t, 11*time.Minute, 11*time.Minute)
 	isError(t, "one hour without use", open(session.Use), session.ErrEnded)
-	expect.Equal(t, "account of the ended session", account, person)
+	expect.Equal(t, "account of the ended session", account, person())
 	s.ended(t, "time limit")
 
 	id = s.start(t, tokens("a", 48*time.Hour))
@@ -516,7 +518,7 @@ func TestEnd(t *testing.T) {
 	got, err := s.sessions.End(t.Context(), id)
 	expect.NoError(t, err)
 	expect.Equal(t, "ID token for the logout", got.Tokens.ID, given.ID)
-	expect.Equal(t, "account", got.Account, person)
+	expect.Equal(t, "account", got.Account, person())
 	_, err = s.sessions.Open(t.Context(), id, session.Use)
 	isError(t, "after the logout", err, session.ErrEnded)
 	_, err = s.sessions.End(t.Context(), id)
@@ -534,7 +536,7 @@ func TestWarningsNameTheSender(t *testing.T) {
 	// The tokens of another key are not readable.
 	other, err := session.New(slog.New(slog.DiscardHandler), s.store, s.provider, bytes.Repeat([]byte{8}, 32))
 	expect.NoError(t, err)
-	id, err := other.Start(t.Context(), person, tokens("b", time.Hour))
+	id, err := other.Start(t.Context(), person(), tokens("b", time.Hour))
 	expect.NoError(t, err)
 	_, err = s.sessions.End(ctx, id)
 	expect.NoError(t, err)

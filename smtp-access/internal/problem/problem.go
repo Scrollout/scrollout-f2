@@ -12,19 +12,31 @@ import (
 )
 
 // Kind is one type of error. No kind names an internal detail.
-type Kind struct {
-	name   string
-	status int
-	title  string
-}
+type Kind string
 
 // All errors of this service.
-var (
-	Malformed            = Kind{"malformed", http.StatusBadRequest, "The request is not correct"}
-	NotFound             = Kind{"not-found", http.StatusNotFound, "This resource does not exist"}
-	DomainsNotInRevision = Kind{"domains-not-in-revision", http.StatusConflict, "The recipients are not in one domain of this revision"}
-	Internal             = Kind{"internal", http.StatusInternalServerError, "The request failed"}
+const (
+	Malformed            Kind = "malformed"
+	NotFound             Kind = "not-found"
+	DomainsNotInRevision Kind = "domains-not-in-revision"
+	Internal             Kind = "internal"
 )
+
+// answer gives the status code and the title. An unknown kind has the status code 0.
+func (k Kind) answer() (status int, title string) {
+	switch k {
+	case Malformed:
+		return http.StatusBadRequest, "The request is not correct"
+	case NotFound:
+		return http.StatusNotFound, "This resource does not exist"
+	case DomainsNotInRevision:
+		return http.StatusConflict, "The recipients are not in one domain of this revision"
+	case Internal:
+		return http.StatusInternalServerError, "The request failed"
+	default:
+		return 0, ""
+	}
+}
 
 type body struct {
 	Type     string `json:"type"`
@@ -35,11 +47,13 @@ type body struct {
 
 // Write answers with an error. Its trace ID finds the log line.
 func Write(logger *slog.Logger, w http.ResponseWriter, r *http.Request, kind Kind) {
-	assert.Require(errors.Join(assert.Present("logger", logger), assert.Parameter("kind", kind != Kind{}, "use a kind of this package")))
+	status, title := kind.answer()
+	assert.Require(errors.Join(assert.Present("logger", logger), assert.Parameter("kind", status != 0, "use a kind of this package")))
 	trace, _ := platform.TraceFrom(r.Context())
-	content, err := json.Marshal(body{"/problems/" + kind.name, kind.title, kind.status, "urn:trace:" + trace.TraceID()})
+	const page = "https://github.com/Scrollout/scrollout-f2-gateway/blob/main/docs/problems.md#"
+	content, err := json.Marshal(body{page + string(kind), title, status, "urn:trace:" + trace.TraceID()})
 	assert.Require(err)
-	send(logger, w, r, "application/problem+json", kind.status, content)
+	send(logger, w, r, "application/problem+json", status, content)
 }
 
 // Fault answers after an unexpected fault.

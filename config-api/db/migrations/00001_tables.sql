@@ -24,7 +24,8 @@ CREATE TABLE change_record (
     new_values jsonb NOT NULL
 );
 
-CREATE INDEX change_record_domain ON change_record (domain, revision_number DESC);
+-- The table is new, so nobody waits for its lock. CONCURRENTLY does not work in the transaction of a migration.
+CREATE INDEX change_record_domain ON change_record (domain, revision_number DESC); -- noqa: PG01
 
 -- A revision that all mail servers may fetch.
 CREATE TABLE publication (

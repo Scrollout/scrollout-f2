@@ -6,7 +6,6 @@ package revisions
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"net/netip"
@@ -30,13 +29,29 @@ func ParseNumber(text string) (Number, error) {
 	return Number(number), nil
 }
 
+// DomainName is a complete mail domain in lower case. The zero value is no name.
+type DomainName struct {
+	text string
+}
+
+func (d DomainName) String() string { return d.text }
+
+// ParseDomainName accepts each case, because Postfix keeps the one that the sender wrote.
+func ParseDomainName(text string) (DomainName, bool) {
+	name := strings.ToLower(text)
+	if !isName(name) || !strings.Contains(name, ".") {
+		return DomainName{}, false
+	}
+	return DomainName{name}, true
+}
+
 // Domain has the settings of one hosted domain.
 type Domain struct {
 	NextHop NextHop
 	Level   levels.Level
 }
 
-// NextHop is the mail server that receives the mail of a domain.
+// NextHop is the server to which the gateway delivers the mail of a domain.
 type NextHop struct {
 	host string
 	port uint16
@@ -50,13 +65,13 @@ type Revision struct {
 	Number Number
 	// The revision from which this one was built, or 0.
 	Base    Number
-	domains map[string]Domain
+	domains map[DomainName]Domain
 	// Names the first field that this version does not know, or is nil.
 	ignored error
 }
 
-// Domain looks for a hosted domain. The name is in lower case.
-func (r *Revision) Domain(name string) (Domain, bool) {
+// Domain looks for a hosted domain.
+func (r *Revision) Domain(name DomainName) (Domain, bool) {
 	domain, found := r.domains[name]
 	return domain, found
 }
@@ -71,9 +86,6 @@ const (
 	CannotStoreRevision Reason = "cannotStoreRevision"
 	BaseRefused         Reason = "baseRefused"
 )
-
-// A published revision with another number is refused. config-api raises the number if this program must not ignore a new field.
-const formatVersion = 1
 
 // published is the model PublishedRevision of contracts/published-revisions.tsp.
 type published struct {
@@ -98,6 +110,8 @@ func decode(number Number, body []byte) (*Revision, Reason, error) {
 	if err := json.Unmarshal(body, &format); err != nil {
 		return nil, InvalidContent, err
 	}
+	// A published revision with another number is refused. config-api raises the number if this program must not ignore a new field.
+	const formatVersion = 1
 	if format.FormatVersion != formatVersion {
 		return nil, UnknownFormat, fmt.Errorf("format version %d", format.FormatVersion)
 	}
@@ -108,18 +122,31 @@ func decode(number Number, body []byte) (*Revision, Reason, error) {
 	if content.Revision != number || content.BaseRevision < 0 || content.BaseRevision >= number {
 		return nil, InvalidContent, fmt.Errorf("it says that it is revision %d, built from %d", content.Revision, content.BaseRevision)
 	}
-	revision := &Revision{Number: number, Base: content.BaseRevision, domains: make(map[string]Domain, len(content.Domains)), ignored: unknownField(body)}
-	for _, domain := range content.Domains {
-		if _, twice := revision.domains[domain.Domain]; twice {
-			return nil, InvalidContent, fmt.Errorf("the domain %q occurs twice", domain.Domain)
-		}
-		settings, err := parseDomain(domain.Domain, domain.NextHop.Host, domain.NextHop.Port, domain.SpamLevel)
-		if err != nil {
-			return nil, InvalidContent, fmt.Errorf("domain %q: %w", domain.Domain, err)
-		}
-		revision.domains[domain.Domain] = settings
+	domains, err := content.domains()
+	if err != nil {
+		return nil, InvalidContent, err
 	}
-	return revision, "", nil
+	return &Revision{Number: number, Base: content.BaseRevision, domains: domains, ignored: unknownField(body)}, "", nil
+}
+
+func (p *published) domains() (map[DomainName]Domain, error) {
+	domains := make(map[DomainName]Domain, len(p.Domains))
+	for _, domain := range p.Domains {
+		name, valid := ParseDomainName(domain.Domain)
+		// config-api publishes each name in lower case.
+		if !valid || name.String() != domain.Domain {
+			return nil, fmt.Errorf("%q is not the name of a domain", domain.Domain)
+		}
+		if _, twice := domains[name]; twice {
+			return nil, fmt.Errorf("the domain %q occurs twice", domain.Domain)
+		}
+		settings, err := parseSettings(domain.NextHop.Host, domain.NextHop.Port, domain.SpamLevel)
+		if err != nil {
+			return nil, fmt.Errorf("domain %q: %w", domain.Domain, err)
+		}
+		domains[name] = settings
+	}
+	return domains, nil
 }
 
 // unknownField names the first field of a newer server, or gives nil. The content is correct for this version in all other points.
@@ -129,10 +156,7 @@ func unknownField(body []byte) error {
 	return decoder.Decode(new(published))
 }
 
-func parseDomain(name, host string, port, number int) (Domain, error) {
-	if !isName(name) || !strings.Contains(name, ".") {
-		return Domain{}, errors.New("not a domain name")
-	}
+func parseSettings(host string, port, number int) (Domain, error) {
 	if address, err := netip.ParseAddr(host); err != nil || address.Zone() != "" {
 		if !isName(host) {
 			return Domain{}, fmt.Errorf("the next hop %q is not a name and not an address", host)

@@ -62,12 +62,12 @@ func TestARedirectIsAProblem(t *testing.T) {
 
 func TestOnlyACompleteProblemHasItsType(t *testing.T) {
 	t.Parallel()
-	for body, want := range map[string]string{
-		`{"type":"/problems/not-found"}`:                "/problems/not-found",
-		`{"type":"/problems/not-found","status":"404"}`: "about:blank",
-		`{"title":"Not found"}`:                         "about:blank",
-		`{}`:                                            "about:blank",
-		`<html>`:                                        "about:blank",
+	for body, want := range map[string]ProblemType{
+		`{"type":"` + string(TypeNotFound) + `"}`:                "https://github.com/Scrollout/scrollout-f2-gateway/blob/main/docs/problems.md#not-found",
+		`{"type":"` + string(TypeNotFound) + `","status":"404"}`: "about:blank",
+		`{"title":"Not found"}`:                                  "about:blank",
+		`{}`:                                                     "about:blank",
+		`<html>`:                                                 "about:blank",
 	} {
 		got := readProblem(http.StatusNotFound, []byte(body))
 		expect.Equal(t, "type of "+body, got.Type, want)

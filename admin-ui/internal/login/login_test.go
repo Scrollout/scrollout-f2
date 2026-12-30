@@ -51,7 +51,15 @@ func newSystem(t *testing.T) *system {
 	return s
 }
 
-func send(handler http.HandlerFunc, method, target string, cookies ...*http.Cookie) *http.Response {
+// answer is what the browser gets. It has no body that somebody must close.
+type answer struct {
+	status  int
+	header  http.Header
+	cookies []*http.Cookie
+	body    string
+}
+
+func send(handler http.HandlerFunc, method, target string, cookies ...*http.Cookie) answer {
 	r := httptest.NewRequestWithContext(context.Background(), method, target, http.NoBody)
 	r.Header.Set("X-Forwarded-For", "192.0.2.7")
 	for _, cookie := range cookies {
@@ -59,13 +67,15 @@ func send(handler http.HandlerFunc, method, target string, cookies ...*http.Cook
 	}
 	w := httptest.NewRecorder()
 	expect.Must(platform.Observe(slog.New(slog.DiscardHandler), platform.ForwardedAddress, handler, http.NotFound)).ServeHTTP(w, r)
-	return w.Result()
+	result := w.Result()
+	defer func() { _ = result.Body.Close() }()
+	return answer{status: result.StatusCode, header: result.Header, cookies: result.Cookies(), body: string(expect.Must(io.ReadAll(result.Body)))}
 }
 
 // cookie gives the cookie that the answer sets. An answer that deletes it gives a negative MaxAge.
-func cookie(t *testing.T, answer *http.Response, name string) *http.Cookie {
+func cookie(t *testing.T, got answer, name string) *http.Cookie {
 	t.Helper()
-	for _, found := range answer.Cookies() {
+	for _, found := range got.cookies {
 		if found.Name == name {
 			// Contract of the admin UI, table "Protection".
 			if !found.Secure || !found.HttpOnly || found.SameSite != http.SameSiteLaxMode || found.Path != "/" || found.Domain != "" {
@@ -77,10 +87,10 @@ func cookie(t *testing.T, answer *http.Response, name string) *http.Cookie {
 	return nil
 }
 
-func redirect(t *testing.T, answer *http.Response) string {
+func redirect(t *testing.T, got answer) string {
 	t.Helper()
-	expect.Equal(t, "status", answer.StatusCode, http.StatusSeeOther)
-	return answer.Header.Get("Location")
+	expect.Equal(t, "status", got.status, http.StatusSeeOther)
+	return got.header.Get("Location")
 }
 
 // showLink plays the page of the package pages.
@@ -93,31 +103,29 @@ func (s *system) logoutPage(w http.ResponseWriter, r *http.Request) { s.login.Lo
 
 // goesOn gives the address of the provider. The answer is a page, because the browser refuses a redirect after a form to a host
 // that the Content Security Policy does not name.
-func goesOn(t *testing.T, answer *http.Response) string {
+func goesOn(t *testing.T, got answer) string {
 	t.Helper()
-	expect.Equal(t, "status", answer.StatusCode, http.StatusOK)
-	expect.Equal(t, "redirect", answer.Header.Get("Location"), "")
-	target, found := strings.CutPrefix(answer.Header.Get("Refresh"), "0; url=")
+	expect.Equal(t, "status", got.status, http.StatusOK)
+	expect.Equal(t, "redirect", got.header.Get("Location"), "")
+	target, found := strings.CutPrefix(got.header.Get("Refresh"), "0; url=")
 	expect.Equal(t, "the page goes on at once", found, true)
-	link, err := io.ReadAll(answer.Body)
-	expect.NoError(t, err)
-	expect.Equal(t, "address of the link", string(link), target)
+	expect.Equal(t, "address of the link", got.body, target)
 	return target
 }
 
 // start begins a login. It gives the address of the provider and the cookie of this browser.
 func (s *system) start(t *testing.T) (string, *http.Cookie) {
 	t.Helper()
-	answer := send(s.startPage, http.MethodPost, "/login")
-	target := goesOn(t, answer)
-	browser := cookie(t, answer, "__Host-login")
+	got := send(s.startPage, http.MethodPost, "/login")
+	target := goesOn(t, got)
+	browser := cookie(t, got, "__Host-login")
 	if browser == nil {
 		t.Fatal("no cookie for the login")
 	}
 	return target, browser
 }
 
-func (s *system) callback(query url.Values, cookies ...*http.Cookie) *http.Response {
+func (s *system) callback(query url.Values, cookies ...*http.Cookie) answer {
 	return send(s.login.Callback, http.MethodGet, "/login/callback?"+query.Encode(), cookies...)
 }
 
@@ -125,12 +133,12 @@ func (s *system) callback(query url.Values, cookies ...*http.Cookie) *http.Respo
 func (s *system) logIn(t *testing.T, cookies ...*http.Cookie) *http.Cookie {
 	t.Helper()
 	target, browser := s.start(t)
-	answer := s.callback(s.provider.Approve(t, target), append(cookies, browser)...)
-	expect.Equal(t, "address after the login", redirect(t, answer), "/domains")
-	if left := cookie(t, answer, "__Host-login"); left == nil || left.MaxAge >= 0 {
+	got := s.callback(s.provider.Approve(t, target), append(cookies, browser)...)
+	expect.Equal(t, "address after the login", redirect(t, got), "/domains")
+	if left := cookie(t, got, "__Host-login"); left == nil || left.MaxAge >= 0 {
 		t.Error("the cookie of the login is still there")
 	}
-	found := cookie(t, answer, "__Host-session")
+	found := cookie(t, got, "__Host-session")
 	if found == nil {
 		t.Fatal("no cookie for the session")
 	}
@@ -325,9 +333,9 @@ func TestWrongAnswersOfALogin(t *testing.T) {
 			if test.change != nil {
 				cookies = test.change(query, cookies)
 			}
-			answer := s.callback(query, cookies...)
-			expect.Equal(t, "address", redirect(t, answer), "/login?reason="+string(test.reason))
-			if cookie(t, answer, "__Host-session") != nil {
+			got := s.callback(query, cookies...)
+			expect.Equal(t, "address", redirect(t, got), "/login?reason="+string(test.reason))
+			if cookie(t, got, "__Host-session") != nil {
 				t.Error("the answer starts a session")
 			}
 			s.event(t, "login", map[string]string{"result": "failure", "sourceAddress": "192.0.2.7"})
@@ -354,8 +362,8 @@ func TestALoginWithoutTheProvider(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	s.provider.Away.Store(true)
-	answer := send(s.startPage, http.MethodPost, "/login")
-	expect.Equal(t, "address", redirect(t, answer), "/login?reason="+string(login.ReasonProviderAway))
+	got := send(s.startPage, http.MethodPost, "/login")
+	expect.Equal(t, "address", redirect(t, got), "/login?reason="+string(login.ReasonProviderAway))
 	s.failure(t, "the identity provider does not answer")
 	s.provider.Away.Store(false)
 	_ = s.logIn(t)
@@ -380,14 +388,14 @@ func TestLogout(t *testing.T) {
 	browser := s.logIn(t)
 	opened, err := s.sessions.Open(t.Context(), browser.Value, session.Use)
 	expect.NoError(t, err)
-	answer := send(s.logoutPage, http.MethodPost, "/logout", browser)
-	target, err := url.Parse(goesOn(t, answer))
+	got := send(s.logoutPage, http.MethodPost, "/logout", browser)
+	target, err := url.Parse(goesOn(t, got))
 	expect.NoError(t, err)
 	expect.Equal(t, "address", target.Scheme+"://"+target.Host+target.Path, s.provider.Issuer+"/logout")
 	expect.Equal(t, "query", target.Query(), url.Values{
 		"id_token_hint": {opened.Tokens.ID}, "client_id": {logintest.ClientID}, "post_logout_redirect_uri": {address + "/login"},
 	})
-	if left := cookie(t, answer, "__Host-session"); left == nil || left.MaxAge >= 0 {
+	if left := cookie(t, got, "__Host-session"); left == nil || left.MaxAge >= 0 {
 		t.Error("the cookie is still there")
 	}
 	expect.Equal(t, "session", s.isOpen(t, browser.Value), false)
@@ -479,8 +487,8 @@ func TestAFaultOfTheLogoutNamesTheSender(t *testing.T) {
 	id, err := s.sessions.Start(t.Context(), store.Account{Issuer: s.provider.Issuer, Subject: "7", Name: "A Person"},
 		session.Tokens{Access: "access", Received: time.Now()})
 	expect.NoError(t, err)
-	answer := send(s.logoutPage, http.MethodPost, "/logout", session.NewCookie("__Host-session", id, 0))
-	expect.Equal(t, "address", redirect(t, answer), "/login?reason="+string(login.ReasonOnlyHere))
+	got := send(s.logoutPage, http.MethodPost, "/logout", session.NewCookie("__Host-session", id, 0))
+	expect.Equal(t, "address", redirect(t, got), "/login?reason="+string(login.ReasonOnlyHere))
 	s.event(t, "no logout at the identity provider", map[string]string{"sourceAddress": "192.0.2.7", "account": "7"})
 }
 

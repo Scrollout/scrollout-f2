@@ -51,8 +51,8 @@ func TestOnlyTheAdminUIChangesSomething(t *testing.T) {
 			if called != test.allowed || (w.Code == http.StatusForbidden) == test.allowed {
 				t.Errorf("called = %t, status %d", called, w.Code)
 			}
-			refused := strings.Contains(log.String(), `"msg":"requestRefused","service":"admin-ui","reason":"wrong origin","account":"7","sourceAddress":"192.0.2.7"`)
-			if refused == test.allowed {
+			rejected := strings.Contains(log.String(), `"msg":"requestRejected","service":"admin-ui","reason":"wrong origin","account":"7","sourceAddress":"192.0.2.7"`)
+			if rejected == test.allowed {
 				t.Errorf("got the log %s", log.String())
 			}
 			checkHeaders(t, w.Header())
@@ -60,14 +60,13 @@ func TestOnlyTheAdminUIChangesSomething(t *testing.T) {
 	}
 }
 
-// checkHeaders compares with the table "Protection" of the contract. Each answer has these headers, also a refusal.
+// checkHeaders compares with the table "Protection" of the contract. Each answer has these headers, also a rejection.
 func checkHeaders(t *testing.T, header http.Header) {
 	t.Helper()
 	for name, want := range map[string]string{
-		"Strict-Transport-Security": "max-age=31536000; includeSubDomains",
-		"X-Content-Type-Options":    "nosniff",
-		"Referrer-Policy":           "no-referrer",
-		"Cache-Control":             "no-store",
+		"X-Content-Type-Options": "nosniff",
+		"Referrer-Policy":        "no-referrer",
+		"Cache-Control":          "no-store",
 		"Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
 			"form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
 	} {

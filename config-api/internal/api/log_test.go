@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 
@@ -72,29 +73,41 @@ func TestAFaultOfTheProviderCountsAsAFailedCall(t *testing.T) {
 func TestOnlyTheFirstFailureAtTheStartIsInTheLog(t *testing.T) {
 	t.Parallel()
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
-	defer provider.Close()
-	ended, end := context.WithCancel(t.Context())
-	end()
+	t.Cleanup(provider.Close)
+	const failure, noMoreTries, success = "are absent", "no more tries at the start", "keys of the identity provider loaded"
 	for name, test := range map[string]struct {
-		hasEnded, hasKeys, isFirst bool
-		lines                      int
+		hasKeys, hasEnded bool
+		lines             []string
 	}{
-		"first failure":  {false, false, true, 1},
-		"second failure": {false, false, false, 0},
-		"service ends":   {true, false, true, 0},
-		"success":        {false, true, true, 0},
+		// The first wait is at most 1 s and the second at most 2 s, so this limit has at least two tries.
+		"two failures": {false, false, []string{failure, noMoreTries}},
+		"service ends": {false, true, nil},
+		"success":      {true, false, []string{success}},
 	} {
-		tokens := expect.Must(NewTokens(TokenRules{Issuer: provider.URL, Audience: "config-api", RoleClaim: "roles", Role: "Administrator"}))
-		if test.hasKeys {
-			tokens.verifier.Store(&oidc.IDTokenVerifier{})
-		}
-		ctx := t.Context()
-		if test.hasEnded {
-			ctx = ended
-		}
-		logger, log := logInto()
-		expect.Equal(t, name+": result", tokens.hasKeys(ctx, logger, test.isFirst), test.hasKeys)
-		expect.Equal(t, name+": lines in the log", strings.Count(log.String(), "\n"), test.lines)
+		_ = t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tokens := expect.Must(NewTokens(TokenRules{Issuer: provider.URL, Audience: "config-api", RoleClaim: "roles", Role: "Administrator"}))
+			if test.hasKeys {
+				tokens.verifier.Store(&oidc.IDTokenVerifier{})
+			}
+			ctx, end := context.WithCancel(t.Context())
+			defer end()
+			if test.hasEnded {
+				end()
+			}
+			logger, log := logInto()
+			tokens.loadWithin(ctx, logger, 3500*time.Millisecond)
+			lines := slices.Collect(strings.Lines(log.String()))
+			expect.Equal(t, "lines in the log", len(lines), len(test.lines))
+			for i, want := range test.lines {
+				if !strings.Contains(lines[i], want) {
+					t.Errorf("line %d is %s, want %s", i, lines[i], want)
+				}
+			}
+			if failed := tokens.seen.failed.Load(); name == "two failures" && failed < 2 {
+				t.Errorf("only %d tries", failed)
+			}
+		})
 	}
 }
 

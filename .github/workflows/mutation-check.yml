@@ -15,7 +15,9 @@ concurrency:
 jobs:
   mutation-check:
     name: Change each condition of ${{ matrix.module }} and run its tests
-    runs-on: ubuntu-latest
+    # Normally, the variable does not exist. In an outage of the runners of GitHub, the owner sets it for the organization,
+    # with the label of an own runner. Then a restart of the waiting runs uses that runner.
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     strategy:
       # The result of each module is of interest, also if another one fails.
@@ -45,4 +47,4 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           MODULE: ${{ matrix.module }}
-        run: tools/mutation-summary.sh "${MODULE}" "${RUNNER_TEMP}/mutations.log" "${MODULE}" >>"${GITHUB_STEP_SUMMARY}"
+        run: .cache/go/bin/mutationsummary "${MODULE}" "${MODULE}" <"${RUNNER_TEMP}/mutations.log" >>"${GITHUB_STEP_SUMMARY}"

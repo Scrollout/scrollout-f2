@@ -9,8 +9,10 @@ NODE_IMAGE := mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a
 SHELLCHECK_IMAGE := koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149
 HADOLINT_IMAGE := hadolint/hadolint:v2.17.0@sha256:fcfb13bca1f605f3eb57d6afe57feb3451d1d4cbdfee1d3bdeeb3e7275b0f569
 LUACHECK_IMAGE := ghcr.io/lunarmodules/luacheck:v1.2.0@sha256:46601a794d24e86dda2a94d957cfba6a451db7c0f4f61f8abe04c4fcd5184e0f
+SQLFLUFF_IMAGE := sqlfluff/sqlfluff:4.6.1@sha256:dba138a63e21e1aaf8e9bf6e33d5e35d500c19272e81f5959c16bbf824e5a8dd
 HELM_IMAGE := alpine/helm:4.3.3@sha256:7a67b35df96f2ebc295072d4748a82853224c8ea70eed5aaddc107482d0589ba
 
+export GRYPE_IMAGE := anchore/grype:v0.124.0@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77
 export INSTALLER_IMAGE := alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
 
 GO_MODULES := config-api smtp-access admin-ui log-filter
@@ -22,11 +24,11 @@ NODE_RUN := docker run --rm $(USER_ARGS) -v $(CURDIR):/src -v $(CURDIR)/.cache/n
 COMPOSE := docker compose --file deploy/local/compose.yaml
 FIND := find . \( -name node_modules -o -name .cache \) -prune -o
 
-.PHONY: help start stop remove acceptance filter-check mutation-check send test check contracts \
-	check-all check-sql-text check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts check-tools $(GO_MODULES:%=check-go-%) $(GO_MODULES:%=mutation-check-%)
+.PHONY: help start stop remove acceptance filter-check mutation-check image-check send test check contracts \
+	check-all check-sql check-sql-text check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts check-tools $(GO_MODULES:%=check-go-%) $(GO_MODULES:%=mutation-check-%)
 
 help:
-	@echo "Targets: start [LAN_ADDRESS=<address>], stop, remove, check, test, acceptance [PART='<name> ...'], filter-check [STEP=<n>], mutation-check [BASE=<commit>], send TO=<address> MESSAGE=<name>, contracts"
+	@echo "Targets: start [LAN_ADDRESS=<address>], stop, remove, check, test, acceptance [PART='<name> ...'], filter-check [STEP=<n>], mutation-check [BASE=<commit>], image-check, send TO=<address> MESSAGE=<name>, contracts"
 	@echo "With TEST='<regular expression>', the targets test, acceptance and filter-check run only the tests or messages with a matching name."
 
 # ---------- The local system ----------
@@ -61,6 +63,10 @@ mutation-check: | .cache/go
 $(GO_MODULES:%=mutation-check-%): mutation-check-%: check-tools
 	@MUTATIONS=$(or $(BASE),all) tools/check-go.sh $*
 
+# Needs the local system: it looks for known vulnerabilities in each image that runs there.
+image-check:
+	@tools/check-images.sh
+
 # Runs only the Go tests, without the other checks.
 test: | .cache/go
 	@tools/test-go.sh $(GO_MODULES)
@@ -70,7 +76,7 @@ check: | .cache/go .cache/npm
 	@$(MAKE) --no-print-directory --jobs=4 --keep-going --output-sync=target check-all
 	@echo "All checks passed."
 
-check-all: check-sql-text check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts $(GO_MODULES:%=check-go-%)
+check-all: check-sql check-sql-text check-private-links check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts $(GO_MODULES:%=check-go-%)
 
 .cache/go .cache/npm:
 	@mkdir -p $@
@@ -80,11 +86,24 @@ check-tools:
 	@echo "== tools: go.mod and build"
 	@$(GO_RUN) -w /src/tools $(GO_IMAGE) sh -c 'go mod tidy -diff && mkdir -p /cache/bin && go build -o /cache/bin/ tool'
 
+# The rules are in .sqlfluff. It reads the syntax of PostgreSQL 18, but no text between $$, see there.
+# "== " starts a step in the log, so the name of a file must not have it.
+check-sql:
+	@echo "== SQLFluff"
+	@$(FIND) -name '*.sql' -print0 | xargs -0 docker run --rm -v $(CURDIR):/sql:ro $(SQLFLUFF_IMAGE) lint --disable-progress-bar --nocolor | sed 's/^== //'
+
 # All tracked and new files of each language, except the .sql files.
 check-sql-text: check-tools
 	@echo "== SQL text is only in .sql files"
 	@git ls-files --cached --others --exclude-standard | grep -v '\.sql$$' | while read -r file; do if [ -f "$$file" ]; then echo "$$file"; fi; done | \
 		docker run --rm -i $(USER_ARGS) -v $(CURDIR):/src:ro -w /src $(GO_IMAGE) .cache/go/bin/sqltext
+
+# This repository is public. The arguments are the public repositories, so a link to each other one is a fault.
+check-private-links: check-tools
+	@echo "== each link is public"
+	@git ls-files --cached --others --exclude-standard | while read -r file; do if [ -f "$$file" ]; then echo "$$file"; fi; done | \
+		docker run --rm -i $(USER_ARGS) -v $(CURDIR):/src:ro -w /src $(GO_IMAGE) \
+		.cache/go/bin/privatelinks Scrollout/scrollout-f2-gateway Scrollout/scrollout-f2-shared
 
 $(GO_MODULES:%=check-go-%): check-go-%: check-tools
 	@tools/check-go.sh $*
@@ -104,9 +123,12 @@ check-docker:
 check-lua:
 	@echo "== Luacheck"
 	@$(FIND) -name '*.lua' -print0 | xargs -0 docker run --rm -v $(CURDIR):/src:ro -w /src $(LUACHECK_IMAGE) --std luajit --globals rspamd_config --max-cyclomatic-complexity 10 --
-	@echo "== Rspamd: faults in the own rules"
-	@docker run --rm --network none -v $(CURDIR)/content-filter:/src:ro -e F2_RULES=/src/local.d --entrypoint rspamadm \
-		$$(sed -n 's/^FROM \(rspamd\/rspamd:.*\)$$/\1/p' content-filter/Dockerfile) lua /src/tests/faults.lua
+	@docker run --rm $(USER_ARGS) -e HOME=/tmp -v $(CURDIR):/src -w /src $(GO_IMAGE) tools/check-lua-types.sh
+	@for test in faulty random; do \
+		echo "== Rspamd: the own rules with $$test input"; \
+		docker run --rm --network none -v $(CURDIR)/content-filter:/src:ro -e F2_RULES=/src/local.d -e F2_SEED -e F2_COUNT --entrypoint rspamadm \
+			$$(sed -n 's/^FROM \(rspamd\/rspamd:.*\)$$/\1/p' content-filter/Dockerfile) lua /src/tests/$$test.lua; \
+	done
 
 check-helm:
 	@echo "== helm lint"

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://raw.githubusercontent.com/LuaLS/vscode-lua/master/setting/schema.json",
+  "runtime.version": "LuaJIT",
+  "diagnostics.globals": ["rspamd_config"],
+  "type.castNumberToInteger": false,
+  "type.weakUnionCheck": false,
+  "type.weakNilCheck": false,
+  // The rules of all other groups are on for each file. By default, some are off, or on only in an editor. Two groups are off:
+  // - codestyle: it asks for one layout, for other names and for words of a dictionary.
+  // - strong: its only rule, no-unknown, reports each value without a known type. The modules and functions of Rspamd have no types,
+  //   so nearly each line has such a value.
+  "diagnostics.groupFileStatus": {
+    "ambiguity": "Any",
+    "await": "Any",
+    "codestyle": "None",
+    "conventions": "Any",
+    "duplicate": "Any",
+    "global": "Any",
+    "luadoc": "Any",
+    "redefined": "Any",
+    "strict": "Any",
+    "strong": "None",
+    "type-check": "Any",
+    "unbalanced": "Any",
+    "unused": "Any"
+  }
+}

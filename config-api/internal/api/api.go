@@ -13,9 +13,6 @@ import (
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 )
 
-// A request ends before the proxy gives up.
-const requestTime = 10 * time.Second
-
 // API answers with the data of one store.
 type API struct {
 	logger  *slog.Logger
@@ -97,6 +94,8 @@ func readSlash(r *http.Request) {
 
 // route gives also an unknown path or method an answer in the format of all errors. `complete` has each method of the API.
 func (a *API) route(mux, complete *http.ServeMux) http.Handler {
+	// A request ends before the proxy gives up.
+	const requestTime = 10 * time.Second
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), requestTime)
 		defer cancel()

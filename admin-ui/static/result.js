@@ -4,8 +4,6 @@ import { Backoff } from "./wait.js";
 
 const everySecond = 1000;
 const everyFiveSeconds = 5000;
-const slowAfter = 60_000;
-const answerTime = 10_000;
 
 const start = Date.now();
 /** The longest wait is the usual one, so a person sees the result within 5 seconds after the end of a fault. */
@@ -19,6 +17,7 @@ const box = document.querySelector("#result");
  * @returns {Promise<Response>}
  */
 async function ask(part) {
+  const answerTime = 10_000;
   return await fetch(`${location.pathname}/${part}`, { signal: AbortSignal.timeout(answerTime) });
 }
 
@@ -117,6 +116,7 @@ async function update(result) {
  * @returns {number}
  */
 function usualWait() {
+  const slowAfter = 60_000;
   return Date.now() - start < slowAfter ? everySecond : everyFiveSeconds;
 }
 

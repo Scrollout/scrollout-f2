@@ -206,7 +206,7 @@ test("an account without the role gets no page and no data (FR-005, FR-057)", as
   const values = { headers: { "if-none-match": "*" }, body: { nextHop, spamLevel: 5 } };
   void await expectProblem(await api.call("PUT", `/domains/${domain}`, values), 403, "role-missing");
   void await expectProblem(await api.call("GET", "/users/me"), 403, "role-missing");
-  const line = await waitForLine("config-read", (entry) => entry["traceId"] === trace.id && isEvent(entry, "requestRefused"));
+  const line = await waitForLine("config-read", (entry) => entry["traceId"] === trace.id && isEvent(entry, "requestRejected"));
   expect(line).toMatchObject({ time, account: text, reason: text, sourceAddress: system.runnerAddress });
 
   await startLogin(page);
@@ -221,7 +221,7 @@ test("an account without the role gets no page and no data (FR-005, FR-057)", as
   }
 });
 
-test("the API refuses each request without a valid token (FR-006, FR-057)", async () => {
+test("the API rejects each request without a valid token (FR-006, FR-057)", async () => {
   const requests = [
     { method: "GET", path: "/users/me", part: "config-read" },
     { method: "GET", path: "/domains", part: "config-read" },
@@ -238,7 +238,7 @@ test("the API refuses each request without a valid token (FR-006, FR-057)", asyn
       const answer = await fetch(`https://${system.apiHost}${path}`, { method, headers, ...body });
       void await expectProblem(answer, 401, "unauthenticated");
       expect(answer.headers.get("www-authenticate")).toMatch(/^Bearer\b/u);
-      const line = await waitForLine(part, (entry) => entry["traceId"] === trace.id && isEvent(entry, "requestRefused"));
+      const line = await waitForLine(part, (entry) => entry["traceId"] === trace.id && isEvent(entry, "requestRejected"));
       expect(line).toMatchObject({ time, reason: text, sourceAddress: system.runnerAddress });
     }),
   );
@@ -260,7 +260,7 @@ test("the admin UI shows no data without a login (FR-006, FR-057)", async ({ req
   const trace = newTrace();
   const result = await request.get(`${adminUi}${change}/result`, { headers: trace.headers });
   expect(await result.text()).not.toMatch(/\bapplied\b/u);
-  const line = await waitForLine("admin-ui", (entry) => entry["traceId"] === trace.id && isEvent(entry, "requestRefused"));
+  const line = await waitForLine("admin-ui", (entry) => entry["traceId"] === trace.id && isEvent(entry, "requestRejected"));
   expect(line).toMatchObject({ time, reason: text, sourceAddress: system.runnerAddress });
 });
 
@@ -290,7 +290,7 @@ async function catchForm(page: Page): Promise<CaughtForm> {
   return await caught.promise;
 }
 
-test("a change from another origin is refused, and nothing is stored (FR-007, FR-057, Q-06)", async ({ page }) => {
+test("a change from another origin is rejected, and nothing is stored (FR-007, FR-057, Q-06)", async ({ page }) => {
   const api = await administratorApi();
   const domain = newDomain();
   void await logInNewAdministrator(page);
@@ -315,7 +315,7 @@ test("a change from another origin is refused, and nothing is stored (FR-007, FR
     // oxlint-disable no-await-in-loop -- one after the other gives one clear message.
     const answer = await send({ ...headers, ...trace.headers });
     expect(answer.status(), JSON.stringify(headers)).toBe(403);
-    const line = await waitForLine("admin-ui", (entry) => entry["traceId"] === trace.id && isEvent(entry, "requestRefused"));
+    const line = await waitForLine("admin-ui", (entry) => entry["traceId"] === trace.id && isEvent(entry, "requestRejected"));
     expect(line).toMatchObject({ time, reason: text, sourceAddress: system.runnerAddress });
     // oxlint-enable no-await-in-loop
   }
@@ -325,7 +325,7 @@ test("a change from another origin is refused, and nothing is stored (FR-007, FR
   expect(await api.changes(domain)).toHaveLength(1);
 });
 
-test("a change after the end of the session is refused, and the page asks for a login (FR-006)", async ({ page }) => {
+test("a change after the end of the session is rejected, and the page asks for a login (FR-006)", async ({ page }) => {
   const api = await administratorApi();
   const domain = newDomain();
   void await logInNewAdministrator(page);

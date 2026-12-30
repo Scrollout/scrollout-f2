@@ -80,8 +80,8 @@ func TestOtherRequests(t *testing.T) {
 	expect.Equal(t, "too many lines", ask(t, p, strings.Repeat("a=b\n", 20000)+"\n"), "the request is too large")
 }
 
-// Postfix refuses these forms itself, so they must not set the domain of the message.
-func TestARefusedRecipientDoesNotSetTheDomain(t *testing.T) {
+// Postfix rejects these forms itself, so they must not set the domain of the message.
+func TestARejectedRecipientDoesNotSetTheDomain(t *testing.T) {
 	t.Parallel()
 	for _, address := range []string{"u%x.example@a.example", "x.example!u@a.example", "u@x.example@a.example", "u@c.example"} {
 		p, settings := newPolicy(t)

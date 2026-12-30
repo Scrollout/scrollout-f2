@@ -7,10 +7,16 @@ export class Backoff {
   #limit = 0;
 
   /**
-   * @param {number} first The limit of the first wait, in milliseconds.
-   * @param {number} longest No later limit is longer.
+   * @param {number} first - The limit of the first wait, in milliseconds.
+   * @param {number} longest - No later limit is longer.
    */
   constructor(first, longest) {
+    if (!(first > 0)) {
+      throw new RangeError("parameter first: set a time above 0");
+    }
+    if (!(Number.isFinite(longest) && longest >= first)) {
+      throw new RangeError("parameter longest: set a time that is not lower than first");
+    }
     this.#first = first;
     this.#longest = longest;
   }

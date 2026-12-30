@@ -4,13 +4,10 @@
  */
 import { connect } from "node:net";
 
-const lastPort = 65_535;
-const parallel = 4096;
-const timeout = 1000;
-/** Answers that prove a closed port. */
-const closed = new Set(["ECONNREFUSED", "ECONNRESET", "EHOSTUNREACH"]);
-
 async function isOpen(host: string, port: number): Promise<boolean> {
+  const timeout = 1000;
+  /** Answers that prove a closed port. */
+  const closed = new Set(["ECONNREFUSED", "ECONNRESET", "EHOSTUNREACH"]);
   const { promise, resolve, reject } = Promise.withResolvers<boolean>();
   const socket = connect({ host, port });
   const finish = (open: boolean): void => {
@@ -34,6 +31,8 @@ async function isOpen(host: string, port: number): Promise<boolean> {
 }
 
 async function openPorts(host: string): Promise<number[]> {
+  const lastPort = 65_535;
+  const parallel = 4096;
   const open: number[] = [];
   for (let first = 1; first <= lastPort; first += parallel) {
     const ports = Array.from({ length: Math.min(parallel, lastPort - first + 1) }, (_, index) => first + index);

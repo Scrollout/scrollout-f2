@@ -39,7 +39,7 @@ func (m *Maps) Answer(_ context.Context, reader *bufio.Reader) ([]byte, error) {
 		return nil, err
 	}
 	name, key, _ := strings.Cut(text, " ")
-	answer := m.find(name, strings.ToLower(key))
+	answer := m.find(name, key)
 	return fmt.Appendf(nil, "%d:%s,", len(answer), answer), nil
 }
 
@@ -50,20 +50,22 @@ func (m *Maps) find(name, key string) string {
 	}
 	switch name {
 	case "domains":
-		if _, hosted := revision.Domain(key); hosted {
+		domainName, _ := revisions.ParseDomainName(key)
+		if _, hosted := revision.Domain(domainName); hosted {
 			return "OK yes"
 		}
 		return notFound
 	case "nexthops":
 		// Postfix also asks for "*". It has no @, so it is not found.
-		_, domainName, found := strings.CutLast(key, "@")
+		_, text, found := strings.CutLast(key, "@")
+		domainName, _ := revisions.ParseDomainName(text)
 		domain, hosted := revision.Domain(domainName)
 		if !found || !hosted {
 			return notFound
 		}
 		return "OK relay:" + domain.NextHop.String()
 	case "bounces":
-		return wayOfBounce(revision, key)
+		return wayOfBounce(revision, strings.ToLower(key))
 	default:
 		return "PERM unknown map"
 	}
@@ -73,7 +75,8 @@ func (m *Maps) find(name, key string) string {
 // for outside servers. Each other message waits without a next hop.
 func wayOfBounce(revision *revisions.Revision, header string) string {
 	address, isRecipient := strings.CutPrefix(header, "to:")
-	_, domainName, found := strings.CutLast(strings.TrimSpace(address), "@")
+	_, text, found := strings.CutLast(strings.TrimSpace(address), "@")
+	domainName, _ := revisions.ParseDomainName(text)
 	if _, hosted := revision.Domain(domainName); !isRecipient || !found || hosted {
 		return notFound
 	}

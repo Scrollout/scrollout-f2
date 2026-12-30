@@ -89,9 +89,10 @@ spec:
             - postgres
             - -c
             - hba_file=/files/pg_hba.conf
+            # The user and the client of each connection. A process of the server itself has neither.
             # No own time in a line: Kubernetes writes one before each line, in the format of RFC 3339.
             - -c
-            - "log_line_prefix=[%p] "
+            - "log_line_prefix=[%p] %quser=%u client=%r "
             - -c
             - ssl=on
             - -c

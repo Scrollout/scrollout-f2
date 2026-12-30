@@ -72,7 +72,7 @@ func (p *Pages) render(w http.ResponseWriter, r *http.Request, status int, set *
 		p.Fault(w, r)
 		return
 	}
-	p.send(w, r, status, page.Bytes())
+	p.send(w, r, status, htmlPage, page.Bytes())
 }
 
 // makeFaultPage names no account, because the fault can be about it.
@@ -85,10 +85,13 @@ func makeFaultPage(templates templateSet) ([]byte, error) {
 	return page.Bytes(), nil
 }
 
-func (p *Pages) send(w http.ResponseWriter, r *http.Request, status int, page []byte) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+// htmlPage is the content type of each page.
+const htmlPage = "text/html; charset=utf-8"
+
+func (p *Pages) send(w http.ResponseWriter, r *http.Request, status int, contentType string, content []byte) {
+	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(status)
-	if _, err := w.Write(page); err != nil {
+	if _, err := w.Write(content); err != nil {
 		p.logger.InfoContext(r.Context(), "the browser closed the connection", slog.Any("error", err))
 	}
 }

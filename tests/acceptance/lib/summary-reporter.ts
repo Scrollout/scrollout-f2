@@ -3,10 +3,6 @@ import { dirname } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type { FullConfig, FullResult, Reporter, Suite, TestCase } from "@playwright/test/reporter";
 
-/** Playwright empties this folder at the start of each run. */
-const file = "test-results/summary.md";
-const slowTests = 5;
-
 const outcomes = ["passed", "failed", "skipped", "not run"] as const;
 type Outcome = (typeof outcomes)[number];
 const signs: Readonly<Record<Outcome, string>> = { passed: "✅", failed: "❌", skipped: "⚠️", "not run": "❔" };
@@ -86,6 +82,7 @@ function heading(entries: readonly Entry[], status: FullResult["status"]): strin
 }
 
 function summaryOf(entries: readonly Entry[], subjects: ReadonlyMap<string, string>, status: FullResult["status"], errors: readonly string[]): string {
+  const slowTests = 5;
   const parts = [...subjects.keys()].map((name) => ({ name, tests: entries.filter(({ part }) => part === name) })).filter(({ tests }) => tests.length > 0);
   const slowest = entries.toSorted((a, b) => b.milliseconds - a.milliseconds).slice(0, slowTests);
   return [
@@ -129,6 +126,8 @@ export default class SummaryReporter implements Reporter {
   }
 
   onEnd(result: FullResult): void {
+    /** Playwright empties this folder at the start of each run. */
+    const file = "test-results/summary.md";
     void mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, summaryOf((this.#suite?.allTests() ?? []).map((test) => entryOf(test)), this.#subjects, result.status, this.#errors));
   }
