@@ -41,10 +41,10 @@ jobs:
           MODULE: ${{ matrix.module }}
         run: |
           mkdir -p .cache/go
-          make "mutation-check-${MODULE}" 2>&1 | tee "${RUNNER_TEMP}/mutations.log"
+          make "mutation-check-${MODULE:?}" 2>&1 | tee "${RUNNER_TEMP:?}/mutations.log"
 
       - name: Show the conditions that no test checks on the summary page of the run
         if: ${{ !cancelled() }}
         env:
           MODULE: ${{ matrix.module }}
-        run: .cache/go/bin/mutationsummary "${MODULE}" "${MODULE}" <"${RUNNER_TEMP}/mutations.log" >>"${GITHUB_STEP_SUMMARY}"
+        run: .cache/go/bin/mutationsummary "${MODULE:?}" "${MODULE:?}" <"${RUNNER_TEMP:?}/mutations.log" >>"${GITHUB_STEP_SUMMARY:?}"

@@ -52,7 +52,7 @@ jobs:
         timeout-minutes: 45
         env:
           PARTS: ${{ matrix.parts }}
-        run: make acceptance PART="${PARTS} logs"
+        run: make acceptance PART="${PARTS:?} logs"
 
       # One runner is enough: all of them have the same images.
       - name: Look for known vulnerabilities in each image of the system
@@ -65,14 +65,14 @@ jobs:
         run: |
           df --human-readable /
           if [[ -f tests/acceptance/test-results/summary.md ]]; then
-            cat tests/acceptance/test-results/summary.md >>"${GITHUB_STEP_SUMMARY}"
+            cat tests/acceptance/test-results/summary.md >>"${GITHUB_STEP_SUMMARY:?}"
           else
-            echo "## ❌ The tests did not start. See the log of the job." >>"${GITHUB_STEP_SUMMARY}"
+            echo "## ❌ The tests did not start. See the log of the job." >>"${GITHUB_STEP_SUMMARY:?}"
           fi
 
       - name: Collect the logs of all parts after a failure
         if: ${{ failure() }}
-        run: deploy/local/collect-logs.sh "${RUNNER_TEMP}/logs"
+        run: deploy/local/collect-logs.sh "${RUNNER_TEMP:?}/logs"
 
       # Everybody can read these files. They have only passwords and tokens of this test system, which ends with this job.
       - name: Keep the Playwright report, the traces and the logs of all parts after a failure

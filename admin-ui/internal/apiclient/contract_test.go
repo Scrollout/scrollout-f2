@@ -24,7 +24,7 @@ import (
 )
 
 // These tests check each call of the admin UI against the published contract (FR-017).
-// The server below refuses a request that breaks the contract, and it only sends answers that meet it.
+// The server below rejects a request that breaks the contract, and it only sends answers that meet it.
 
 const (
 	token  = "access-token-of-the-administrator"
@@ -261,7 +261,7 @@ func TestLastChange(t *testing.T) {
 	}
 }
 
-// The contract permits at most 100 changes at once. The server refuses a call for more.
+// The contract permits at most 100 changes at once. The server rejects a call for more.
 func TestNewestChanges(t *testing.T) {
 	t.Parallel()
 	server, address := newServer(t, found(`{"changes":[`+changeJSON+`,`+changeJSON+`]}`))

@@ -305,7 +305,7 @@ test("the gateway sends no report about a success (Bounces)", async () => {
   expect(await receivedMails("outside-mail", sender)).toHaveLength(0);
 });
 
-test("the gateway does not offer ETRN, and refuses it with an enhanced status code (FR-043)", async () => {
+test("the gateway does not offer ETRN, and rejects it with an enhanced status code (FR-043)", async () => {
   const commands = ["ETRN", "ETRN other.example", "ETRN @", `ETRN ${domainA}`, " etrn other.example"];
   const result = await sendMail({ from: "sender@outside.example", recipients: [], commands });
   expect.soft(result.ehlo).not.toMatch(/^250[- ]ETRN$/mu);

@@ -16,14 +16,13 @@ const run = randomUUID().slice(0, 8);
 const domain = `h-${run}.example`;
 const otherDomain = `i-${run}.example`;
 const recipient = `user@${domain}`;
-const sender = "sender@outside.example";
 
 const helpers = ["smtp-access", "content-filter"] as const;
 type Helper = (typeof helpers)[number];
 
 async function send(message: TestMessage, options: Partial<Mail> = {}): Promise<SmtpResult> {
   // Longer than the restart of a frozen smtp-access.
-  return await sendMail({ from: sender, recipients: [recipient], message: message.text, timeout: 60_000, ...options });
+  return await sendMail({ from: "sender@outside.example", recipients: [recipient], message: message.text, timeout: 60_000, ...options });
 }
 
 /** The client repeats the message, and it gets its normal result: once at the next hop (3.3). */

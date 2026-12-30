@@ -412,9 +412,8 @@ for (const host of [system.adminHost, system.apiHost, system.loginHost]) {
   });
 }
 
-const redirect = "http://127.0.0.1:8400/callback";
-
 test("settings-api-client: a login without PKCE is refused (FR-055)", async ({ page }) => {
+  const redirect = "http://127.0.0.1:8400/callback";
   const changes = { code_challenge: "", code_challenge_method: "" };
   const answer = await fetch(authorizationUrl(redirect, changes), { redirect: "manual" });
   const location = new URL(answer.headers.get("location") ?? "about:blank");

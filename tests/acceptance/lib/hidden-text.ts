@@ -141,12 +141,13 @@ const conversion: Forms = {
   "an equals sign after a long line that becomes a boundary": eightBitPart("c=3D1", `${"a".repeat(73)}--c=1`, base64Text),
 };
 
-/** The first 34 bytes of a text. Their Base64 ends with "==". */
-const firstPiece = Buffer.from("Notes for the meeting of today.".padEnd(34)).toString("base64");
-
 /** T212: some mail programs read on after the "=" of Base64. */
 const base64AfterEnd: Forms = {
-  "Base64 with one = between two pieces": (text) => `Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n${firstPiece.slice(0, -1)}\r\n${Buffer.from(text).toString("base64")}`,
+  "Base64 with one = between two pieces": (text) => {
+    // These 34 bytes give Base64 that ends with "==".
+    const firstPiece = Buffer.from("Notes for the meeting of today.".padEnd(34)).toString("base64");
+    return `Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n${firstPiece.slice(0, -1)}\r\n${Buffer.from(text).toString("base64")}`;
+  },
   "Base64 with = in its middle": (text) => {
     const content = Buffer.from(`Notes for the meeting of today, see below. ${text}`).toString("base64");
     return `Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n${content.slice(0, 43)}=${content.slice(43)}`;

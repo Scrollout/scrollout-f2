@@ -111,9 +111,13 @@ $(GO_MODULES:%=check-go-%): check-go-%: check-tools
 check-node:
 	@$(NODE_RUN) $(NODE_IMAGE) bash tools/check-node.sh
 
+# The second run checks the scripts inside the YAML files.
 check-shell:
 	@echo "== ShellCheck"
 	@$(FIND) -name '*.sh' -print0 | xargs -0 docker run --rm -v $(CURDIR):/mnt:ro $(SHELLCHECK_IMAGE) --enable=all
+	@mkdir -p .cache
+	@docker run --rm $(USER_ARGS) -e HOME=/tmp -v $(CURDIR):/src -w /src --entrypoint bash $(INSTALLER_IMAGE) tools/shell-in-yaml.sh .cache/shell-in-yaml
+	@cd .cache/shell-in-yaml && find . -name '*.sh' -print0 | xargs -0 docker run --rm -v $(CURDIR)/.cache/shell-in-yaml:/mnt:ro $(SHELLCHECK_IMAGE) --enable=all
 
 check-docker:
 	@echo "== hadolint"

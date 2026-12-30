@@ -4,13 +4,13 @@
 local rspamd_task = require 'rspamd_task'
 
 local rules_of_test = dofile(assert(os.getenv('F2_RULES'), 'set F2_RULES') .. '/../tests/rules.lua')
-local message = table.concat({
-  'From: a@outside.example', 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary="b"', '',
-  '--b', 'Content-Type: text/plain; charset=utf-7', '', 'Hello +AGEAYgBj- world', '--b--', '',
-}, '\r\n')
 
 -- True if one of the two rules rejects the message.
 local function is_rejected(changes)
+  local message = table.concat({
+    'From: a@outside.example', 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary="b"', '',
+    '--b', 'Content-Type: text/plain; charset=utf-7', '', 'Hello +AGEAYgBj- world', '--b--', '',
+  }, '\r\n')
   local is_read, task = rspamd_task.load_from_string(message, rspamd_config)
   local is_processed = is_read and task:process_message()
   local _ = assert(is_processed, 'Rspamd does not read the message of the test')

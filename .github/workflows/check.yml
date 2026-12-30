@@ -42,8 +42,8 @@ jobs:
       - name: Run static analysis, contract checks and fast tests in containers
         # This shell also reports a failure of "make" in front of the pipe.
         shell: bash
-        run: make check 2>&1 | tee "${RUNNER_TEMP}/check.log"
+        run: make check 2>&1 | tee "${RUNNER_TEMP:?}/check.log"
 
       - name: Show the result of each check on the summary page of the run
         if: ${{ !cancelled() }}
-        run: tools/check-summary.sh "${RUNNER_TEMP}/check.log" >>"${GITHUB_STEP_SUMMARY}"
+        run: tools/check-summary.sh "${RUNNER_TEMP:?}/check.log" >>"${GITHUB_STEP_SUMMARY:?}"
