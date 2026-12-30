@@ -3,8 +3,8 @@ package levels_test
 import (
 	"testing"
 
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/levels"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/levels"
 )
 
 func TestAHigherLevelLetsMoreMailPass(t *testing.T) {

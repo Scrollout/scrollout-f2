@@ -9,9 +9,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store/queries"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2-shared/postgres"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store/queries"
 )
 
 // ErrBusy says that a renewal cannot start now. The caller can try again after a moment.

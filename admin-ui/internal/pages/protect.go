@@ -5,8 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/events"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/events"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
 )
 
 // contentPolicy keeps all on this host. The browser also checks each redirect after a form. So the login and the logout answer

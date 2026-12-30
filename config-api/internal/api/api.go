@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
 // A request ends before the proxy gives up.

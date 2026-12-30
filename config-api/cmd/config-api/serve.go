@@ -11,11 +11,11 @@ import (
 
 	"k8s.io/client-go/rest"
 
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/api"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/apply"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/api"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/apply"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
 func serveWorker(ctx context.Context, config *platform.Config, logger *slog.Logger, account func() (*rest.Config, error)) error {

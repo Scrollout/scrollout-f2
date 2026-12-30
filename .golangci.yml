@@ -107,38 +107,38 @@ linters:
         config-api:
           files: ["**/config-api/**"]
           deny:
-            - pkg: github.com/Scrollout/scrollout-f2/smtp-access
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/smtp-access
               desc: a program does not import another program
-            - pkg: github.com/Scrollout/scrollout-f2/admin-ui
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/admin-ui
               desc: a program does not import another program
-            - pkg: github.com/Scrollout/scrollout-f2/log-filter
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/log-filter
               desc: a program does not import another program
         smtp-access:
           files: ["**/smtp-access/**"]
           deny:
-            - pkg: github.com/Scrollout/scrollout-f2/config-api
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/config-api
               desc: a program does not import another program
-            - pkg: github.com/Scrollout/scrollout-f2/admin-ui
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/admin-ui
               desc: a program does not import another program
-            - pkg: github.com/Scrollout/scrollout-f2/log-filter
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/log-filter
               desc: a program does not import another program
         admin-ui:
           files: ["**/admin-ui/**"]
           deny:
-            - pkg: github.com/Scrollout/scrollout-f2/config-api
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/config-api
               desc: a program does not import another program
-            - pkg: github.com/Scrollout/scrollout-f2/smtp-access
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/smtp-access
               desc: a program does not import another program
-            - pkg: github.com/Scrollout/scrollout-f2/log-filter
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/log-filter
               desc: a program does not import another program
         log-filter:
           files: ["**/log-filter/**"]
           deny:
-            - pkg: github.com/Scrollout/scrollout-f2/config-api
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/config-api
               desc: a program does not import another program
-            - pkg: github.com/Scrollout/scrollout-f2/smtp-access
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/smtp-access
               desc: a program does not import another program
-            - pkg: github.com/Scrollout/scrollout-f2/admin-ui
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/admin-ui
               desc: a program does not import another program
         # Only the store knows the database. The migration is in the shared module.
         database:

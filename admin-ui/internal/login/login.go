@@ -16,11 +16,11 @@ import (
 
 	"golang.org/x/oauth2"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/events"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/session"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/events"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 )
 
 // Reason says on the login page why the person is there. It is a fixed code in the address.

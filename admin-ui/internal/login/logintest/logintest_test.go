@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login/logintest"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/login/logintest"
 )
 
 const (

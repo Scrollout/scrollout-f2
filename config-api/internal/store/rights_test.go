@@ -9,8 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/store/storetest"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store/storetest"
 )
 
 //go:embed testdata/state.sql

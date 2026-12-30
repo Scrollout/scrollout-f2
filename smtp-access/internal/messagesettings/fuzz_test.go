@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/messagesettings"
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/revisions/revisionstest"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/messagesettings"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions/revisionstest"
 )
 
 // Only a request for one hosted domain gets settings. Each other answer makes Rspamd refuse the message.

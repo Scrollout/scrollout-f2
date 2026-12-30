@@ -10,10 +10,10 @@ import (
 	"github.com/getkin/kin-openapi/routers"
 	"github.com/getkin/kin-openapi/routers/gorillamux"
 
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/apply"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/apply"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
 )
 
 func loadContract(t *testing.T) routers.Router {

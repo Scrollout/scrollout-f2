@@ -18,9 +18,9 @@ import (
 
 	"k8s.io/client-go/rest"
 
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/db"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2-shared/postgres"
-	"github.com/Scrollout/scrollout-f2/config-api/db"
 )
 
 func main() {

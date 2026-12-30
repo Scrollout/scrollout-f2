@@ -16,11 +16,11 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2-shared/identity"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2-shared/wait"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
 // TokenRules says which access tokens the API accepts. So a company provider and Keycloak differ only here.

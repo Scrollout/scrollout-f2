@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/apply"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store/storetest"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2-shared/postgrestest"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/apply"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/store/storetest"
 )
 
 // PostgreSQL applies its own time limit only while it still answers (FR-051).

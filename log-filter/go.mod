@@ -1,4 +1,4 @@
-module github.com/Scrollout/scrollout-f2/log-filter
+module github.com/Scrollout/scrollout-f2-gateway/log-filter
 
 go 1.27.5
 

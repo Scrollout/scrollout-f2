@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/session"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store/storetest"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store/storetest"
 )
 
 var person = store.Account{Issuer: "https://login.example", Subject: "7", Name: "A Person"}

@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/session"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
 )
 
 // sessionTime answers the script that warns before the end of the session (WCAG 2.2.1). It does not extend the session.

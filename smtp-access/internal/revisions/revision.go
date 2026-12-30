@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/levels"
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/levels"
 )
 
 // Number is the number of a revision. It is always positive, and 0 means "none".

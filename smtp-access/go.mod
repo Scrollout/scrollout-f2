@@ -1,4 +1,4 @@
-module github.com/Scrollout/scrollout-f2/smtp-access
+module github.com/Scrollout/scrollout-f2-gateway/smtp-access
 
 go 1.27.5
 

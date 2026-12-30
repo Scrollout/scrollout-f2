@@ -14,11 +14,11 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/events"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2-shared/wait"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/events"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 )
 
 var (

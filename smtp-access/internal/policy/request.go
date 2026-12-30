@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/tcp"
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/tcp"
 )
 
 // request has the attributes that this service uses. An absent one is empty.

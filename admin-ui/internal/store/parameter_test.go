@@ -3,8 +3,8 @@ package store_test
 import (
 	"testing"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 )
 
 func TestWrongParametersAreRefused(t *testing.T) {

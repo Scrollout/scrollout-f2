@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store/storetest"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2-shared/postgrestest"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store/storetest"
 )
 
 // Without the circuit breaker, each request waits for the time limit of a database that does not answer.

@@ -18,8 +18,8 @@ import (
 	"github.com/getkin/kin-openapi/routers"
 	"github.com/getkin/kin-openapi/routers/gorillamux"
 
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/revisions"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions"
 )
 
 func loadContract(t *testing.T, name string) routers.Router {

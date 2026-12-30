@@ -1,4 +1,4 @@
-module github.com/Scrollout/scrollout-f2/admin-ui
+module github.com/Scrollout/scrollout-f2-gateway/admin-ui
 
 go 1.27.5
 

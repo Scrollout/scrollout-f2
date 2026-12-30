@@ -4,9 +4,9 @@ package storetest
 import (
 	"testing"
 
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/db"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store"
 	"github.com/Scrollout/scrollout-f2-shared/postgrestest"
-	"github.com/Scrollout/scrollout-f2/config-api/db"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
 // Roles of PostgreSQL.

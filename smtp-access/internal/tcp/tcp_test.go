@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/tcp"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/tcp"
 )
 
 func TestServerAnswersEachRequestAndStops(t *testing.T) {

@@ -4,8 +4,8 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/revisions/revisionstest"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions/revisionstest"
 )
 
 func TestWrongParametersAreRefused(t *testing.T) {

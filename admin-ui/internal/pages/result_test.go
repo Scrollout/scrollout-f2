@@ -5,8 +5,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/apiclient"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/apiclient"
 )
 
 func TestOnlyANewerChangeReplacesThePreviousValues(t *testing.T) {

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/levels"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/levels"
 )
 
 var level5, _ = levels.Parse(5)

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/revisions"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions"
 )
 
 // Settings gives the revisions of this server. Both functions can give nil.
