@@ -23,6 +23,7 @@ import { sendRaw } from "./lib/raw-http.ts";
 import { receivedMails, sendMail } from "./lib/mail.ts";
 import { testMessage, type MessageName } from "./lib/messages.ts";
 import { accepted, gtube, refusalOf, relayDenied, tryAgain } from "./lib/replies.ts";
+import { retryWaits } from "./lib/retry-waits.ts";
 import { administratorApi, expectProblem, type SettingsApi } from "./lib/settings-api.ts";
 import {
   crashPart,
@@ -310,7 +311,7 @@ test("a damaged copy counts as absent until the control plane supplies the setti
   const lines = await logLines("smtp-access");
   expect(lines.some((line) => isEvent(line, "a revision on the disk counts as absent"))).toBe(true);
   await startControlPlane();
-  await expect.poll(async () => (await send(`user@${domain}`)).reply, { timeout: 30_000 }).toMatch(accepted);
+  await expect.poll(async () => (await send(`user@${domain}`)).reply, { intervals: retryWaits(), timeout: 30_000 }).toMatch(accepted);
   await expectNormalMail();
 });
 

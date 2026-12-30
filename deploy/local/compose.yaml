@@ -28,6 +28,7 @@ x-test-client: &test-client
   cap_add: [NET_ADMIN]
   volumes:
     - ../../tests/acceptance:/tests:ro
+    - ../../admin-ui/static:/admin-ui/static:ro
 
 services:
   node:
@@ -40,6 +41,10 @@ services:
     restart: unless-stopped
     entrypoint: [/bin/sh, /etc/f2/start-node.sh]
     tmpfs: [/run, /var/run]
+    healthcheck:
+      test: [CMD, kubectl, --kubeconfig, /kubeconfig/config, wait, --for=condition=Ready, node/f2, --timeout=1s]
+      start_period: 180s
+      start_interval: 1s
     networks:
       f2-mail:
         ipv4_address: 172.30.25.10
@@ -118,6 +123,7 @@ services:
       KUBECONFIG: /kubeconfig/config
     volumes:
       - ../../tests/acceptance:/tests
+      - ../../admin-ui/static:/admin-ui/static:ro
       - kubeconfig:/kubeconfig:ro
       # Full rights on this machine: only for the local test system. It sends mail from the clients and causes faults.
       - /var/run/docker.sock:/var/run/docker.sock

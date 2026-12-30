@@ -9,6 +9,7 @@ import (
 
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2-shared/postgrestest"
+	"github.com/Scrollout/scrollout-f2-shared/wait"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store/storetest"
 )
@@ -72,15 +73,12 @@ func TestTheCircuitBreakerCloses(t *testing.T) {
 		}
 	}
 	proxy.Start()
-	end := time.Now().Add(10 * time.Second)
-	for {
-		_, err := reader.Domains(t.Context())
-		if err == nil {
-			return
-		}
-		if time.Now().After(end) {
-			t.Fatalf("the circuit breaker stays open: %v", err)
-		}
-		time.Sleep(50 * time.Millisecond)
+	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	if err := wait.Until(ctx, wait.Backoff{First: 50 * time.Millisecond, Max: 500 * time.Millisecond}, func(ctx context.Context) error {
+		_, err := reader.Domains(ctx)
+		return err
+	}); err != nil {
+		t.Fatalf("the circuit breaker stays open: %v", err)
 	}
 }

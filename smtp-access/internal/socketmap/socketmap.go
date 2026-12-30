@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 
 	"github.com/Scrollout/scrollout-f2-shared/assert"
@@ -62,8 +61,7 @@ func (m *Maps) find(name, key string) string {
 		if !found || !hosted {
 			return notFound
 		}
-		// The brackets stop a lookup of MX records.
-		return "OK relay:[" + domain.NextHopHost + "]:" + strconv.Itoa(domain.NextHopPort)
+		return "OK relay:" + domain.NextHop.String()
 	case "bounces":
 		return wayOfBounce(revision, key)
 	default:

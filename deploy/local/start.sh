@@ -45,17 +45,12 @@ build_images() {
 node_kubectl=("${compose[@]}" exec -T node kubectl --kubeconfig /kubeconfig/config)
 
 start_node() {
-  "${compose[@]}" up --detach --remove-orphans --quiet-pull 2>"${cache}/compose.log" || {
+  # The health check of the node says when Kubernetes is ready.
+  "${compose[@]}" up --detach --wait --wait-timeout 180 --remove-orphans --quiet-pull 2>"${cache}/compose.log" || {
     cat "${cache}/compose.log" >&2
+    echo "The local system did not start. See: docker compose -f deploy/local/compose.yaml logs node" >&2
     return 1
   }
-  local try
-  for try in {1..120}; do
-    if "${node_kubectl[@]}" wait --for=condition=Ready node/f2 --timeout=1s >/dev/null 2>&1; then return; fi
-    sleep 1
-  done
-  echo "The Kubernetes node did not start after ${try} tries. See: docker compose -f deploy/local/compose.yaml logs node" >&2
-  return 1
 }
 
 # Gives each image the first 12 characters of its ID as its tag, loads it into the node, and writes the values file.

@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+import { retryWaits } from "./lib/retry-waits.ts";
 
 /** What each part checks, for the summary on GitHub. */
 const subjects = {
@@ -52,6 +53,7 @@ export default defineConfig({
   forbidOnly: true,
   // A test that passes only at the second try is a fault.
   retries: 0,
+  expect: { toPass: { intervals: retryWaits() } },
   reporter: [["list"], ["html", { open: "never" }], ["./lib/summary-reporter.ts"]],
   use: {
     trace: "retain-on-failure",

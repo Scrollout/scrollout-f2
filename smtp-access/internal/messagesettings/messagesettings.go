@@ -32,7 +32,7 @@ type settings struct {
 }
 
 type actions struct {
-	Reject float64 `json:"reject"`
+	Reject levels.Score `json:"reject"`
 }
 
 // Handler answers POST /messageSettings. The function gives a revision of this server, or nil.
@@ -61,12 +61,8 @@ func Handler(logger *slog.Logger, get func(number revisions.Number) *revisions.R
 			problem.Write(logger, w, r, problem.DomainsNotInRevision)
 			return
 		}
-		limit, known := levels.RejectLimit(domain.SpamLevel)
-		if !known {
-			problem.Write(logger, w, r, problem.Internal)
-			return
-		}
-		problem.WriteJSON(logger, w, r, http.StatusOK, settings{actions{limit - roundingError}, []string{"F2_SETTINGS"}})
+		limit := domain.Level.RejectLimit() - roundingError
+		problem.WriteJSON(logger, w, r, http.StatusOK, settings{actions{limit}, []string{"F2_SETTINGS"}})
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { problem.Write(logger, w, r, problem.NotFound) })
 	return mux, nil

@@ -15,6 +15,7 @@ import (
 
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
+	"github.com/Scrollout/scrollout-f2-shared/wait"
 )
 
 const (
@@ -62,7 +63,7 @@ func (s *Server) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	_ = context.AfterFunc(ctx, func() { _ = s.listener.Close() })
-	backoff := platform.Backoff{First: 100 * time.Millisecond, Max: time.Second}
+	backoff := wait.Backoff{First: 100 * time.Millisecond, Max: time.Second}
 	for {
 		connection, err := s.listener.Accept()
 		if ctx.Err() != nil {
@@ -71,7 +72,7 @@ func (s *Server) Run(ctx context.Context) error {
 		if err != nil {
 			// E.g. too many open files. The next connection can work.
 			s.logger.ErrorContext(ctx, "accept a connection", slog.Any("error", err))
-			if err = platform.Wait(ctx, backoff.Next()); err != nil {
+			if err = wait.For(ctx, backoff.Next()); err != nil {
 				return err
 			}
 			continue

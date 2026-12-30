@@ -7,6 +7,7 @@ import { addSlowCheck, fillQueueDisk, freeQueueDisk, removeSettingsCopy, removeS
 import { receivedMails, sendMail, type Mail } from "./lib/mail.ts";
 import { testMessage, type TestMessage } from "./lib/messages.ts";
 import { accepted, closing, noSettings, refusalOf, relayDenied, tryAgain } from "./lib/replies.ts";
+import { retryWaits } from "./lib/retry-waits.ts";
 import { administratorApi } from "./lib/settings-api.ts";
 import type { SmtpResult } from "./lib/smtp-client.ts";
 import { freezePart, startPart, startTimes, stopPart, thawPart, waitForNewStart } from "./lib/system.ts";
@@ -35,7 +36,7 @@ async function expectNormalResult(message: TestMessage): Promise<void> {
       expect(refusalOf(result)).toMatch(/^4/u);
     }
     expect(result.data).toMatch(accepted);
-  }).toPass({ intervals: [1000], timeout: 15_000 });
+  }).toPass({ timeout: 15_000 });
   await expectReceived("next-hop-1", message.id);
 }
 
@@ -205,7 +206,7 @@ test("without settings, each recipient gets a 4xx reply (FR-039)", async () => {
     expect(result.data).toBeUndefined();
   }
   await startPart("config-read");
-  await expect.poll(async () => (await send(message)).data, { timeout: 30_000 }).toMatch(accepted);
+  await expect.poll(async () => (await send(message)).data, { intervals: retryWaits(), timeout: 30_000 }).toMatch(accepted);
   await expectReceived("next-hop-1", message.id);
   expect(refusalOf(await send(message, { recipients: ["user@other.example"] }))).toMatch(relayDenied);
 });

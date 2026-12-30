@@ -16,6 +16,7 @@ import (
 
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
+	"github.com/Scrollout/scrollout-f2-shared/wait"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/events"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 )
@@ -173,7 +174,7 @@ func (s *Sessions) Open(ctx context.Context, id string, purpose Purpose) (Sessio
 	}
 	limit, cancel := context.WithTimeout(ctx, waitTime)
 	defer cancel()
-	wait := platform.Backoff{First: 50 * time.Millisecond, Max: 500 * time.Millisecond}
+	backoff := wait.Backoff{First: 50 * time.Millisecond, Max: 500 * time.Millisecond}
 	for {
 		opened, err := s.read(ctx, id, purpose)
 		if err != nil {
@@ -190,7 +191,7 @@ func (s *Sessions) Open(ctx context.Context, id string, purpose Purpose) (Sessio
 			return opened, nil
 		}
 		// This request keeps no connection of the database while it waits.
-		if err := platform.Wait(limit, wait.Next()); err != nil {
+		if err := wait.For(limit, backoff.Next()); err != nil {
 			return Session{Account: opened.Account}, fmt.Errorf("%w: another request waits for it: %w", ErrProviderIsAway, err)
 		}
 	}

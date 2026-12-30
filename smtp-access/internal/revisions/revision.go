@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -31,10 +32,18 @@ func ParseNumber(text string) (Number, error) {
 
 // Domain has the settings of one hosted domain.
 type Domain struct {
-	NextHopHost string
-	NextHopPort int
-	SpamLevel   int
+	NextHop NextHop
+	Level   levels.Level
 }
+
+// NextHop is the mail server that receives the mail of a domain.
+type NextHop struct {
+	host string
+	port uint16
+}
+
+// String is the form that Postfix reads. The brackets stop a lookup of MX records.
+func (n NextHop) String() string { return "[" + n.host + "]:" + strconv.Itoa(int(n.port)) }
 
 // Revision is one complete set of settings. It never changes.
 type Revision struct {
@@ -104,8 +113,8 @@ func decode(number Number, body []byte) (*Revision, Reason, error) {
 		if _, twice := revision.domains[domain.Domain]; twice {
 			return nil, InvalidContent, fmt.Errorf("the domain %q occurs twice", domain.Domain)
 		}
-		settings := Domain{domain.NextHop.Host, domain.NextHop.Port, domain.SpamLevel}
-		if err := check(domain.Domain, settings); err != nil {
+		settings, err := parseDomain(domain.Domain, domain.NextHop.Host, domain.NextHop.Port, domain.SpamLevel)
+		if err != nil {
 			return nil, InvalidContent, fmt.Errorf("domain %q: %w", domain.Domain, err)
 		}
 		revision.domains[domain.Domain] = settings
@@ -120,22 +129,23 @@ func unknownField(body []byte) error {
 	return decoder.Decode(new(published))
 }
 
-func check(name string, settings Domain) error {
+func parseDomain(name, host string, port, number int) (Domain, error) {
 	if !isName(name) || !strings.Contains(name, ".") {
-		return errors.New("not a domain name")
+		return Domain{}, errors.New("not a domain name")
 	}
-	if address, err := netip.ParseAddr(settings.NextHopHost); err != nil || address.Zone() != "" {
-		if !isName(settings.NextHopHost) {
-			return fmt.Errorf("the next hop %q is not a name and not an address", settings.NextHopHost)
+	if address, err := netip.ParseAddr(host); err != nil || address.Zone() != "" {
+		if !isName(host) {
+			return Domain{}, fmt.Errorf("the next hop %q is not a name and not an address", host)
 		}
 	}
-	if settings.NextHopPort < 1 || settings.NextHopPort > 65535 {
-		return fmt.Errorf("the port %d does not exist", settings.NextHopPort)
+	if port < 1 || port > math.MaxUint16 {
+		return Domain{}, fmt.Errorf("the port %d does not exist", port)
 	}
-	if _, known := levels.RejectLimit(settings.SpamLevel); !known {
-		return fmt.Errorf("the spam level %d does not exist", settings.SpamLevel)
+	level, known := levels.Parse(number)
+	if !known {
+		return Domain{}, fmt.Errorf("the spam level %d does not exist", number)
 	}
-	return nil
+	return Domain{NextHop{host, uint16(port)}, level}, nil
 }
 
 // isName accepts only characters that are safe in an answer to Postfix. config-api checks the complete rules.

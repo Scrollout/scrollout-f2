@@ -10,7 +10,10 @@ import (
 	"testing"
 
 	"github.com/Scrollout/scrollout-f2-shared/expect"
+	"github.com/Scrollout/scrollout-f2/smtp-access/internal/levels"
 )
+
+var level5, _ = levels.Parse(5)
 
 // Each accepted revision is safe for all later steps: they do not check it again.
 func FuzzDecode(f *testing.F) {
@@ -49,14 +52,15 @@ func FuzzDecode(f *testing.F) {
 // checkAccepted has its own form of each rule, so a fault in the code does not hide here.
 func checkAccepted(t *testing.T, name string, settings Domain) {
 	t.Helper()
-	_, noAddress := netip.ParseAddr(settings.NextHopHost)
+	host := settings.NextHop.host
+	_, noAddress := netip.ParseAddr(host)
 	if !hostName.MatchString(name) || !strings.Contains(name, ".") || len(name) > 253 {
 		t.Errorf("accepted the domain %q", name)
 	}
-	if noAddress != nil && (!hostName.MatchString(settings.NextHopHost) || len(settings.NextHopHost) > 253) {
-		t.Errorf("accepted the next hop %q", settings.NextHopHost)
+	if noAddress != nil && (!hostName.MatchString(host) || len(host) > 253) {
+		t.Errorf("accepted the next hop %q", host)
 	}
-	if settings.NextHopPort < 1 || settings.NextHopPort > 65535 || !slices.Contains([]int{1, 5, 10}, settings.SpamLevel) {
+	if settings.NextHop.port == 0 || !slices.Contains([]levels.Score{5, 7, 9.5}, settings.Level.RejectLimit()) {
 		t.Errorf("accepted %+v", settings)
 	}
 }
@@ -74,7 +78,7 @@ func TestAFieldOfANewerServerIsIgnoredAndLogged(t *testing.T) {
 		s.round(t)
 		s.round(t)
 		s.expect(t, name, 2, []Number{}, []Number{})
-		expect.Equal(t, name+": settings", s.Current().domains["d2.example"], Domain{"h", 25, 5})
+		expect.Equal(t, name+": settings", s.Current().domains["d2.example"], Domain{NextHop{"h", 25}, level5})
 		expect.Equal(t, name+": lines with the field", strings.Count(log.String(), "newField"), 1)
 		s = s.restart(t)
 		s.expect(t, name+", after a restart", 2, []Number{}, nil)
@@ -104,26 +108,43 @@ func TestTheLimitsOfASetting(t *testing.T) {
 	t.Parallel()
 	longest := strings.Repeat("a.", 126) + "a"
 	for name, test := range map[string]struct {
-		domain   string
-		settings Domain
-		isGood   bool
+		domain string
+		host   string
+		port   int
+		level  int
+		isGood bool
 	}{
-		"lowest port":              {"a.example", Domain{"h", 1, 5}, true},
-		"highest port":             {"a.example", Domain{"h", 65535, 5}, true},
-		"port 0":                   {"a.example", Domain{"h", 0, 5}, false},
-		"port too high":            {"a.example", Domain{"h", 65536, 5}, false},
-		"IPv4 address":             {"a.example", Domain{"192.0.2.1", 25, 5}, true},
-		"IPv6 address":             {"a.example", Domain{"2001:db8::1", 25, 5}, true},
-		"address with a zone":      {"a.example", Domain{"fe80::1%eth0", 25, 5}, false},
-		"no next hop":              {"a.example", Domain{"", 25, 5}, false},
-		"longest name":             {longest, Domain{longest, 25, 5}, true},
-		"domain is too long":       {longest + "a", Domain{"h", 25, 5}, false},
-		"next hop is too long":     {"a.example", Domain{longest + "a", 25, 5}, false},
-		"domain without a dot":     {"example", Domain{"h", 25, 5}, false},
-		"domain with a wrong sign": {"a_b.example", Domain{"h", 25, 5}, false},
+		"lowest port":              {"a.example", "h", 1, 5, true},
+		"highest port":             {"a.example", "h", 65535, 5, true},
+		"port 0":                   {"a.example", "h", 0, 5, false},
+		"port too high":            {"a.example", "h", 65536, 5, false},
+		"IPv4 address":             {"a.example", "192.0.2.1", 25, 5, true},
+		"IPv6 address":             {"a.example", "2001:db8::1", 25, 5, true},
+		"address with a zone":      {"a.example", "fe80::1%eth0", 25, 5, false},
+		"no next hop":              {"a.example", "", 25, 5, false},
+		"longest name":             {longest, longest, 25, 5, true},
+		"domain is too long":       {longest + "a", "h", 25, 5, false},
+		"next hop is too long":     {"a.example", longest + "a", 25, 5, false},
+		"domain without a dot":     {"example", "h", 25, 5, false},
+		"level that is not known":  {"a.example", "h", 25, 4, false},
+		"domain with a wrong sign": {"a_b.example", "h", 25, 5, false},
 	} {
-		if err := check(test.domain, test.settings); (err == nil) != test.isGood {
+		got, err := parseDomain(test.domain, test.host, test.port, test.level)
+		if (err == nil) != test.isGood {
 			t.Errorf("%s: %v", name, err)
 		}
+		want := Domain{}
+		if test.isGood {
+			want = Domain{NextHop{test.host, uint16(test.port)}, level5} //nolint:gosec // Each good port fits.
+		}
+		expect.Equal(t, name, got, want)
+	}
+}
+
+// The brackets stop a lookup of MX records in Postfix.
+func TestPostfixReadsTheTextOfANextHop(t *testing.T) {
+	t.Parallel()
+	for want, hop := range map[string]NextHop{"[mail.a.example]:25": {"mail.a.example", 25}, "[2001:db8::1]:65535": {"2001:db8::1", 65535}} {
+		expect.Equal(t, "text", hop.String(), want)
 	}
 }

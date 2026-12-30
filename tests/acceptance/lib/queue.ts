@@ -1,5 +1,6 @@
 import { expect } from "@playwright/test";
 import { receivedMails, type NextHop } from "./mail.ts";
+import { retryWaits } from "./retry-waits.ts";
 import { kubectl } from "./system.ts";
 
 /** One message in the queue of Postfix. Format: postqueue(1), option `-j`. */
@@ -66,6 +67,6 @@ export async function expectAfterRetry(server: NextHop, text: string, count = 1)
     .poll(async () => {
       await flushQueue();
       return (await receivedMails(server, text)).length;
-    }, { message: `${server} receives the waiting mail`, intervals: [2000], timeout: 90_000 })
+    }, { message: `${server} receives the waiting mail`, intervals: retryWaits(2000, 8000), timeout: 90_000 })
     .toBeGreaterThanOrEqual(count);
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
+	"github.com/Scrollout/scrollout-f2-shared/wait"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
@@ -55,21 +56,21 @@ func NewWorker(logger *slog.Logger, settings *store.Store, servers MailServers) 
 
 // Run works until the context ends.
 func (w *Worker) Run(ctx context.Context) error {
-	backoff := platform.Backoff{First: 250 * time.Millisecond, Max: time.Second}
+	backoff := wait.Backoff{First: 250 * time.Millisecond, Max: time.Second}
 	for {
-		wait := interval
+		pause := interval
 		// Each round is one trace, also in the log of the mail servers.
 		round := platform.WithTrace(ctx, platform.NewTrace())
 		if err := w.Round(round); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			wait = backoff.Next()
-			w.logger.WarnContext(round, "the round failed and starts again", slog.Any("error", err), slog.Duration("wait", wait))
+			pause = backoff.Next()
+			w.logger.WarnContext(round, "the round failed and starts again", slog.Any("error", err), slog.Duration("wait", pause))
 		} else {
 			backoff.Reset()
 		}
-		if err := platform.Wait(ctx, wait); err != nil {
+		if err := wait.For(ctx, pause); err != nil {
 			return err
 		}
 	}

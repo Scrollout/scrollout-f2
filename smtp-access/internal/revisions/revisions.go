@@ -15,6 +15,7 @@ import (
 
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
+	"github.com/Scrollout/scrollout-f2-shared/wait"
 )
 
 const (
@@ -131,21 +132,21 @@ func (r *Revisions) Get(number Number) *Revision {
 
 // Run fetches and applies revisions until the context ends.
 func (r *Revisions) Run(ctx context.Context) error {
-	backoff := platform.Backoff{First: 250 * time.Millisecond, Max: time.Second}
+	backoff := wait.Backoff{First: 250 * time.Millisecond, Max: time.Second}
 	for {
-		wait := interval
+		pause := interval
 		// Each round is one trace, also in the log of config-read.
 		round := platform.WithTrace(ctx, platform.NewTrace())
 		if err := r.Round(round); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			wait = backoff.Next()
-			r.logger.WarnContext(round, "the round failed and starts again", slog.Any("error", err), slog.Int64("waitMs", wait.Milliseconds()))
+			pause = backoff.Next()
+			r.logger.WarnContext(round, "the round failed and starts again", slog.Any("error", err), slog.Int64("waitMs", pause.Milliseconds()))
 		} else {
 			backoff.Reset()
 		}
-		if err := platform.Wait(ctx, wait); err != nil {
+		if err := wait.For(ctx, pause); err != nil {
 			return err
 		}
 	}
@@ -293,12 +294,12 @@ func (r *Revisions) loadAll(ctx context.Context) error {
 
 // load brings one revision to the disk, or refuses it. It returns an error if the next round must try again.
 func (r *Revisions) load(ctx context.Context, number Number) error {
-	waits := platform.Backoff{First: 100 * time.Millisecond, Max: 200 * time.Millisecond}
+	waits := wait.Backoff{First: 100 * time.Millisecond, Max: 200 * time.Millisecond}
 	var reason Reason
 	var fault error
 	for try := range tries {
 		if try > 0 {
-			if err := platform.Wait(ctx, waits.Next()); err != nil {
+			if err := wait.For(ctx, waits.Next()); err != nil {
 				return err
 			}
 		}

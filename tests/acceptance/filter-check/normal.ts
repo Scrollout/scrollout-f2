@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { manySigns, mostReadings } from "../lib/large-mail.ts";
 import { similarForms } from "../lib/hidden-text.ts";
 import { base64, calendar, cleanLine, clearHeaders, normalParts, partAfterText, partAlone, sameHeaderTwice } from "../lib/mime.ts";
-import type { Message } from "./check.ts";
+import type { Message } from "./mail-path.ts";
 import { languageParts } from "./languages.ts";
 
 const text = (content: string, type = "plain; charset=utf-8"): string => `Content-Type: text/${type}\r\n\r\n${content}`;

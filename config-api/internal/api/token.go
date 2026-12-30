@@ -19,6 +19,7 @@ import (
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2-shared/identity"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
+	"github.com/Scrollout/scrollout-f2-shared/wait"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
@@ -102,10 +103,10 @@ func (t *Tokens) Load(ctx context.Context, logger *slog.Logger) error {
 	if err := assert.Present("logger", logger); err != nil {
 		return err
 	}
-	backoff := platform.Backoff{First: time.Second, Max: 5 * time.Second}
+	backoff := wait.Backoff{First: time.Second, Max: 5 * time.Second}
 	for isFirst := true; ctx.Err() == nil && !t.hasKeys(ctx, logger, isFirst); isFirst = false {
 		// Both results lead to the condition of the loop.
-		_ = platform.Wait(ctx, backoff.Next())
+		_ = wait.For(ctx, backoff.Next())
 	}
 	if t.verifier.Load() != nil {
 		logger.InfoContext(ctx, "keys of the identity provider loaded")

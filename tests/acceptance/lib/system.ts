@@ -205,8 +205,10 @@ export async function stopServer(server: Container): Promise<void> {
 export async function startServer(server: Container): Promise<void> {
   void await run("docker", ["start", `f2-${server}-1`]);
   const script = `
-    while (!(await fetch(process.argv[1]).then((answer) => answer.ok, () => false)))
-      await new Promise((resolve) => setTimeout(resolve, 100));`;
+    import { setTimeout } from "node:timers/promises";
+    import { Backoff } from "/admin-ui/static/wait.js";
+    const waits = new Backoff(100, 1000);
+    while (!(await fetch(process.argv[1]).then((answer) => answer.ok, () => false))) await setTimeout(waits.next());`;
   const url = `http://${server}:8025/readyz`;
   void await runIn("client-1", ["node", "--input-type=module", "--eval", script, url], { timeout: 15_000 });
 }

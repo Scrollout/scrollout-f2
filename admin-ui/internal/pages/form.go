@@ -238,17 +238,22 @@ func (p *Pages) ownChange(v visit, form formView) (apiclient.Change, bool) {
 		last.NewValues.SpamLevel == entered.SpamLevel && storedForm(last.NewValues.NextHop) == storedForm(entered.NextHop)
 }
 
-// storedForm writes a next hop as the settings API stores it, but always with its port. It checks nothing.
+// storedForm writes a next hop as the settings API stores it, but always with its port. It checks nothing:
+// the API refuses a text that is no next hop.
 func storedForm(nextHop string) string {
 	host, port, err := net.SplitHostPort(nextHop)
 	if err != nil {
 		// A name without a port, or an IPv6 address, whose brackets are optional.
 		host, port = strings.Trim(nextHop, "[]"), "25"
 	}
+	if strings.ContainsAny(host, "[]") {
+		return nextHop
+	}
+	host = strings.ToLower(strings.TrimRight(host, "."))
 	if address, err := netip.ParseAddr(host); err == nil {
 		host = address.Unmap().String()
 	}
-	return net.JoinHostPort(strings.ToLower(strings.TrimSuffix(host, ".")), strings.TrimLeft(port, "0"))
+	return net.JoinHostPort(host, strings.TrimLeft(port, "0"))
 }
 
 // showConflict shows the values in use next to the entered ones. The next save is based on the version in use (FR-022).

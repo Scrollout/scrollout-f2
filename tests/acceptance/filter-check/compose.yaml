@@ -50,6 +50,7 @@ services:
     user: ${F2_USER:?}
     volumes:
       - ..:/tests:ro
+      - ../../../admin-ui/static:/admin-ui/static:ro
       - ../../../contracts:/contracts:ro
       - ${F2_COLLECTIONS:?}:/collections:ro
       - ${F2_OUTPUT:?}:/output

@@ -5,7 +5,7 @@ import {
   withoutBlankLine, wrongHeaders, type PartWith,
 } from "../lib/mime.ts";
 import { largeForms, manySignsInSecondReading, overloads } from "../lib/large-mail.ts";
-import type { Level, Message } from "./check.ts";
+import type { Level, Message } from "./mail-path.ts";
 
 const texts: Readonly<Record<string, { readonly text: string; readonly levels: readonly Level[] }>> = {
   gtube: { text: gtubeLine, levels: [1, 5, 10] },

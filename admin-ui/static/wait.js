@@ -1,5 +1,5 @@
 // The waits after failed answers. They are random, so that not all open pages ask again at the same time.
-// The programs have the same rule: internal/platform/wait.go.
+// The programs have the same rule: the package "wait" of github.com/Scrollout/scrollout-f2-shared. The acceptance tests use this file too.
 
 export class Backoff {
   #first;
