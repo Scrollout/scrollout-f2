@@ -18,7 +18,7 @@ func TestAnEventHasALoggerAndAKnownName(t *testing.T) {
 		{Function: "LogEvent", Parameter: "event", Call: func() error { LogEvent(request, logger, slog.LevelInfo, ""); return nil }},
 		{Function: "LogEvent", Parameter: "event", Call: func() error { LogEvent(request, logger, slog.LevelInfo, "other"); return nil }},
 	})
-	for _, event := range []Event{EventLogin, EventLogout, EventSessionEnded, EventRequestRefused, EventChangeStored} {
+	for _, event := range []Event{EventLogin, EventLogout, EventSessionEnded, EventRequestRejected, EventChangeStored} {
 		LogEvent(request, logger, slog.LevelInfo, event)
 	}
 }

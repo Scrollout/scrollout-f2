@@ -110,10 +110,10 @@ spec:
     minVersion: "1.2"
     maxVersion: "1.3"
     ecdhCurves: [X25519MLKEM768, P-384]
-  # By default, the proxy redirects `/domains/a%2Fb` to `/domains/a/b`. The settings API must see and refuse such a name.
+  # By default, the proxy redirects `/domains/a%2Fb` to `/domains/a/b`. The settings API must see and reject such a name.
   path: { escapedSlashesAction: KeepUnchanged }
   headers:
-    # Each program behind the proxy has a higher limit. So only the proxy refuses such a request.
+    # Each program behind the proxy has a higher limit. So only the proxy rejects such a request.
     maxRequestHeaderLimit: 16Ki
     # A client cannot choose its own address or request ID: the proxy removes these headers, then sets them itself.
     # Expect: the HTTP server of Go answers an unknown value itself, without the format of the settings API.

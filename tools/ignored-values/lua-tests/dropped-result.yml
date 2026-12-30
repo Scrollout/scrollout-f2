@@ -1,0 +1,67 @@
+id: dropped-result
+valid:
+  # Each result has a name, or the sign "_" for a result without a use.
+  - local text, _ = a:gsub('x', 'y')
+  - text, _ = a:gsub('x', 'y')
+  - local _ = a:gsub('x', 'y')
+  - local first, last = a:find('x')
+  - local main, _ = part:get_type()
+  - local has_run, _ = pcall(f)
+  # Brackets take one result.
+  - local text = (a:gsub('x', 'y'))
+  # The expression has one value.
+  - local is_found = a:find('x') ~= nil
+  - local size = a:gsub('x', 'y'):len()
+  - local text = g(a:gsub('x', 'y'))
+  - local text = f(a)
+  - |
+    local function two() return 1, 2 end
+    local a, b = two()
+  - |
+    local function three(x)
+      if x then return 1 end
+      return 1, 2, 3
+    end
+    local a, _, _ = three()
+    local _ = three()
+    local b = (three())
+  - |
+    local two = function() return 1, 2 end
+    local a, b = two()
+  - local rules, is_loaded, fault = rules_of_test.load(1)
+  # The inner function has its own results.
+  - |
+    local function one()
+      local function two() return 1, 2 end
+      return two
+    end
+    local a = one()
+invalid:
+  - local text = a:gsub('x', 'y')
+  - text = a:gsub('x', 'y')
+  - values[1] = tostring(a):gsub('x', 'y')
+  - text = string.gsub(a, 'x', 'y')
+  - local first = a:find('x')
+  - local main = part:get_type()
+  - local has_run = pcall(f)
+  - |
+    local function two() return 1, 2 end
+    local a = two()
+  - |
+    local function three(x)
+      if x then return 1 end
+      return 1, 2, 3
+    end
+    local a, b = three()
+  - |
+    local function three() return 1, 2, 3 end
+    local function other() a = three() end
+  - |
+    local two = function() return 1, 2 end
+    local a = two()
+  - |
+    local two
+    two = function() return 1, 2 end
+    local a = two()
+  - local rules = rules_of_test.load(1)
+  - local rules, is_loaded = rules_of_test.load(1)

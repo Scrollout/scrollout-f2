@@ -269,10 +269,10 @@ func TestOnlyAdministratorsPass(t *testing.T) {
 	expect.Equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 0)
 
 	log := s.log.String()
-	expect.Equal(t, "refusals in the log", strings.Count(log, `"msg":"requestRefused"`), 20)
-	expect.Equal(t, "refusals without a person", strings.Count(log, `"reason":"the token names no person: the claim sub is absent or empty"`), 3)
+	expect.Equal(t, "rejections in the log", strings.Count(log, `"msg":"requestRejected"`), 20)
+	expect.Equal(t, "rejections without a person", strings.Count(log, `"reason":"the token names no person: the claim sub is absent or empty"`), 3)
 	wrongClaim := `"reason":"the claim with the roles is not text or a list of texts","account":"7","caller":"admin-ui"`
-	expect.Equal(t, "refusals because of the type of the claim", strings.Count(log, wrongClaim), 2)
+	expect.Equal(t, "rejections because of the type of the claim", strings.Count(log, wrongClaim), 2)
 	for _, text := range []string{`"sourceAddress":"192.0.2.7"`, `"account":"7","caller":"admin-ui"`} {
 		if !strings.Contains(log, text) {
 			t.Errorf("the log does not have %s", text)
@@ -348,11 +348,17 @@ func (e events) wait(t *testing.T, want string) {
 // start plays the start of the service, and gives its log. The end of the test stops the service.
 func (s *system) start(t *testing.T) events {
 	t.Helper()
+	return s.startWithin(t, time.Minute)
+}
+
+// startWithin takes the time limit for the tries.
+func (s *system) startWithin(t *testing.T, limit time.Duration) events {
+	t.Helper()
 	log := make(events, 100)
 	// The context of the test ends before its cleanup.
 	ctx, stop := context.WithCancel(context.WithoutCancel(t.Context()))
 	ended := make(chan error, 1)
-	go func() { ended <- s.tokens.Load(ctx, platform.NewLogger(log, "test", slog.LevelInfo)) }()
+	go func() { ended <- s.tokens.Load(ctx, platform.NewLogger(log, "test", slog.LevelInfo), limit) }()
 	t.Cleanup(func() {
 		// The service stops when one of its tasks ends.
 		select {
@@ -384,6 +390,20 @@ func TestProviderIsAwayAtTheStart(t *testing.T) {
 	s.provider.away.Store(false)
 	log.wait(t, "keys of the identity provider loaded")
 	s.provider.away.Store(true)
+	wantAnswer(t, "first request", s.as(t, get("/domains")), http.StatusOK, "")
+}
+
+// After the time limit, the first request loads the keys. The task goes on, because the service stops when one of its tasks ends.
+func TestTheTriesAtTheStartHaveALimit(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.away.Store(true)
+	s.startWithin(t, 100*time.Millisecond).wait(t, "no more tries at the start: the next request loads the keys of the identity provider")
+	calls := s.provider.calls.Load()
+	// The first two waits of a loop without a limit are at most 3 s.
+	time.Sleep(3500 * time.Millisecond)
+	expect.Equal(t, "calls after the limit", s.provider.calls.Load(), calls)
+	s.provider.away.Store(false)
 	wantAnswer(t, "first request", s.as(t, get("/domains")), http.StatusOK, "")
 }
 
@@ -457,11 +477,11 @@ func TestAWrongTokenAfterAFaultOfTheProvider(t *testing.T) {
 		sent.header = map[string]string{"Authorization": "Bearer " + token}
 		wantAnswer(t, what, s.settings.send(t, sent), status, problem)
 	}
-	refusals := func() int { return strings.Count(s.log.String(), `"msg":"requestRefused"`) }
+	rejections := func() int { return strings.Count(s.log.String(), `"msg":"requestRejected"`) }
 
 	s.provider.away.Store(true)
 	ask("unknown key, the provider is away", unknownKey, http.StatusServiceUnavailable, "unavailable")
-	expect.Equal(t, "refusals after the fault", refusals(), 0)
+	expect.Equal(t, "rejections after the fault", rejections(), 0)
 	for what, token := range wrong {
 		ask(what+", the provider is away", token, http.StatusUnauthorized, "unauthenticated")
 	}
@@ -470,7 +490,7 @@ func TestAWrongTokenAfterAFaultOfTheProvider(t *testing.T) {
 	for what, token := range wrong {
 		ask(what+", the provider is back", token, http.StatusUnauthorized, "unauthenticated")
 	}
-	expect.Equal(t, "refusals", refusals(), 2*len(wrong))
+	expect.Equal(t, "rejections", rejections(), 2*len(wrong))
 	ask("unknown key, the provider is back", unknownKey, http.StatusUnauthorized, "unauthenticated")
 }
 
@@ -550,5 +570,5 @@ func TestTheCircuitBreakerOpens(t *testing.T) {
 	s.provider.away.Store(false)
 	wantAnswer(t, "open circuit breaker", s.as(t, get("/domains")), http.StatusServiceUnavailable, "unavailable")
 	expect.Equal(t, "calls while the circuit breaker is open", s.provider.calls.Load(), int32(5))
-	expect.Equal(t, "refusals in the log", strings.Count(s.log.String(), `"msg":"requestRefused"`), 0)
+	expect.Equal(t, "rejections in the log", strings.Count(s.log.String(), `"msg":"requestRejected"`), 0)
 }

@@ -13,7 +13,7 @@ import (
 // DefaultPort is the SMTP port. The text of a next hop leaves it out.
 const DefaultPort = 25
 
-// NextHop is the mail server that receives the mail of a domain.
+// NextHop is the server to which the gateway delivers the mail of a domain.
 type NextHop struct {
 	host string
 	port uint16

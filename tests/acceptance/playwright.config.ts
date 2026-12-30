@@ -6,7 +6,7 @@ const subjects = {
   login: "Login through the identity provider, second factor, roles, sessions and logout",
   domains: "Domains and their settings in the admin UI and the settings API",
   accessibility: "WCAG rules on each page, with keyboard, small screens and screen reader texts",
-  deliver: "Mail from the internet to the next hop of its domain, and refused recipients",
+  deliver: "Mail from the internet to the next hop of its domain, and rejected recipients",
   networks: "Open ports, separate networks, TLS versions and certificates",
   filter: "Spam levels, hidden texts and links, messages that the filter cannot read, size limit",
   "failed-apply": "A settings change that fails: mail continues with the settings before it",

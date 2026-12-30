@@ -19,9 +19,6 @@ import (
 	"github.com/Scrollout/scrollout-f2-shared/wait"
 )
 
-// interval is the time between two good rounds.
-const interval = 500 * time.Millisecond
-
 // State is the answer of one mail server.
 type State struct {
 	// 0 if the server uses no revision yet.
@@ -57,6 +54,8 @@ func NewWorker(logger *slog.Logger, settings *store.Store, servers MailServers) 
 // Run works until the context ends.
 func (w *Worker) Run(ctx context.Context) error {
 	backoff := wait.Backoff{First: 250 * time.Millisecond, Max: time.Second}
+	// interval is the time between two good rounds.
+	const interval = 500 * time.Millisecond
 	for {
 		pause := interval
 		// Each round is one trace, also in the log of the mail servers.

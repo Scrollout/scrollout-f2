@@ -31,26 +31,17 @@ var (
 )
 
 const (
-	keySize = 32
-	idSize  = 32
 	// A token must not end on its way to the settings API.
 	renewBefore = 10 * time.Second
 	// The provider counts its own hour without activity from the last refresh, and does not see each use of a session.
 	// So its session can end earlier by this time.
 	providerDelay = time.Minute
-	// More than one call of the identity provider.
-	providerTime = 8 * time.Second
-	// The provider, and then the time to store the tokens. It is less than the time limit of the database for a transaction.
-	renewTime = 9 * time.Second
-	// So long a request without a valid token waits for the renewal of another request.
-	waitTime = 9 * time.Second
 )
 
 // Reasons in the log.
 const (
 	reasonTimeLimit  = "time limit"
 	reasonUnreadable = "tokens not readable"
-	reasonNoRefresh  = "the access token has ended, and there is no refresh token"
 )
 
 // Tokens belong to one login.
@@ -121,6 +112,7 @@ type Sessions struct {
 
 // New needs a key of 256 bits for the tokens in the database.
 func New(logger *slog.Logger, sessions *store.Store, provider Refresher, key []byte) (*Sessions, error) {
+	const keySize = 32
 	if err := errors.Join(
 		assert.Present("logger", logger), assert.Present("sessions", sessions), assert.Present("provider", provider),
 		assert.Parameter("key", len(key) == keySize, "use 32 bytes"),
@@ -144,6 +136,7 @@ func HashOf(id string) store.Hash { return sha256.Sum256([]byte(id)) }
 
 // Start stores a new session and gives its ID for the cookie. It also ends all expired sessions.
 func (s *Sessions) Start(ctx context.Context, account store.Account, tokens Tokens) (string, error) {
+	const idSize = 32
 	random := make([]byte, idSize)
 	// Read never returns an error. The program ends if the system has no random numbers.
 	_, _ = rand.Read(random)
@@ -172,6 +165,8 @@ func (s *Sessions) Open(ctx context.Context, id string, purpose Purpose) (Sessio
 	if id == "" {
 		return Session{}, ErrEnded
 	}
+	// So long a request without a valid token waits for the renewal of another request.
+	const waitTime = 9 * time.Second
 	limit, cancel := context.WithTimeout(ctx, waitTime)
 	defer cancel()
 	backoff := wait.Backoff{First: 50 * time.Millisecond, Max: 500 * time.Millisecond}
@@ -212,7 +207,7 @@ func needsRenewal(tokens Tokens, purpose Purpose) bool {
 }
 
 // read gives the stored session. An action of the person with a valid token extends it at once.
-// Without a valid token, only the renewal does this: a refused action does not extend the session.
+// Without a valid token, only the renewal does this: a rejected action does not extend the session.
 func (s *Sessions) read(ctx context.Context, id string, purpose Purpose) (Session, error) {
 	var opened Session
 	ended := ""
@@ -235,12 +230,15 @@ func (s *Sessions) read(ctx context.Context, id string, purpose Purpose) (Sessio
 
 // renew gets new tokens and stores them. It gives store.ErrBusy at once if this is not possible now.
 func (s *Sessions) renew(ctx context.Context, id string, account store.Account, purpose Purpose) (Session, error) {
+	// The provider, and then the time to store the tokens. It is less than the time limit of the database for a transaction.
+	const renewTime = 9 * time.Second
 	// A person can close the page while the provider gives new tokens. The old refresh token does not work after that,
 	// so the new one must still be stored.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(platform.WithAccount(ctx, account.Subject)), renewTime)
 	defer cancel()
 	opened := Session{Account: account}
 	ended := ""
+	const reasonNoRefresh = "the access token has ended, and there is no refresh token"
 	err := s.store.RenewSession(ctx, HashOf(id), func(found store.Session) (store.Change, error) {
 		tokens, err := s.unseal(found.ID, found.Tokens)
 		if err != nil {
@@ -336,6 +334,8 @@ func timeLeft(withoutActivity, inTotal time.Duration, tokens Tokens) TimeLeft {
 
 // askProvider gives the tokens to use, and their encrypted form if they are new.
 func (s *Sessions) askProvider(ctx context.Context, found store.Session, old Tokens) (Tokens, []byte, error) {
+	// More than one call of the identity provider.
+	const providerTime = 8 * time.Second
 	limited, cancel := context.WithTimeout(ctx, providerTime)
 	defer cancel()
 	renewed, err := s.provider.Refresh(limited, found.Account, old)

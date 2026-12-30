@@ -23,8 +23,8 @@ func FuzzReadPrecondition(f *testing.F) {
 				header.Set(name, value)
 			}
 		}
-		revision, refused := readPrecondition(header)
-		if refused != nil {
+		revision, rejected := readPrecondition(header)
+		if rejected != nil {
 			return
 		}
 		permitted := []http.Header{{"If-Match": {`"` + revision.String() + `"`}}}
@@ -50,9 +50,9 @@ func FuzzReadFields(f *testing.F) {
 	f.Fuzz(func(t *testing.T, mediaType, body string) {
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/", strings.NewReader(body))
 		request.Header.Set("Content-Type", mediaType)
-		fields, refused := readFields(httptest.NewRecorder(), request)
-		if (fields == nil) != (refused != nil) {
-			t.Errorf("%q %q: %v and %v", mediaType, body, fields, refused)
+		fields, rejected := readFields(httptest.NewRecorder(), request)
+		if (fields == nil) != (rejected != nil) {
+			t.Errorf("%q %q: %v and %v", mediaType, body, fields, rejected)
 		}
 		for name := range fields {
 			if name != "nextHop" && name != "spamLevel" {

@@ -21,12 +21,10 @@ type Settings interface {
 
 // The answers of contracts/smtp-access.md.
 const (
-	accept       = "DUNNO"
-	addRevision  = "PREPEND X-F2-Revision: "
-	otherDomain  = "451 4.3.0 Multiple destination domains per transaction are not supported"
-	notHosted    = "550 5.7.1 Relay access denied"
-	tryAgain     = "451 4.3.0 Service unavailable - try again later"
-	kindOfPolicy = "smtpd_access_policy"
+	accept      = "DUNNO"
+	otherDomain = "451 4.3.0 Multiple destination domains per transaction are not supported"
+	notHosted   = "550 5.7.1 Relay access denied"
+	tryAgain    = "451 4.3.0 Service unavailable - try again later"
 )
 
 // Policy keeps the revision and the domain of each message.
@@ -41,6 +39,9 @@ func New(logger *slog.Logger, settings Settings) (*Policy, error) {
 	if err := errors.Join(assert.Present("logger", logger), assert.Present("settings", settings)); err != nil {
 		return nil, err
 	}
+	// maxMessages limits the memory. If a message is lost, its next recipient counts as a first one,
+	// and the check of all recipients in package messagesettings still rejects a second domain.
+	const maxMessages = 100_000
 	return &Policy{logger: logger, settings: settings, messages: newMessages(revisions.MessageTime, maxMessages)}, nil
 }
 
@@ -63,6 +64,7 @@ func (p *Policy) Answer(ctx context.Context, reader *bufio.Reader) ([]byte, erro
 }
 
 func (p *Policy) decide(asked request) string {
+	const kindOfPolicy = "smtpd_access_policy"
 	switch {
 	case asked.kind != kindOfPolicy || asked.instance == "" || asked.recipient == "":
 		return tryAgain
@@ -74,7 +76,7 @@ func (p *Policy) decide(asked request) string {
 }
 
 func (p *Policy) decideRecipient(asked request) string {
-	domain := domainOf(asked.recipient)
+	domain, _ := revisions.ParseDomainName(domainOf(asked.recipient))
 	// Postfix sends the recipients of one message one after the other.
 	known, found := p.messages.find(asked.instance)
 	revision := p.settings.Current()
@@ -85,6 +87,7 @@ func (p *Policy) decideRecipient(asked request) string {
 		return tryAgain
 	}
 	_, hosted := revision.Domain(domain)
+	const addRevision = "PREPEND X-F2-Revision: "
 	switch {
 	case !hosted || hasRoute(asked.recipient):
 		// This recipient does not set the domain of the message.
@@ -99,7 +102,7 @@ func (p *Policy) decideRecipient(asked request) string {
 	}
 }
 
-// hasRoute finds the forms that reject_unauth_destination in Postfix refuses, e.g. user%x.example@a.example.
+// hasRoute finds the forms that reject_unauth_destination in Postfix rejects, e.g. user%x.example@a.example.
 // Postfix gives the address without its quotes.
 func hasRoute(address string) bool {
 	local, _, _ := strings.CutLast(address, "@")

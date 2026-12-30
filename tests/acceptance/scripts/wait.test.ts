@@ -21,3 +21,17 @@ void test("each wait is random between 0 and the limit", () => {
   assert.ok(Math.min(...waits) < 200);
   assert.ok(Math.max(...waits) > 800);
 });
+
+void test("wrong limits are refused, and the error names the parameter", () => {
+  for (const [first, longest, parameter] of [
+    [0, 5000, "first"],
+    [-1, 5000, "first"],
+    [Number.NaN, 5000, "first"],
+    [5001, 5000, "longest"],
+    [1000, Number.NaN, "longest"],
+    [1000, Number.POSITIVE_INFINITY, "longest"],
+  ] as const) {
+    assert.throws(() => new Backoff(first, longest), new RegExp(`^RangeError: parameter ${parameter}:`, "u"));
+  }
+  assert.doesNotThrow(() => new Backoff(1000, 1000));
+});

@@ -27,11 +27,6 @@ end_interrupted() {
   say "The last installation of ${release} did not end. It starts again."
 }
 
-# Creates a namespace if it does not exist.
-create_namespace() {
-  kubectl create namespace "$1" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-}
-
 # Some platform programs write times in a wrong format. Their own images are in the values files of F2, next to those of F2.
 # own_images <release>: prints the options of Helm for them, one on each line.
 own_images() {
@@ -69,7 +64,7 @@ install_chart() {
   text=$(own_images "${release}")
   if [[ -n ${text} ]]; then mapfile -t images <<<"${text}"; fi
   end_interrupted "${release}" "${target}"
-  helm upgrade --install "${release}" "${file}" --namespace "${target}" \
+  helm upgrade --install "${release}" "${file}" --namespace "${target}" --create-namespace \
     --values "${here}/platform/values/${release}.yaml" "${images[@]}" --wait --timeout 10m >/dev/null
   say "${release} ${version} is ready"
 }
@@ -126,10 +121,7 @@ wait_for_proxies() {
   kubectl --namespace envoy-gateway-system rollout status daemonset "${proxies[@]}" --timeout=10m >/dev/null
 }
 
-create_namespace istio-system
-create_namespace cert-manager
-create_namespace envoy-gateway-system
-create_namespace "${namespace}"
+kubectl create namespace "${namespace}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 # The mesh encrypts the calls between all parts of F2.
 kubectl label namespace "${namespace}" istio.io/dataplane-mode=ambient --overwrite >/dev/null
 
@@ -148,9 +140,28 @@ value() { helm --namespace "${namespace}" get values f2 --all --output json | jq
 
 # Keycloak has the account until a person deletes it. Its own tool tries to log in with it, through the API of Keycloak.
 # The password stays in the container, and no list of processes shows it: the tool reads it from its environment.
+# While the account exists, it also sets the time limits of the login pages of the realm "master" to 24 hours, as in the realm "f2".
+# Keycloak gives no warning before their end (WCAG 2.2.1). It would create no temporary account if it imported a file for this realm.
+# After a restart of the database, the first request of Keycloak can fail, because it uses a closed connection. So there are 3 tries,
+# with random waits of 2 to 4 s, and then of 4 to 8 s.
 # It sets "account" to "exists" or "absent".
-find_temporary_account() {
-  local answer
+prepare_first_login() {
+  local answer try wait
+  for try in 1 2 3; do
+    ask_for_first_login
+    if [[ -n ${account} ]]; then return; fi
+    if ((try == 3)); then break; fi
+    # In milliseconds.
+    wait=$((try * 2000 + RANDOM % (try * 2000 + 1)))
+    sleep "$(printf '%d.%03d' $((wait / 1000)) $((wait % 1000)))"
+  done
+  echo "Keycloak does not take the first settings with its temporary account: ${answer}" >&2
+  return 1
+}
+
+# One try. It also sets "answer". Without a clear answer, "account" stays empty.
+ask_for_first_login() {
+  account=""
   # The variables have their values only in the container, so the shell there gets the commands as its input.
   if answer=$(kubectl --namespace "${namespace}" exec --stdin deploy/keycloak -- \
     env "SERVER=https://keycloak.${namespace}.svc:8443" sh 2>&1 <<'COMMANDS'
@@ -162,16 +173,13 @@ find_temporary_account() {
     keytool -importcert -noprompt -alias service-ca -file /server-certificate/ca.crt \
       -keystore "$folder/ca.p12" -storepass "$KC_CLI_TRUSTSTORE_PASSWORD" 2>&1
     export KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD" KC_OPTS="-Xmx64m -XX:+UseSerialGC"
-    /opt/keycloak/bin/kcadm.sh get realms/master --fields realm --no-config \
-      --server "$SERVER" --truststore "$folder/ca.p12" --realm master --user "$KC_BOOTSTRAP_ADMIN_USERNAME"
+    set -- --no-config --server "$SERVER" --truststore "$folder/ca.p12" --realm master --user "$KC_BOOTSTRAP_ADMIN_USERNAME"
+    /opt/keycloak/bin/kcadm.sh update realms/master --set accessCodeLifespanLogin=86400 --set accessCodeLifespanUserAction=86400 "$@"
 COMMANDS
   ); then
     account=exists
   elif [[ ${answer} == *invalid_grant* ]]; then
     account=absent
-  else
-    echo "Keycloak does not say if its temporary account exists: ${answer}" >&2
-    return 1
   fi
 }
 
@@ -186,7 +194,7 @@ echo "Admin UI:      https://${admin}"
 echo "Settings API:  https://${api}"
 if [[ ${has_keycloak} == true ]]; then
   echo "Keycloak:      https://${login}/admin"
-  find_temporary_account
+  prepare_first_login
   if [[ ${account} == exists ]]; then
     echo
     echo "WARNING: The temporary account of Keycloak exists. Create a named account, then delete the temporary one."

@@ -35,12 +35,10 @@ CREATE POLICY read_all ON apply_result FOR SELECT TO "config-read", "config-writ
 CREATE POLICY read_all ON current_publication FOR SELECT TO "config-read", "config-worker" USING (true);
 
 -- A rule on a table cannot read the same table, so this function reads it with the rights of the owner.
--- +goose StatementBegin
 CREATE FUNCTION newest_revision() RETURNS bigint
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, public
-AS $$ SELECT coalesce(max(number), 0) FROM public.revision $$;
--- +goose StatementEnd
+RETURN (SELECT coalesce(max(number), 0) FROM public.revision);
 
 REVOKE ALL ON FUNCTION newest_revision() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION newest_revision() TO "config-write";

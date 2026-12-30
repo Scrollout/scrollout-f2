@@ -7,23 +7,21 @@ import {
 import { largeForms, manySignsInSecondReading, overloads } from "../lib/large-mail.ts";
 import type { Level, Message } from "./mail-path.ts";
 
-const texts = {
-  gtube: { text: gtubeLine, levels: [1, 5, 10] },
-  // The link has 6 points, so only level 1 refuses it.
-  link: { text: "Verify your account now: http://admin:secret@203.0.113.7:8443/login", levels: [1] },
-} as const satisfies Readonly<Record<string, { readonly text: string; readonly levels: readonly Level[] }>>;
-
-const forms: Readonly<Record<string, PartWith>> = {
-  ...Object.fromEntries(typesNotRead.map((type) => [`the type ${type}`, (text: string) => `Content-Type: ${type}\r\n\r\n${text}`])),
-  ...hiddenText,
-  ...skippedText,
-  ...wrongHeaders,
-  "a mail with only text": onlyTextInMail,
-  ...Object.fromEntries(Object.values(hiddenForms).flatMap((group) => Object.entries(group))),
-};
-
 /** Each message must get a refusal at these levels. */
 export function hostileMail(recipient: string): Message[] {
+  const texts = {
+    gtube: { text: gtubeLine, levels: [1, 5, 10] },
+    // The link has 6 points, so only level 1 rejects it.
+    link: { text: "Verify your account now: http://admin:secret@203.0.113.7:8443/login", levels: [1] },
+  } as const satisfies Readonly<Record<string, { readonly text: string; readonly levels: readonly Level[] }>>;
+  const forms: Readonly<Record<string, PartWith>> = {
+    ...Object.fromEntries(typesNotRead.map((type) => [`the type ${type}`, (text: string) => `Content-Type: ${type}\r\n\r\n${text}`])),
+    ...hiddenText,
+    ...skippedText,
+    ...wrongHeaders,
+    "a mail with only text": onlyTextInMail,
+    ...Object.fromEntries(Object.values(hiddenForms).flatMap((group) => Object.entries(group))),
+  };
   const messages: Message[] = [
     { name: "hostile/GTUBE as the only text", text: gtubeAsOnlyText(recipient), levels: [1, 5, 10] },
     { name: "hostile/GTUBE in a long text", text: gtubeInLongText(recipient), levels: [1, 5, 10] },

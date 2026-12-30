@@ -24,13 +24,12 @@ export function publishSettings(domains: readonly PublishedDomain[]): void {
 
 const isText = (value: unknown): boolean => typeof value === "string";
 
-/** The fields of MessageEnvelope in contracts/message-settings.tsp. Each one can be absent. */
-const fields: Readonly<Record<string, (value: unknown) => boolean>> = {
-  revision: isText,
-  recipients: (value) => Array.isArray(value) && value.every((recipient) => isText(recipient)),
-};
-
 function isEnvelope(body: string): boolean {
+  /** The fields of MessageEnvelope in contracts/message-settings.tsp. Each one can be absent. */
+  const fields: Readonly<Record<string, (value: unknown) => boolean>> = {
+    revision: isText,
+    recipients: (value) => Array.isArray(value) && value.every((recipient) => isText(recipient)),
+  };
   const envelope: unknown = JSON.parse(body);
   return typeof envelope === "object" && envelope !== null && Object.entries(envelope).every(([name, value]) => fields[name]?.(value) === true);
 }

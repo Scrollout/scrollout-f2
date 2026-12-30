@@ -12,11 +12,6 @@ import (
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
 
-const (
-	redirect = "https://admin.example/callback"
-	verifier = "a-verifier-with-the-smallest-permitted-length"
-)
-
 // ask sends a request for tokens, and gives the status of the answer.
 func ask(t *testing.T, p *logintest.Provider, form url.Values, basic ...string) int {
 	t.Helper()
@@ -69,7 +64,9 @@ func TestTheProviderAcceptsOnlyItsClient(t *testing.T) {
 func TestTheProviderAcceptsOnlyTheAnswerOfItsLogin(t *testing.T) {
 	t.Parallel()
 	p := logintest.New(t)
+	const verifier = "a-verifier-with-the-smallest-permitted-length"
 	hash := sha256.Sum256([]byte(verifier))
+	const redirect = "https://admin.example/callback"
 	login := url.Values{
 		"response_type": {"code"}, "client_id": {logintest.ClientID}, "code_challenge_method": {"S256"}, "redirect_uri": {redirect},
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(hash[:])},

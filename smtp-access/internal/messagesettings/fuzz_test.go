@@ -13,7 +13,7 @@ import (
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
 
-// Only a request for one hosted domain gets settings. Each other answer makes Rspamd refuse the message.
+// Only a request for one hosted domain gets settings. Each other answer makes Rspamd reject the message.
 func FuzzMessageSettings(f *testing.F) {
 	for _, seed := range []string{
 		`{"revision":"7","recipients":["u@a.example"]}`, `{"revision":"7","recipients":["u@A.example","\"x@y\"@a.example"]}`,

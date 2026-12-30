@@ -17,13 +17,7 @@ import (
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
 
-const (
-	askTime = 2 * time.Second
-	// More than enough for the revisions that can wait at the same time.
-	maxAnswer = 1 << 20
-)
-
-// Finder gives the base address of each mail server that must take the settings, e.g. http://10.42.0.7:8081.
+// Finder gives the base address of each mail server that must take the settings, e.g. http://192.0.2.7:8081.
 // It returns an error if one of them does not run.
 type Finder interface {
 	Addresses(ctx context.Context) ([]string, error)
@@ -41,6 +35,7 @@ func NewClient(finder Finder) (*Client, error) {
 	if err := assert.Present("finder", finder); err != nil {
 		return nil, err
 	}
+	const askTime = 2 * time.Second
 	return &Client{
 		finder: finder,
 		http:   &http.Client{Timeout: askTime},
@@ -88,6 +83,8 @@ func (c *Client) ask(ctx context.Context, address string) (state State, err erro
 	if response.StatusCode != http.StatusOK {
 		return State{}, fmt.Errorf("answer %d", response.StatusCode)
 	}
+	// More than enough for the revisions that can wait at the same time.
+	const maxAnswer = 1 << 20
 	return readState(io.LimitReader(response.Body, maxAnswer))
 }
 
@@ -115,13 +112,12 @@ func readState(body io.Reader) (State, error) {
 	return state, state.check()
 }
 
-// isReason permits the form of RefusalReason of contracts/published-revisions.tsp. A newer mail server can have more reasons.
-var isReason = regexp.MustCompile(`^[A-Za-z]{1,64}$`).MatchString
-
 func (s State) check() error {
 	if s.Current < 0 {
 		return fmt.Errorf("the current revision is %d", s.Current)
 	}
+	// isReason permits the form of RefusalReason of contracts/published-revisions.tsp. A newer mail server can have more reasons.
+	isReason := regexp.MustCompile(`^[A-Za-z]{1,64}$`).MatchString
 	for number, reason := range s.Refused {
 		if number < 1 || !isReason(reason) {
 			return fmt.Errorf("the refused revision %d has the reason %.40q", number, reason)

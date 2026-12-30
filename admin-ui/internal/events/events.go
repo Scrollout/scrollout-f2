@@ -15,16 +15,16 @@ type Event string
 
 // All events of the admin UI.
 const (
-	EventLogin          Event = "login"
-	EventLogout         Event = "logout"
-	EventSessionEnded   Event = "sessionEnded"
-	EventRequestRefused Event = "requestRefused"
-	EventChangeStored   Event = "changeStored"
+	EventLogin           Event = "login"
+	EventLogout          Event = "logout"
+	EventSessionEnded    Event = "sessionEnded"
+	EventRequestRejected Event = "requestRejected"
+	EventChangeStored    Event = "changeStored"
 )
 
 func (e Event) isKnown() bool {
 	switch e {
-	case EventLogin, EventLogout, EventSessionEnded, EventRequestRefused, EventChangeStored:
+	case EventLogin, EventLogout, EventSessionEnded, EventRequestRejected, EventChangeStored:
 		return true
 	default:
 		return false

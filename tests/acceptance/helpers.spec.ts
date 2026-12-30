@@ -16,19 +16,18 @@ const run = randomUUID().slice(0, 8);
 const domain = `h-${run}.example`;
 const otherDomain = `i-${run}.example`;
 const recipient = `user@${domain}`;
-const sender = "sender@outside.example";
 
 const helpers = ["smtp-access", "content-filter"] as const;
 type Helper = (typeof helpers)[number];
 
 async function send(message: TestMessage, options: Partial<Mail> = {}): Promise<SmtpResult> {
   // Longer than the restart of a frozen smtp-access.
-  return await sendMail({ from: sender, recipients: [recipient], message: message.text, timeout: 60_000, ...options });
+  return await sendMail({ from: "sender@outside.example", recipients: [recipient], message: message.text, timeout: 60_000, ...options });
 }
 
 /** The client repeats the message, and it gets its normal result: once at the next hop (3.3). */
 async function expectNormalResult(message: TestMessage): Promise<void> {
-  expect(await receivedMails("next-hop-1", message.id), "the refused message did not arrive").toHaveLength(0);
+  expect(await receivedMails("next-hop-1", message.id), "the rejected message did not arrive").toHaveLength(0);
   // The cluster needs a moment to send connections to a new pod. Until then, the client gets a 4xx reply and tries again.
   await expect(async () => {
     const result = await send(message);
@@ -89,9 +88,9 @@ for (const helper of helpers) {
     test(`${helper} is ${name} before a message (3.2, 3.3, FR-040, FR-043, SC-008, Q-35)`, async () => {
       const message = await testMessage("clean", recipient);
       await cause(helper);
-      const refused = await send(message);
-      expect(refusalOf(refused)).toMatch(helper === "smtp-access" ? tryAgain : closing);
-      expect(refused.data, "no message without a check").toBeUndefined();
+      const rejected = await send(message);
+      expect(refusalOf(rejected)).toMatch(helper === "smtp-access" ? tryAgain : closing);
+      expect(rejected.data, "no message without a check").toBeUndefined();
       await end(helper);
       await expectNormalResult(message);
     });
@@ -104,11 +103,11 @@ for (const helper of helpers) {
       const start = Date.now();
       await cause(helper);
       const done = Date.now();
-      const refused = await slow;
-      expect(refused.recipientsAt, "the recipient came before the fault").toBeLessThan(start);
-      expect(refused.dataAt, "the message came after the fault").toBeGreaterThan(done);
-      expect(refused.recipients).toEqual([expect.stringMatching(/^250 2\.1\.5 /u)]);
-      expect(refusalOf(refused)).toMatch(helper === "smtp-access" ? noSettings : closing);
+      const rejected = await slow;
+      expect(rejected.recipientsAt, "the recipient came before the fault").toBeLessThan(start);
+      expect(rejected.dataAt, "the message came after the fault").toBeGreaterThan(done);
+      expect(rejected.recipients).toEqual([expect.stringMatching(/^250 2\.1\.5 /u)]);
+      expect(refusalOf(rejected)).toMatch(helper === "smtp-access" ? noSettings : closing);
       await end(helper);
       await expectNormalResult(message);
     });
@@ -153,9 +152,9 @@ test("a check of content-filter does not end (3.2, 3.3, FR-040, FR-043, SC-008, 
   const message = await testMessage("clean", recipient);
   await addSlowCheck();
   const start = Date.now();
-  const refused = await send(message);
+  const rejected = await send(message);
   const seconds = (Date.now() - start) / 1000;
-  expect(refusalOf(refused)).toMatch(tryAgain);
+  expect(refusalOf(rejected)).toMatch(tryAgain);
   // The filter itself ends the check, after 30 seconds. The time limit of the mail server is 40 seconds.
   expect(seconds).toBeGreaterThan(29);
   expect(seconds).toBeLessThan(38);
@@ -180,16 +179,16 @@ test("one message goes only to one hosted domain (FR-041)", async () => {
   await expectReceived("next-hop-2", message.id);
 });
 
-test("a refused recipient does not set the domain of a message (FR-041)", async () => {
+test("a rejected recipient does not set the domain of a message (FR-041)", async () => {
   const message = await testMessage("clean", recipient);
-  const refused = [`user%x.example@${otherDomain}`, `x.example!user@${otherDomain}`, `"user@x.example"@${otherDomain}`];
-  for (const address of refused) {
+  const rejected = [`user%x.example@${otherDomain}`, `x.example!user@${otherDomain}`, `"user@x.example"@${otherDomain}`];
+  for (const address of rejected) {
     // oxlint-disable-next-line no-await-in-loop -- one after the other gives one clear message.
     const result = await send(message, { recipients: [address, recipient] });
     expect(result.recipients, address).toEqual([expect.stringMatching(relayDenied), expect.stringMatching(/^250 2\.1\.5 /u)]);
     expect(result.data, address).toMatch(accepted);
   }
-  await expect.poll(async () => await receivedMails("next-hop-1", message.id)).toHaveLength(refused.length);
+  await expect.poll(async () => await receivedMails("next-hop-1", message.id)).toHaveLength(rejected.length);
   expect(await receivedMails("next-hop-2", message.id)).toHaveLength(0);
 });
 
@@ -236,9 +235,9 @@ test("a message over the size limit gets a permanent reply (FR-042)", async () =
 test("without disk space for a message, the sender gets a 4xx reply (edge case, FR-043)", async () => {
   const message = await testMessage("clean", recipient);
   await fillQueueDisk();
-  const refused = await send(message);
-  expect(refused.mail).toMatch(/^452 4\.3\.1 /u);
-  void refusalOf(refused);
+  const rejected = await send(message);
+  expect(rejected.mail).toMatch(/^452 4\.3\.1 /u);
+  void refusalOf(rejected);
   await freeQueueDisk();
   await expectNormalResult(message);
 });

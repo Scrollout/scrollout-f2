@@ -11,13 +11,13 @@ import (
 
 func TestOnlyANewerChangeReplacesThePreviousValues(t *testing.T) {
 	t.Parallel()
-	for revision, isPrevious := range map[int64]bool{6: true, 7: true, 8: false} {
+	for revision, isPrevious := range map[apiclient.Revision]bool{6: true, 7: true, 8: false} {
 		outcome := newOutcome(apiclient.Change{Revision: 7, Result: apiclient.Failed}, []apiclient.Change{{Revision: revision, Result: apiclient.Applied}})
 		expect.Equal(t, "the values from before the change are in use", outcome.Previous, isPrevious)
 	}
 }
 
-// After more than 60 seconds, the page says that no mail server has confirmed the change (FR-030).
+// After more than 60 seconds, the page says that the gateway has not confirmed the change (FR-030).
 func TestAChangeIsLateAfterOneMinute(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

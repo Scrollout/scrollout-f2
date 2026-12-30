@@ -9,9 +9,10 @@ import (
 
 // row is one domain in the list.
 type row struct {
-	Domain, NextHop, Address string
-	SpamLevel                int
-	Result                   resultView
+	Domain, Address string
+	NextHop         apiclient.NextHop
+	SpamLevel       apiclient.SpamLevel
+	Result          resultView
 }
 
 // list shows all domains with the result of their last change (FR-010).
@@ -46,7 +47,7 @@ type resultView struct {
 	Failed bool
 	// Previous says that the settings from before the change are in use (FR-029).
 	Previous bool
-	// Late says that no mail server has confirmed the change in time (FR-030).
+	// Late says that the gateway has not confirmed the change in time (FR-030).
 	Late bool
 }
 

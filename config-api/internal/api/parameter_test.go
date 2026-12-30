@@ -3,6 +3,7 @@ package api_test
 import (
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/api"
 	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
@@ -33,7 +34,8 @@ func TestWrongParametersAreRefused(t *testing.T) {
 		{Function: "NewTokens", Parameter: "Audience", Call: rules(func(r *api.TokenRules) { r.Audience = "" })},
 		{Function: "NewTokens", Parameter: "RoleClaim", Call: rules(func(r *api.TokenRules) { r.RoleClaim = "" })},
 		{Function: "NewTokens", Parameter: "Role", Call: rules(func(r *api.TokenRules) { r.Role = " " })},
-		{Function: "Load", Parameter: "logger", Call: func() error { return tokens.Load(t.Context(), nil) }},
+		{Function: "Load", Parameter: "logger", Call: func() error { return tokens.Load(t.Context(), nil, time.Second) }},
+		{Function: "Load", Parameter: "limit", Call: func() error { return tokens.Load(t.Context(), logger, 0) }},
 		{Function: "New", Parameter: "logger", Call: func() error { return second(api.New(nil, settings, tokens, domain.Gateway{})) }},
 		{Function: "New", Parameter: "settings", Call: func() error { return second(api.New(logger, nil, tokens, domain.Gateway{})) }},
 		{Function: "New", Parameter: "tokens", Call: func() error { return second(api.New(logger, settings, nil, domain.Gateway{})) }},

@@ -15,14 +15,8 @@ import (
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
 
-// The two values need less than 400 bytes.
-const maxBody = 16 << 10
-
-// One strong or weak entity tag (RFC 9110, section 8.8.3). A list or `*` does not match.
-var entityTag = regexp.MustCompile(`^(W/)?"([\x21\x23-\x7e]*)"$`)
-
-// refusal is an answer to a wrong request.
-type refusal struct {
+// rejection is an answer to a wrong request.
+type rejection struct {
 	kind   kind
 	detail string
 	faults []valueError
@@ -61,21 +55,23 @@ func (a *API) putDomain(w http.ResponseWriter, r *http.Request) {
 const noRevision domain.RevisionNumber = math.MaxInt64
 
 // readPrecondition gives 0 for a new domain, or the revision that the caller has seen.
-func readPrecondition(header http.Header) (domain.RevisionNumber, *refusal) {
+func readPrecondition(header http.Header) (domain.RevisionNumber, *rejection) {
 	match, noneMatch := header.Values("If-Match"), header.Values("If-None-Match")
 	switch {
 	case len(match) == 0 && len(noneMatch) == 0:
-		return 0, &refusal{kind: kindPreconditionRequired, detail: "Send If-None-Match: * to add a domain, or If-Match with its ETag to change it."}
+		return 0, &rejection{kind: kindPreconditionRequired, detail: "Send If-None-Match: * to add a domain, or If-Match with its ETag to change it."}
 	case len(match)+len(noneMatch) > 1:
-		return 0, &refusal{kind: kindMalformed, detail: "Send only one of If-Match and If-None-Match."}
+		return 0, &rejection{kind: kindMalformed, detail: "Send only one of If-Match and If-None-Match."}
 	case len(noneMatch) == 1 && noneMatch[0] == "*":
 		return 0, nil
 	case len(noneMatch) == 1:
-		return 0, &refusal{kind: kindMalformed, detail: "The only value for If-None-Match is *."}
+		return 0, &rejection{kind: kindMalformed, detail: "The only value for If-None-Match is *."}
 	}
+	// One strong or weak entity tag (RFC 9110, section 8.8.3). A list or `*` does not match.
+	entityTag := regexp.MustCompile(`^(W/)?"([\x21\x23-\x7e]*)"$`)
 	parts := entityTag.FindStringSubmatch(match[0])
 	if parts == nil {
-		return 0, &refusal{kind: kindMalformed, detail: "Send one ETag in If-Match, with its quotation marks."}
+		return 0, &rejection{kind: kindMalformed, detail: "Send one ETag in If-Match, with its quotation marks."}
 	}
 	revision, err := domain.ParseRevisionNumber(parts[2])
 	if err != nil || parts[1] != "" {
@@ -86,36 +82,47 @@ func readPrecondition(header http.Header) (domain.RevisionNumber, *refusal) {
 }
 
 // readFields accepts one JSON object with only the known names.
-func readFields(w http.ResponseWriter, r *http.Request) (map[string]json.RawMessage, *refusal) {
+func readFields(w http.ResponseWriter, r *http.Request) (map[string]json.RawMessage, *rejection) {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
-		return nil, &refusal{kind: kindUnsupportedMediaType}
+		return nil, &rejection{kind: kindUnsupportedMediaType}
 	}
+	// The two values need less than 400 bytes.
+	const maxBody = 16 << 10
 	content, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	if err != nil {
 		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
-			return nil, &refusal{kind: kindTooLarge}
+			return nil, &rejection{kind: kindTooLarge}
 		}
-		return nil, &refusal{kind: kindMalformed, detail: "The body is not complete."}
+		return nil, &rejection{kind: kindMalformed, detail: "The body is not complete."}
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(content, &fields); err != nil || fields == nil {
-		return nil, &refusal{kind: kindMalformed, detail: "The body is not a JSON object."}
+		return nil, &rejection{kind: kindMalformed, detail: "The body is not a JSON object."}
 	}
 	for name := range fields {
 		if name != "nextHop" && name != "spamLevel" {
-			return nil, &refusal{kind: kindMalformed, detail: "The body has an unknown field. Known fields: nextHop, spamLevel."}
+			return nil, &rejection{kind: kindMalformed, detail: "The body has an unknown field. Known fields: nextHop, spamLevel."}
 		}
 	}
 	return fields, nil
 }
 
 // readDomain checks all values, so the caller sees each fault at once.
-func (a *API) readDomain(nameText string, fields map[string]json.RawMessage) (domain.Domain, *refusal) {
+func (a *API) readDomain(nameText string, fields map[string]json.RawMessage) (domain.Domain, *rejection) {
 	name, nameErr := domain.ParseDomainName(nameText)
 	hop, hopErr := readNextHop(fields["nextHop"], a.gateway)
 	level, levelErr := readSpamLevel(fields["spamLevel"])
 	var faults []valueError
+	// faultDetails name the problem and the solution.
+	faultDetails := map[domain.Fault]string{
+		domain.FaultRequired:          "This value is missing. Enter a value.",
+		domain.FaultNotADomainName:    "This is not a complete domain name. Enter a name such as a.example, without spaces or special characters.",
+		domain.FaultNotANextHop:       "This is not a host name or an IP address. Enter a value such as mail.a.example, 192.0.2.1 or [2001:db8::1]:25.",
+		domain.FaultPortOutOfRange:    "This port does not exist. Enter a port from 1 to 65535.",
+		domain.FaultIsTheGateway:      "This address belongs to the gateway or to no mail server. Enter the address of the mail server that stores the mail.",
+		domain.FaultNotAnOfferedLevel: "This spam level does not exist. Use 1, 5 or 10.",
+	}
 	for _, check := range []struct {
 		field string
 		err   error
@@ -125,7 +132,7 @@ func (a *API) readDomain(nameText string, fields map[string]json.RawMessage) (do
 		}
 	}
 	if faults != nil {
-		return domain.Domain{}, &refusal{kind: kindInvalidValues, faults: faults}
+		return domain.Domain{}, &rejection{kind: kindInvalidValues, faults: faults}
 	}
 	return domain.Domain{Name: name, NextHop: hop, SpamLevel: level}, nil
 }
@@ -161,14 +168,4 @@ func readSpamLevel(field json.RawMessage) (domain.SpamLevel, error) {
 		return domain.SpamLevel{}, domain.FaultNotAnOfferedLevel
 	}
 	return domain.ParseSpamLevel(level)
-}
-
-// faultDetails name the problem and the solution.
-var faultDetails = map[domain.Fault]string{
-	domain.FaultRequired:          "This value is missing. Enter a value.",
-	domain.FaultNotADomainName:    "This is not a complete domain name. Enter a name such as a.example, without spaces or special characters.",
-	domain.FaultNotANextHop:       "This is not a host name or an IP address. Enter a value such as mail.a.example, 192.0.2.1 or [2001:db8::1]:25.",
-	domain.FaultPortOutOfRange:    "This port does not exist. Enter a port from 1 to 65535.",
-	domain.FaultIsTheGateway:      "This address belongs to the gateway or to no mail server. Enter the address of the mail server that stores the mail.",
-	domain.FaultNotAnOfferedLevel: "This spam level does not exist. Use 1, 5 or 10.",
 }

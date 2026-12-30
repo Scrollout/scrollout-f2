@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -102,7 +103,7 @@ func (a *settingsAPI) count(request string) int {
 }
 
 func problem(kind string, status int) string {
-	return fmt.Sprintf(`{"type":"/problems/%s","title":"Title","status":%d,"instance":"urn:trace:1"}`, kind, status)
+	return fmt.Sprintf(`{"type":"https://github.com/Scrollout/scrollout-f2-gateway/blob/main/docs/problems.md#%s","title":"Title","status":%d,"instance":"urn:trace:1"}`, kind, status)
 }
 
 type system struct {
@@ -208,38 +209,62 @@ func (p page) has(t *testing.T, what string, status int, texts ...string) {
 	}
 }
 
-func (s *system) refusals(t *testing.T, reason string) int {
+// isProblem checks an error for a script (RFC 9457).
+func (p page) isProblem(t *testing.T, what string, status int) {
+	t.Helper()
+	var got struct {
+		Type     string `json:"type"`
+		Title    string `json:"title"`
+		Status   int    `json:"status"`
+		Detail   string `json:"detail"`
+		Instance string `json:"instance"`
+	}
+	p.has(t, what, status)
+	expect.Equal(t, what+", type", p.header.Get("Content-Type"), "application/problem+json")
+	expect.NoError(t, json.Unmarshal([]byte(p.body), &got))
+	expect.Equal(t, what+", type of the problem", got.Type, "about:blank")
+	expect.Equal(t, what+", title", got.Title, http.StatusText(status))
+	expect.Equal(t, what+", status in the body", got.Status, status)
+	if got.Detail == "" || !regexp.MustCompile(`^urn:trace:[0-9a-f]{32}$`).MatchString(got.Instance) {
+		t.Errorf("%s: %+v, want a detail and a trace ID", what, got)
+	}
+}
+
+func (s *system) rejections(t *testing.T, reason string) int {
 	t.Helper()
 	count := 0
 	for text := range strings.Lines(s.log.String()) {
 		var line map[string]any
 		expect.NoError(t, json.Unmarshal([]byte(text), &line))
-		if line["msg"] == "requestRefused" && line["reason"] == reason && line["sourceAddress"] == "192.0.2.7" {
+		if line["msg"] == "requestRejected" && line["reason"] == reason && line["sourceAddress"] == "192.0.2.7" {
 			count++
 		}
 	}
 	return count
 }
 
-var paths = []string{"/domains", "/domains/new", "/domains/a.example", "/domains/a.example/changes/7"}
+func paths() []string {
+	return []string{"/domains", "/domains/new", "/domains/a.example", "/domains/a.example/changes/7"}
+}
 
 func TestWithoutALogin(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	s.id = ""
-	for _, path := range paths {
+	for _, path := range paths() {
 		expect.Equal(t, path, s.get(path).location, "/login")
 	}
 	expect.Equal(t, "start", s.get("/").location, "/domains")
 	expect.Equal(t, "save", s.post("/domains/new", url.Values{"domain": {"a.example"}}).location, "/login")
-	// The script of a page gets plain text and no other page.
+	// The script of a page gets no other page.
 	result := s.get("/domains/a.example/changes/7/result")
-	expect.Equal(t, "result", fmt.Sprint(result.status, " ", result.body), "403 Your session has ended. Log in again. Changes that you did not save are lost.\n")
-	expect.Equal(t, "refusals", s.refusals(t, "no login"), len(paths)+2)
+	result.isProblem(t, "result", http.StatusForbidden)
+	result.has(t, "result", http.StatusForbidden, "Your session has ended. Log in again. Changes that you did not save are lost.")
+	expect.Equal(t, "rejections", s.rejections(t, "no login"), len(paths())+2)
 
 	s.id = "an-old-id"
 	expect.Equal(t, "ended session", s.get("/domains").location, "/login?reason=session-ended")
-	expect.Equal(t, "refusals", s.refusals(t, "session ended"), 1)
+	expect.Equal(t, "rejections", s.rejections(t, "session ended"), 1)
 	expect.Equal(t, "calls", len(s.api.calls), 0)
 }
 
@@ -295,8 +320,8 @@ func TestLoginPageWithASession(t *testing.T) {
 	s.get("/login").has(t, "ended session", http.StatusOK, "!A Person", "!Log out", `action="/login"`)
 }
 
-// A refusal names the account if the session is known (FR-057).
-func TestARefusalNamesTheAccount(t *testing.T) {
+// A rejection names the account if the session is known (FR-057).
+func TestARejectionNamesTheAccount(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	refuse := func() {
@@ -314,7 +339,7 @@ func TestARefusalNamesTheAccount(t *testing.T) {
 	for _, s.id = range []string{known, "an-old-id", ""} {
 		refuse()
 	}
-	expect.Equal(t, "accounts, wrong origin", fmt.Sprint(s.refusedAccounts(t, "wrong origin")), "[7 <nil> <nil>]")
+	expect.Equal(t, "accounts, wrong origin", fmt.Sprint(s.rejectedAccounts(t, "wrong origin")), "[7 <nil> <nil>]")
 
 	s.id = known
 	s.database.Age(t, 0, 2*time.Hour)
@@ -322,17 +347,17 @@ func TestARefusalNamesTheAccount(t *testing.T) {
 	_ = s.get("/domains")
 	_ = s.get("/domains")
 	// The question of the script leaves the session. The first page removes it, so the second one belongs to nobody.
-	expect.Equal(t, "accounts, session ended", fmt.Sprint(s.refusedAccounts(t, "session ended")), "[7 7 <nil>]")
+	expect.Equal(t, "accounts, session ended", fmt.Sprint(s.rejectedAccounts(t, "session ended")), "[7 7 <nil>]")
 }
 
-// refusedAccounts gives the account of each refusal with this reason.
-func (s *system) refusedAccounts(t *testing.T, reason string) []any {
+// rejectedAccounts gives the account of each rejection with this reason.
+func (s *system) rejectedAccounts(t *testing.T, reason string) []any {
 	t.Helper()
 	var accounts []any
 	for text := range strings.Lines(s.log.String()) {
 		var line map[string]any
 		expect.NoError(t, json.Unmarshal([]byte(text), &line))
-		if line["msg"] == "requestRefused" && line["reason"] == reason {
+		if line["msg"] == "requestRejected" && line["reason"] == reason {
 			accounts = append(accounts, line["account"])
 		}
 	}
@@ -343,18 +368,18 @@ func TestWithoutTheRole(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	s.api.set("GET /users/me", http.StatusForbidden, problem("role-missing", 403))
-	for _, path := range append(paths, "/domains/a.example/changes/7/result") {
+	for _, path := range append(paths(), "/domains/a.example/changes/7/result") {
 		s.get(path).has(t, path, http.StatusForbidden, "Role missing", "A Person", "Log out", "!<table", "!<input")
 	}
 	s.post("/domains/new", url.Values{"domain": {"b.example"}}).has(t, "save", http.StatusForbidden, "Role missing")
-	expect.Equal(t, "refusals", s.refusals(t, "role missing"), len(paths)+2)
+	expect.Equal(t, "rejections", s.rejections(t, "role missing"), len(paths())+2)
 	expect.Equal(t, "changes", len(s.api.changes()), 0)
 	if !strings.Contains(s.log.String(), `"account":"7"`) {
 		t.Error("the log does not name the account")
 	}
 }
 
-func TestATokenThatTheAPIRefusesEndsTheSession(t *testing.T) {
+func TestATokenThatTheAPIRejectsEndsTheSession(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	s.api.set("GET /users/me", http.StatusUnauthorized, problem("unauthenticated", 401))
@@ -396,6 +421,7 @@ func TestAnUnexpectedFaultGivesACompletePage(t *testing.T) {
 		"<h1>The request failed</h1>", "Try again in a moment.", `<a href="/domains">`, "</html>", "!cause", "!Log out")
 	expect.Equal(t, "type", got.header.Get("Content-Type"), "text/html; charset=utf-8")
 	expect.Equal(t, "length of another answer", got.header.Get("Content-Length"), "")
+	s.get("/session").isProblem(t, "unexpected fault for the script", http.StatusInternalServerError)
 }
 
 func TestAPartDoesNotAnswer(t *testing.T) {
@@ -612,7 +638,7 @@ func TestSpamLevel(t *testing.T) {
 
 	// The entered level stays after another wrong value (FR-013).
 	s.api.set("PUT /domains/a.example", http.StatusUnprocessableEntity,
-		`{"type":"/problems/invalid-values","status":422,"errors":[{"field":"nextHop","code":"not-a-next-hop","detail":"x"}]}`)
+		`{"type":"https://github.com/Scrollout/scrollout-f2-gateway/blob/main/docs/problems.md#invalid-values","status":422,"errors":[{"field":"nextHop","code":"not-a-next-hop","detail":"x"}]}`)
 	s.post("/domains/a.example", form("a.example", "http://x", "1", `"6"`)).hasLevels(t, "wrong next hop", "1")
 }
 
@@ -642,7 +668,7 @@ func TestSave(t *testing.T) {
 func TestWrongValues(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
-	s.api.set("PUT /domains/a..example", http.StatusUnprocessableEntity, `{"type":"/problems/invalid-values","status":422,"errors":[
+	s.api.set("PUT /domains/a..example", http.StatusUnprocessableEntity, `{"type":"https://github.com/Scrollout/scrollout-f2-gateway/blob/main/docs/problems.md#invalid-values","status":422,"errors":[
 		{"field":"domain","code":"not-a-domain-name","detail":"Detail 1."},{"field":"nextHop","code":"a-new-code","detail":"Detail <2>."}]}`)
 	got := s.post("/domains/new", form("a..example", `"><script>x</script>`, "5", ""))
 	got.has(t, "two wrong values", http.StatusUnprocessableEntity,
@@ -655,7 +681,7 @@ func TestWrongValues(t *testing.T) {
 
 	// Only a changed form can send such a level. No button is on, and the message is at the control.
 	s.api.set("PUT /domains/b.example", http.StatusUnprocessableEntity,
-		`{"type":"/problems/invalid-values","status":422,"errors":[{"field":"spamLevel","code":"not-an-offered-level","detail":"x"}]}`)
+		`{"type":"https://github.com/Scrollout/scrollout-f2-gateway/blob/main/docs/problems.md#invalid-values","status":422,"errors":[{"field":"spamLevel","code":"not-an-offered-level","detail":"x"}]}`)
 	level := s.post("/domains/new", form("b.example", "mail.b.example", "high", ""))
 	level.has(t, "level", http.StatusUnprocessableEntity, "Use 1, 5 or 10", `href="#spam-level-1"`, `id="spam-level-error"`,
 		`aria-describedby="spam-level-help spam-level-error" aria-invalid="true"`, `value="mail.b.example"`)
@@ -860,7 +886,7 @@ func TestTheNoteAboutAFailedChangeStaysAfterASave(t *testing.T) {
 	} {
 		what := "version " + test.etag + ", " + test.result
 		s.api.set("GET /changes", http.StatusOK, `{"changes":[`+fmt.Sprintf(change, test.result)+`]}`)
-		s.api.set(request, http.StatusUnprocessableEntity, `{"type":"/problems/invalid-values","status":422,"errors":[{"field":"nextHop","code":"required","detail":"x"}]}`)
+		s.api.set(request, http.StatusUnprocessableEntity, `{"type":"https://github.com/Scrollout/scrollout-f2-gateway/blob/main/docs/problems.md#invalid-values","status":422,"errors":[{"field":"nextHop","code":"required","detail":"x"}]}`)
 		save(test.etag).has(t, what+", wrong value", http.StatusUnprocessableEntity, test.isNoted+note, test.isNoted+link, `value="entered.a.example"`)
 		s.api.set(request, http.StatusPreconditionFailed, problem("domain-changed", 412))
 		save(test.etag).has(t, what+", conflict", http.StatusConflict, test.isNoted+note, test.isNoted+link, `value="entered.a.example"`,
@@ -875,7 +901,7 @@ func TestTheNoteAboutAFailedChangeStaysAfterASave(t *testing.T) {
 	// A new domain has no settings in use, so its form has no note, and the page does not ask for its changes.
 	asked := s.api.count("GET /changes")
 	s.api.set("GET /changes", http.StatusOK, `{"changes":[`+fmt.Sprintf(change, "failed")+`]}`)
-	s.api.set(request, http.StatusUnprocessableEntity, `{"type":"/problems/invalid-values","status":422,"errors":[]}`)
+	s.api.set(request, http.StatusUnprocessableEntity, `{"type":"https://github.com/Scrollout/scrollout-f2-gateway/blob/main/docs/problems.md#invalid-values","status":422,"errors":[]}`)
 	s.post("/domains/new", form("a.example", "entered.a.example", "5", "")).has(t, "new domain", http.StatusUnprocessableEntity, "!"+note)
 	expect.Equal(t, "questions about the changes of a new domain", s.api.count("GET /changes"), asked)
 }
@@ -964,12 +990,12 @@ func TestAFailedChangeWithANewerChangeInUse(t *testing.T) {
 	s.get("/domains/a.example/changes/7/result").has(t, "no answer", http.StatusServiceUnavailable)
 }
 
-// After 60 seconds, the page says that no mail server has confirmed the change (FR-030).
+// After 60 seconds, the page says that the gateway has not confirmed the change (FR-030).
 func TestAChangeThatWaitsLong(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	s.api.set("GET /domains/a.example", http.StatusOK, oneDomain)
-	const note = "The mail server has not confirmed this change yet. The previous settings can still be in use."
+	const note = "The gateway has not confirmed this change yet. The previous settings can still be in use."
 	for _, test := range []struct {
 		result string
 		age    time.Duration
@@ -1046,7 +1072,7 @@ func TestEachPageWithASessionWarnsBeforeItsEnd(t *testing.T) {
 		`src="/static/session.js"`, `<dialog class="dialog" id="session-warning" role="alertdialog"`, "Stay logged in",
 		`<dialog class="dialog" id="session-last-warning" role="alertdialog"`, `<dialog class="dialog" id="session-ended" role="alertdialog"`,
 	}
-	for _, path := range append(paths, "/login") {
+	for _, path := range append(paths(), "/login") {
 		s.get(path).has(t, path, http.StatusOK, warning...)
 	}
 	s.get("/x").has(t, "unknown address", http.StatusNotFound, warning...)
@@ -1077,7 +1103,7 @@ func TestAPersonExtendsTheSession(t *testing.T) {
 	s.post("/session", nil).timeLeft(t, "near the limit of 24 hours", 9*60, false)
 	s.database.Age(t, 11*time.Minute, 11*time.Minute)
 	for name, got := range map[string]page{"question": s.get("/session"), "action": s.post("/session", nil)} {
-		got.has(t, name+" after the end", http.StatusForbidden, "!<html")
+		got.isProblem(t, name+" after the end", http.StatusForbidden)
 	}
 	expect.Equal(t, "calls of the settings API", len(s.api.calls), 0)
 }
@@ -1088,20 +1114,34 @@ func TestTheSessionIsNotExtended(t *testing.T) {
 	foreign := httptest.NewRequestWithContext(t.Context(), http.MethodPost, origin+"/session", http.NoBody)
 	foreign.Header.Set("Origin", "https://outside.example")
 	s.database.Age(t, 50*time.Minute, 50*time.Minute)
-	s.send(foreign).has(t, "another origin", http.StatusForbidden)
+	s.send(foreign).isProblem(t, "another origin", http.StatusForbidden)
 	s.get("/session").timeLeft(t, "after that", 9*60, true)
 
 	// Without the provider, the session stays as it is, and the person can try again.
 	s.logIn(t, -time.Second)
 	s.database.Age(t, 50*time.Minute, 50*time.Minute)
 	s.provider.Away.Store(true)
-	s.post("/session", nil).has(t, "no provider", http.StatusServiceUnavailable, "!<html")
+	s.post("/session", nil).isProblem(t, "no provider", http.StatusServiceUnavailable)
 	s.get("/session").timeLeft(t, "without the provider", 9*60, true)
 
 	s.id = ""
-	s.get("/session").has(t, "no login", http.StatusForbidden, "!<html")
-	s.post("/session", nil).has(t, "no login", http.StatusForbidden, "!<html")
-	expect.Equal(t, "refusals", s.refusals(t, "no login"), 2)
+	s.get("/session").isProblem(t, "no login", http.StatusForbidden)
+	s.post("/session", nil).isProblem(t, "no login", http.StatusForbidden)
+	expect.Equal(t, "rejections", s.rejections(t, "no login"), 2)
+}
+
+// Each error of the time is for a script, so it is no page.
+func TestTheSessionHasTwoMethods(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	for _, method := range []string{http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions} {
+		request := httptest.NewRequestWithContext(t.Context(), method, origin+"/session", http.NoBody)
+		request.Header.Set("Origin", origin)
+		got := s.send(request)
+		got.isProblem(t, method, http.StatusMethodNotAllowed)
+		// RFC 9110, section 15.5.6.
+		expect.Equal(t, method+": Allow", got.header.Get("Allow"), "GET, HEAD, POST")
+	}
 }
 
 // Each page with a session shows the account and the button, also a page outside the domains.

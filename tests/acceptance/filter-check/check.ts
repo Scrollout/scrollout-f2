@@ -55,25 +55,25 @@ function knownRefusals(): ReadonlyMap<string, readonly string[]> {
 /** The name of a source, e.g. "easy_ham". The files of a mailing list have one file for each month. */
 const sourceOf = (name: string): string => (name.split("/")[0] ?? "").replace(/_\d{4}-\d{2}\.mail$/u, "");
 
-function checkNormal(messages: readonly Message[], results: readonly ReadonlyMap<string, string>[]): Pick<Results, "sources" | "newRefusals" | "noLongerRefused"> {
+function checkNormal(messages: readonly Message[], results: readonly ReadonlyMap<string, string>[]): Pick<Results, "sources" | "newRefusals" | "noLongerRejected"> {
   const known = knownRefusals();
-  const sources = new Map<string, { name: string; messages: number; refused: number[] }>();
+  const sources = new Map<string, { name: string; messages: number; rejected: number[] }>();
   const newRefusals: Difference[] = [];
-  const noLongerRefused: Difference[] = [];
+  const noLongerRejected: Difference[] = [];
   for (const [index, { name }] of messages.entries()) {
     const wanted = known.get(name) ?? levels.map(() => "250");
     const replies = levels.map((level) => results[index]?.get(String(level)) ?? "-");
-    const source = sources.get(sourceOf(name)) ?? { name: sourceOf(name), messages: 0, refused: levels.map(() => 0) };
+    const source = sources.get(sourceOf(name)) ?? { name: sourceOf(name), messages: 0, rejected: levels.map(() => 0) };
     source.messages += 1;
-    source.refused = source.refused.map((number, place) => number + (replies[place] === "250" || replies[place] === "-" ? 0 : 1));
+    source.rejected = source.rejected.map((number, place) => number + (replies[place] === "250" || replies[place] === "-" ? 0 : 1));
     void sources.set(sourceOf(name), source);
     if (replies.some((word, place) => word !== "-" && word !== "250" && word !== wanted[place])) {
       void newRefusals.push({ name, replies, wanted });
     } else if (replies.some((word, place) => word !== "-" && word !== wanted[place])) {
-      void noLongerRefused.push({ name, replies, wanted });
+      void noLongerRejected.push({ name, replies, wanted });
     }
   }
-  return { sources: [...sources.values()], newRefusals, noLongerRefused };
+  return { sources: [...sources.values()], newRefusals, noLongerRejected };
 }
 
 function checkHostile(messages: readonly Message[], results: readonly ReadonlyMap<string, string>[]): Pick<Results, "hidden" | "delivered"> {
@@ -99,14 +99,14 @@ function checkTemporary(messages: readonly WithReply[], results: readonly Readon
 const lines = (list: readonly Difference[]): string => list.map(({ name, replies, wanted }) => `${name}\t${replies.join("\t")}\t(wanted: ${wanted.join(", ")})`).join("\n");
 const total = (numbers: readonly number[]): number => numbers.reduce((sum, number) => sum + number, 0);
 
-function print({ sources, hidden, newRefusals, delivered, noLongerRefused, temporary, seconds }: Results): void {
-  const refused = levels.map((level, place) => `${total(sources.map((source) => source.refused[place] ?? 0))} at level ${level}`);
-  console.log(`Normal mail: ${total(sources.map(({ messages }) => messages))} messages. Refused: ${refused.join(", ")}.`);
+function print({ sources, hidden, newRefusals, delivered, noLongerRejected, temporary, seconds }: Results): void {
+  const rejected = levels.map((level, place) => `${total(sources.map((source) => source.rejected[place] ?? 0))} at level ${level}`);
+  console.log(`Normal mail: ${total(sources.map(({ messages }) => messages))} messages. Rejected: ${rejected.join(", ")}.`);
   console.log(`Hostile mail: ${total(hidden.map(({ messages }) => messages))} messages, each one must get a refusal.`);
   console.log(`Mail with a temporary reply: ${temporary.messages} messages.`);
   console.log(`Time: ${seconds} s.`);
-  if (noLongerRefused.length > 0) {
-    console.log(`\nNo longer refused. Remove these lines from known-refusals.tsv:\n${lines(noLongerRefused)}`);
+  if (noLongerRejected.length > 0) {
+    console.log(`\nNo longer rejected. Remove these lines from known-refusals.tsv:\n${lines(noLongerRejected)}`);
   }
   if (newRefusals.length > 0) {
     console.log(`\n${newRefusals.length} new refusals of normal mail:\n${lines(newRefusals)}`);

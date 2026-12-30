@@ -15,7 +15,9 @@ concurrency:
 jobs:
   filter-check:
     name: Send all normal and hostile messages to the filter
-    runs-on: ubuntu-latest
+    # Normally, the variable does not exist. In an outage of the runners of GitHub, the owner sets it for the organization,
+    # with the label of an own runner. Then a restart of the waiting runs uses that runner.
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 40
     steps:
       - name: Check out the gateway repository
@@ -33,13 +35,13 @@ jobs:
       - name: Build the mail path and compare the reply to each message with the wanted one
         # This shell also reports a failure of "make" in front of the pipe.
         shell: bash
-        run: make filter-check 2>&1 | tee "${RUNNER_TEMP}/filter-check.log"
+        run: make filter-check 2>&1 | tee "${RUNNER_TEMP:?}/filter-check.log"
 
       - name: Show the result, the refusals and the faults on the summary page of the run
         if: ${{ !cancelled() }}
         run: |
           if [[ -f .cache/filter-check/output/summary.md ]]; then
-            cat .cache/filter-check/output/summary.md >>"${GITHUB_STEP_SUMMARY}"
+            cat .cache/filter-check/output/summary.md >>"${GITHUB_STEP_SUMMARY:?}"
           else
             {
               echo "## ❌ The check stopped before its end"
@@ -47,7 +49,7 @@ jobs:
               echo "The last lines of the log:"
               echo
               echo '``````text'
-              if [[ -f ${RUNNER_TEMP}/filter-check.log ]]; then tail --lines=40 "${RUNNER_TEMP}/filter-check.log"; fi
+              if [[ -f ${RUNNER_TEMP:?}/filter-check.log ]]; then tail --lines=40 "${RUNNER_TEMP:?}/filter-check.log"; fi
               echo '``````'
-            } >>"${GITHUB_STEP_SUMMARY}"
+            } >>"${GITHUB_STEP_SUMMARY:?}"
           fi

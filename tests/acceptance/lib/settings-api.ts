@@ -111,7 +111,7 @@ export async function expectProblem(answer: Response, status: number, type: stri
   expect(answer.headers.get("content-type")).toMatch(/^application\/problem\+json\b/u);
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the checks below read it.
   const problem = (await answer.json()) as Record<string, unknown>;
-  expect(problem).toMatchObject({ type: `/problems/${type}`, status });
+  expect(problem).toMatchObject({ type: `https://github.com/Scrollout/scrollout-f2-gateway/blob/main/docs/problems.md#${type}`, status });
   expect(problem["title"]).toEqual(expect.stringMatching(/\S/u));
   return problem;
 }

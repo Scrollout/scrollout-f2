@@ -34,7 +34,7 @@ model Actions {
 model MessageSettings {
   actions: Actions;
 
-  /** Rspamd refuses a message for now if it does not find this symbol. */
+  /** Rspamd rejects a message for now if it does not find this symbol. */
   @minItems(1) @maxItems(1) symbols: "F2_SETTINGS"[];
 }
 
@@ -44,7 +44,7 @@ model Malformed {
   ...ProblemBody;
 }
 
-/** `/problems/domains-not-in-revision`: no recipient, more than one domain, or a domain that is not in this revision. */
+/** Type `domains-not-in-revision`: no recipient, more than one domain, or a domain that is not in this revision. */
 model DomainsNotInRevision {
   @statusCode _: 409;
   ...ProblemBody;

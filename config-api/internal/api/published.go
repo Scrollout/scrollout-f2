@@ -24,8 +24,6 @@ type publishedRevisionBody struct {
 	Domains       json.RawMessage       `json:"domains"`
 }
 
-const formatVersion = 1
-
 func (a *API) getPublishedRevisions(w http.ResponseWriter, r *http.Request) {
 	list, err := a.store.PublishedList(r.Context())
 	if err != nil {
@@ -58,5 +56,6 @@ func (a *API) getPublishedRevision(w http.ResponseWriter, r *http.Request) {
 		a.writeFault(w, r, err)
 		return
 	}
+	const formatVersion = 1
 	a.writeOK(w, r, publishedRevisionBody{formatVersion, published.Number, published.Base, published.Domains})
 }

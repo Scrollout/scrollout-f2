@@ -24,12 +24,11 @@ import (
 )
 
 // These tests check each call of the admin UI against the published contract (FR-017).
-// The server below refuses a request that breaks the contract, and it only sends answers that meet it.
+// The server below rejects a request that breaks the contract, and it only sends answers that meet it.
 
 const (
-	contractFile = "../../../contracts/settings-api.openapi.yaml"
-	token        = "access-token-of-the-administrator"
-	domain       = "a.example"
+	token  = "access-token-of-the-administrator"
+	domain = "a.example"
 	// The examples of the contract. The number is larger than 32 bits.
 	revision = 1766757600000000
 	etag     = `"1766757600000000"`
@@ -41,9 +40,6 @@ const (
 		`"newValues":{"nextHop":"mail.a.example:2525","spamLevel":10},` +
 		`"result":"failed","reason":"cannotStoreRevision","finishedAt":"2026-12-26T14:00:03Z"}`
 )
-
-// traceparent is the format of W3C Trace Context.
-var traceparent = regexp.MustCompile(`^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$`)
 
 type answer struct {
 	status int
@@ -74,6 +70,7 @@ type contractServer struct {
 // newServer starts the server and gives its address.
 func newServer(t *testing.T, a answer) (api *contractServer, address string) {
 	t.Helper()
+	const contractFile = "../../../contracts/settings-api.openapi.yaml"
 	contract, err := openapi3.NewLoader().LoadFromFile(contractFile)
 	if err != nil {
 		t.Fatalf("read the contract: %v", err)
@@ -156,6 +153,8 @@ func (s *contractServer) onlyCall(operation string) call {
 	if made.operation != operation {
 		s.t.Errorf("got the call %s, want %s", made.operation, operation)
 	}
+	// traceparent is the format of W3C Trace Context.
+	traceparent := regexp.MustCompile(`^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$`)
 	if got := made.header.Get("Traceparent"); !traceparent.MatchString(got) {
 		s.t.Errorf("got the traceparent %q, want the format of W3C Trace Context", got)
 	}
@@ -170,7 +169,7 @@ func problem(status int, kind, more string) answer {
 	return answer{
 		status: status,
 		header: map[string]string{"WWW-Authenticate": "Bearer"},
-		body: fmt.Sprintf(`{"type":"/problems/%s","title":"Title","status":%d,`+
+		body: fmt.Sprintf(`{"type":"https://github.com/Scrollout/scrollout-f2-gateway/blob/main/docs/problems.md#%s","title":"Title","status":%d,`+
 			`"instance":"urn:trace:4bf92f3577b34da6a3ce929d0e0e4736"%s}`, kind, status, more),
 	}
 }
@@ -262,7 +261,7 @@ func TestLastChange(t *testing.T) {
 	}
 }
 
-// The contract permits at most 100 changes at once. The server refuses a call for more.
+// The contract permits at most 100 changes at once. The server rejects a call for more.
 func TestNewestChanges(t *testing.T) {
 	t.Parallel()
 	server, address := newServer(t, found(`{"changes":[`+changeJSON+`,`+changeJSON+`]}`))
@@ -417,7 +416,7 @@ func TestErrors(t *testing.T) {
 				if !errors.As(err, &got) {
 					t.Fatalf("got the error %v, want a *Problem", err)
 				}
-				if got.Status != a.status || !strings.Contains(a.body, `"`+got.Type+`"`) || got.Type == "" {
+				if got.Status != a.status || !strings.Contains(a.body, `"`+string(got.Type)+`"`) || got.Type == "" {
 					t.Errorf("got the problem %+v, want %s", got, a.body)
 				}
 			})

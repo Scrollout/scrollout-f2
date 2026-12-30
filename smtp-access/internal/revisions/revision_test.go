@@ -1,6 +1,8 @@
 package revisions
 
 import (
+	"bytes"
+	"encoding/json"
 	"log/slog"
 	"math"
 	"net/netip"
@@ -13,7 +15,10 @@ import (
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
 
-var level5, _ = levels.Parse(5)
+func level5() levels.Level {
+	level, _ := levels.Parse(5)
+	return level
+}
 
 // Each accepted revision is safe for all later steps: they do not check it again.
 func FuzzDecode(f *testing.F) {
@@ -44,7 +49,7 @@ func FuzzDecode(f *testing.F) {
 			t.Errorf("asked for revision %d, got %d, built from %d, reason %q", number, got.Number, got.Base, reason)
 		}
 		for name, settings := range got.domains {
-			checkAccepted(t, name, settings)
+			checkAccepted(t, name.String(), settings)
 		}
 	})
 }
@@ -54,6 +59,7 @@ func checkAccepted(t *testing.T, name string, settings Domain) {
 	t.Helper()
 	host := settings.NextHop.host
 	_, noAddress := netip.ParseAddr(host)
+	hostName := regexp.MustCompile(`^[a-z0-9-]+(\.[a-z0-9-]+)*$`)
 	if !hostName.MatchString(name) || !strings.Contains(name, ".") || len(name) > 253 {
 		t.Errorf("accepted the domain %q", name)
 	}
@@ -64,8 +70,6 @@ func checkAccepted(t *testing.T, name string, settings Domain) {
 		t.Errorf("accepted %+v", settings)
 	}
 }
-
-var hostName = regexp.MustCompile(`^[a-z0-9-]+(\.[a-z0-9-]+)*$`)
 
 // Old clients work with newer servers. A change that an old one must not ignore gets a new format number.
 func TestAFieldOfANewerServerIsIgnoredAndLogged(t *testing.T) {
@@ -78,7 +82,7 @@ func TestAFieldOfANewerServerIsIgnoredAndLogged(t *testing.T) {
 		s.round(t)
 		s.round(t)
 		s.expect(t, name, 2, []Number{}, []Number{})
-		expect.Equal(t, name+": settings", s.Current().domains["d2.example"], Domain{NextHop{"h", 25}, level5})
+		expect.Equal(t, name+": settings", s.Current().domains[DomainName{"d2.example"}], Domain{NextHop{"h", 25}, level5()})
 		expect.Equal(t, name+": lines with the field", strings.Count(log.String(), "newField"), 1)
 		s = s.restart(t)
 		s.expect(t, name+", after a restart", 2, []Number{}, nil)
@@ -93,6 +97,29 @@ func TestARevisionWithOnlyKnownFieldsGivesNoWarning(t *testing.T) {
 	if strings.Contains(log.String(), "WARN") {
 		t.Error(log)
 	}
+}
+
+// Postfix keeps the case that the sender wrote, so each lookup must find the domain in each case.
+func TestTheNameOfADomain(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]string{
+		"a.example": "a.example", "A.Example": "a.example", "": "", "example": "", ".example": "", "a.example.": "", "a..example": "",
+		"a.example\n": "", "[192.0.2.1]": "", "ä.example": "", strings.Repeat("a.", 127) + "a": "",
+	} {
+		got, valid := ParseDomainName(text)
+		expect.Equal(t, text, got.String(), want)
+		expect.Equal(t, text+", valid", valid, want != "")
+	}
+	content := []byte(`{"formatVersion":1,"revision":2,"baseRevision":1,"domains":[` +
+		`{"domain":"a.example","nextHop":{"host":"h","port":25},"spamLevel":5}]}`)
+	revision := expect.Must(Decode(2, content))
+	name, _ := ParseDomainName("A.EXAMPLE")
+	_, found := revision.Domain(name)
+	expect.Equal(t, "the domain in upper case", found, true)
+	_, found = revision.Domain(DomainName{})
+	expect.Equal(t, "no name", found, false)
+	_, err := Decode(2, bytes.Replace(content, []byte("a.example"), []byte("A.example"), 1))
+	expect.Equal(t, "a published name in upper case is refused", err != nil, true)
 }
 
 func TestOnlyAPositiveNumberIsARevision(t *testing.T) {
@@ -129,13 +156,20 @@ func TestTheLimitsOfASetting(t *testing.T) {
 		"level that is not known":  {"a.example", "h", 25, 4, false},
 		"domain with a wrong sign": {"a_b.example", "h", 25, 5, false},
 	} {
-		got, err := parseDomain(test.domain, test.host, test.port, test.level)
+		content := expect.Must(json.Marshal(map[string]any{"formatVersion": 1, "revision": 2, "baseRevision": 1, "domains": []any{map[string]any{
+			"domain": test.domain, "nextHop": map[string]any{"host": test.host, "port": test.port}, "spamLevel": test.level,
+		}}}))
+		revision, err := Decode(2, content)
 		if (err == nil) != test.isGood {
 			t.Errorf("%s: %v", name, err)
 		}
+		var got Domain
+		if err == nil {
+			got = revision.domains[DomainName{test.domain}]
+		}
 		want := Domain{}
 		if test.isGood {
-			want = Domain{NextHop{test.host, uint16(test.port)}, level5} //nolint:gosec // Each good port fits.
+			want = Domain{NextHop{test.host, uint16(test.port)}, level5()} //nolint:gosec // Each good port fits.
 		}
 		expect.Equal(t, name, got, want)
 	}

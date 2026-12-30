@@ -19,8 +19,6 @@ import (
 )
 
 const (
-	interval = 500 * time.Millisecond
-	tries    = 3
 	// MessageTime is how long a message can use the revision with which it started.
 	MessageTime = 10 * time.Minute
 )
@@ -132,6 +130,7 @@ func (r *Revisions) Get(number Number) *Revision {
 // Run fetches and applies revisions until the context ends.
 func (r *Revisions) Run(ctx context.Context) error {
 	backoff := wait.Backoff{First: 250 * time.Millisecond, Max: time.Second}
+	const interval = 500 * time.Millisecond
 	for {
 		pause := interval
 		// Each round is one trace, also in the log of config-read.
@@ -296,6 +295,11 @@ func (r *Revisions) load(ctx context.Context, number Number) error {
 	waits := wait.Backoff{First: 100 * time.Millisecond, Max: 200 * time.Millisecond}
 	var reason Reason
 	var fault error
+	tries := 3
+	if number == r.list.NewestApplied {
+		// This server never refuses it. So the next round repeats the load, and not this function too.
+		tries = 1
+	}
 	for try := range tries {
 		if try > 0 {
 			if err := wait.For(ctx, waits.Next()); err != nil {

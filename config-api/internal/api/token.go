@@ -32,13 +32,9 @@ type TokenRules struct {
 	Role      string
 }
 
-// roleName is the name of the role in F2. A provider can use another value.
-const roleName = "Administrator"
-
 var (
 	errNoToken          = errors.New("no token")
 	errProviderIsAway   = errors.New("the identity provider does not answer")
-	errNoPerson         = errors.New("the token names no person: the claim sub is absent or empty")
 	errRoleClaimInvalid = errors.New("the claim with the roles is not text or a list of texts")
 )
 
@@ -98,30 +94,35 @@ func (p *providerWatch) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // Load gets the keys at the start of the service. So a session that is already open can go on if the provider then goes away.
+// After the time limit, it does not try again, and the next request loads the keys.
 // It ends only with the service, because the service stops when one of its tasks ends.
-func (t *Tokens) Load(ctx context.Context, logger *slog.Logger) error {
-	if err := assert.Present("logger", logger); err != nil {
+func (t *Tokens) Load(ctx context.Context, logger *slog.Logger, limit time.Duration) error {
+	if err := errors.Join(assert.Present("logger", logger), assert.Parameter("limit", limit > 0, "set a time above 0")); err != nil {
 		return err
 	}
-	backoff := wait.Backoff{First: time.Second, Max: 5 * time.Second}
-	for isFirst := true; ctx.Err() == nil && !t.hasKeys(ctx, logger, isFirst); isFirst = false {
-		// Both results lead to the condition of the loop.
-		_ = wait.For(ctx, backoff.Next())
-	}
-	if t.verifier.Load() != nil {
-		logger.InfoContext(ctx, "keys of the identity provider loaded")
-	}
+	t.loadWithin(ctx, logger, limit)
 	<-ctx.Done()
 	return nil
 }
 
-// hasKeys tries once to get the keys. Only the first failure is in the log.
-func (t *Tokens) hasKeys(ctx context.Context, logger *slog.Logger, isFirst bool) bool {
-	_, err := t.keys(ctx, t.atStart)
-	if err != nil && isFirst && ctx.Err() == nil {
-		logger.WarnContext(ctx, "the keys of the identity provider are absent, so each token gets 503", slog.Any("error", err))
+// loadWithin writes only the first failure and the end of the tries to the log.
+func (t *Tokens) loadWithin(ctx context.Context, logger *slog.Logger, limit time.Duration) {
+	starting, end := context.WithTimeout(ctx, limit)
+	defer end()
+	isFirst := true
+	err := wait.Until(starting, wait.Backoff{First: time.Second, Max: 5 * time.Second}, func(starting context.Context) error {
+		_, err := t.keys(starting, t.atStart)
+		if err != nil && isFirst && ctx.Err() == nil {
+			logger.WarnContext(ctx, "the keys of the identity provider are absent, so each token gets 503", slog.Any("error", err))
+		}
+		isFirst = false
+		return err
+	})
+	if err == nil {
+		logger.InfoContext(ctx, "keys of the identity provider loaded")
+	} else if ctx.Err() == nil {
+		logger.WarnContext(ctx, "no more tries at the start: the next request loads the keys of the identity provider", slog.Any("error", err))
 	}
-	return err == nil
 }
 
 // keys gives the verifier with the keys. Without one, all requests wait for the same attempt to load them.
@@ -205,6 +206,7 @@ func (t *Tokens) check(ctx context.Context, header string) (caller, error) {
 func isText(value string) bool { return assert.Text("claim", value) == nil }
 
 func (t *Tokens) read(token *oidc.IDToken) (caller, error) {
+	errNoPerson := errors.New("the token names no person: the claim sub is absent or empty")
 	// RFC 9068, section 2.2. The library does not check this claim, and the record of a change needs the person.
 	if !isText(token.Subject) {
 		return caller{}, errNoPerson
@@ -264,9 +266,9 @@ func (a *API) authenticate(next http.Handler) http.Handler {
 			a.logger.WarnContext(r.Context(), "check of a token failed", slog.Any("error", err))
 			a.writeProblem(w, r, kindUnavailable, "")
 		case errors.Is(err, errRoleClaimInvalid):
-			a.refuseRole(w, r, who, err.Error())
+			a.rejectRole(w, r, who, err.Error())
 		case err != nil:
-			a.logRefusal(r, who, err.Error())
+			a.logRejection(r, who, err.Error())
 			challenge := "Bearer"
 			if !errors.Is(err, errNoToken) {
 				challenge = `Bearer error="invalid_token"`
@@ -274,7 +276,7 @@ func (a *API) authenticate(next http.Handler) http.Handler {
 			w.Header().Set("WWW-Authenticate", challenge)
 			a.writeProblem(w, r, kindUnauthenticated, "Send a valid access token.")
 		case !who.administrator:
-			a.refuseRole(w, r, who, "role missing")
+			a.rejectRole(w, r, who, "role missing")
 		default:
 			*r = *r.WithContext(context.WithValue(platform.WithAccount(r.Context(), who.actor.Subject), callerKey{}, who))
 			next.ServeHTTP(w, r)
@@ -282,16 +284,16 @@ func (a *API) authenticate(next http.Handler) http.Handler {
 	})
 }
 
-func (a *API) refuseRole(w http.ResponseWriter, r *http.Request, who caller, reason string) {
-	a.logRefusal(r, who, reason)
+func (a *API) rejectRole(w http.ResponseWriter, r *http.Request, who caller, reason string) {
+	a.logRejection(r, who, reason)
 	a.writeProblem(w, r, kindRoleMissing, "Ask an administrator of the identity provider for this role.")
 }
 
-func (a *API) logRefusal(r *http.Request, who caller, reason string) {
+func (a *API) logRejection(r *http.Request, who caller, reason string) {
 	// The log adds the source address.
 	attributes := []slog.Attr{slog.String("reason", reason)}
 	if who.actor.Subject != "" {
 		attributes = append(attributes, slog.String("account", who.actor.Subject), slog.String("caller", who.program))
 	}
-	a.logger.LogAttrs(r.Context(), slog.LevelWarn, "requestRefused", attributes...)
+	a.logger.LogAttrs(r.Context(), slog.LevelWarn, "requestRejected", attributes...)
 }

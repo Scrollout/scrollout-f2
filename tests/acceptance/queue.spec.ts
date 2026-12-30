@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 import { expectReceived } from "./lib/clean-mail.ts";
 import { keepSettingsCopy, returnToEarlierSettings } from "./lib/fault.ts";
 import { textLines } from "./lib/logs.ts";
-import { rawMail, receivedMails, refuseRecipients, sendMail, sendMails, type Mail } from "./lib/mail.ts";
+import { rawMail, receivedMails, rejectRecipients, sendMail, sendMails, type Mail } from "./lib/mail.ts";
 import { testMessage, type TestMessage } from "./lib/messages.ts";
 import { expectAfterRetry, expireMail, flushQueue, queuedMail, queueId, waitForDelay } from "./lib/queue.ts";
 import { accepted, relayDenied } from "./lib/replies.ts";
@@ -35,7 +35,7 @@ test.afterEach(async () => {
   await startServer("next-hop-2");
   await waitForPart("mta-in");
   await expect(async () => {
-    await refuseRecipients("next-hop-2", false);
+    await rejectRecipients("next-hop-2", false);
   }).toPass({ timeout: 20_000 });
 });
 
@@ -208,8 +208,8 @@ test("mail waits if its domain leaves the settings in use, and only a bounce goe
   const all = [usual, withoutSender, toOutside, toHosted, later];
   void await Promise.all(all.map(async (mail) => await waitForDelay(mail.queueId)));
   await returnToEarlierSettings();
-  const refused = await sendMail({ from: "sender@outside.example", recipients: [`user@${domain}`] });
-  expect(refused.recipients, "the domain is not hosted now").toEqual([expect.stringMatching(relayDenied)]);
+  const rejected = await sendMail({ from: "sender@outside.example", recipients: [`user@${domain}`] });
+  expect(rejected.recipients, "the domain is not hosted now").toEqual([expect.stringMatching(relayDenied)]);
   // Postfix keeps its last lookup for 30 s.
   await sleep(31_000);
 
@@ -241,10 +241,10 @@ test("mail waits if its domain leaves the settings in use, and only a bounce goe
   await expectAfterRetry("next-hop-2", domain, 2);
 });
 
-test("a message that the next hop refuses for good goes back to its sender (FR-047)", async () => {
+test("a message that the next hop rejects for good goes back to its sender (FR-047)", async () => {
   const domain = newDomain();
   void await api.apply(domain, faulty);
-  await refuseRecipients("next-hop-2", true);
+  await rejectRecipients("next-hop-2", true);
   const sent = await sendAccepted(domain);
   await expectBounce(sent, /\b550\b/u);
   // At once: the message did not wait before.
@@ -265,7 +265,7 @@ test("a message that waited too long goes back to its sender (FR-045, FR-047)", 
 test("a message without a sender address gets no bounce, only a log line (FR-047)", async () => {
   const domain = newDomain();
   void await api.apply(domain, faulty);
-  await refuseRecipients("next-hop-2", true);
+  await rejectRecipients("next-hop-2", true);
   const sent = await sendAccepted(domain, "");
   const lines = async (): Promise<string[]> => (await textLines("mta-in")).filter((line) => line.includes(sent.queueId));
   await expect.poll(async () => (await lines()).join("\n"), { timeout: 15_000 }).toMatch(/: removed$/mu);

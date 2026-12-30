@@ -96,7 +96,7 @@ test("a wrong next hop shows problem and solution next to the field (1.4, FR-013
   const domain = newDomain();
   void await logInNewAdministrator(page);
   const help = await helpOf(page, "Next hop");
-  // "Valid values": the examples of refused next hops.
+  // "Valid values": the examples of rejected next hops.
   for (const wrong of ["", "http://mx.example", "mx.example:70000", system.mailAddress]) {
     // oxlint-disable-next-line no-await-in-loop -- one page, so one value after the other.
     await test.step(`next hop "${wrong}"`, async () => {
@@ -117,7 +117,7 @@ test("two wrong values have a message each (FR-013, FR-021, Q-126)", async ({ pa
   void await logInNewAdministrator(page);
   const helpDomain = await helpOf(page, "Domain");
   const helpNextHop = await helpOf(page, "Next hop");
-  // "Valid values": the examples of refused domains.
+  // "Valid values": the examples of rejected domains.
   // The settings API gets the domain in the path, so a slash alone is a special case.
   for (const wrong of ["user@a.example", "a..example", "/"]) {
     // oxlint-disable-next-line no-await-in-loop -- one page, so one value after the other.
@@ -133,7 +133,7 @@ test("two wrong values have a message each (FR-013, FR-021, Q-126)", async ({ pa
   }
 });
 
-test("a domain that exists in other case is refused, with a link to it (FR-013, FR-021)", async ({ page }) => {
+test("a domain that exists in other case is rejected, with a link to it (FR-013, FR-021)", async ({ page }) => {
   const domain = newDomain();
   void await api.apply(domain, valid);
   void await logInNewAdministrator(page);
@@ -259,11 +259,11 @@ test("the UI and the API give the same check, result and record (1.10, FR-017)",
   }
   const direct = new SettingsApi(await apiToken(await other.newPage(), account));
   await other.close();
-  const refused = await direct.call("PUT", `/domains/${inApi}`, {
+  const rejected = await direct.call("PUT", `/domains/${inApi}`, {
     headers: { "if-none-match": "*" },
     body: { ...valid, nextHop: wrong },
   });
-  expect(refused.status).toBe(422);
+  expect(rejected.status).toBe(422);
   void await direct.apply(inApi, valid);
 
   const [uiRecord] = await api.changes(inUi);
@@ -325,7 +325,7 @@ test("the record of a change says who, what and when (1.11, FR-020, FR-026, Q-13
   }
 });
 
-test("each wrong value is refused with its field and reason (FR-017, FR-021, FR-024)", async () => {
+test("each wrong value is rejected with its field and reason (FR-017, FR-021, FR-024)", async () => {
   // "Valid values" and `ValueFault` in the contract. Without a code: the contract does not say which one fits.
   const cases: { domain?: string; values?: Record<string, unknown>; field: string; code?: string }[] = [
     { domain: "user@a.example", field: "domain", code: "not-a-domain-name" },

@@ -1,0 +1,52 @@
+# Known vulnerabilities that this repository cannot correct: the fix needs a new release of another project.
+# "make image-check" leaves them out, and fails at each other one with the severity high or critical and a corrected version.
+# An entry counts only for this version of the package. Remove it after the update.
+ignore:
+  # cert-manager-approver-policy, cert-manager-csi-driver: the newest release of the platform chart has this version (2026-12-30).
+  - { vulnerability: GO-2026-7051, package: { name: "golang.org/x/net", version: "v0.60.0" } }
+  # cert-manager-approver-policy, cert-manager-csi-driver, install-cni, pilot: the newest release of the platform chart has this version (2026-12-30).
+  - { vulnerability: GO-2026-7037, package: { name: "stdlib", version: "go1.27.3" } }
+  - { vulnerability: GO-2026-7038, package: { name: "stdlib", version: "go1.27.3" } }
+  - { vulnerability: GO-2026-7051, package: { name: "stdlib", version: "go1.27.3" } }
+  - { vulnerability: GO-2026-7052, package: { name: "stdlib", version: "go1.27.3" } }
+  # cert-manager-csi-driver: the newest release of the platform chart has this version (2026-12-30).
+  - { vulnerability: CVE-2025-26519, package: { name: "musl", version: "1.2.5-r24" } }
+  # csi-node-driver-registrar, livenessprobe: the newest release of the platform chart has this version (2026-12-30).
+  - { vulnerability: GO-2026-6603, package: { name: "golang.org/x/net", version: "v0.58.0" } }
+  - { vulnerability: GO-2026-6611, package: { name: "golang.org/x/net", version: "v0.58.0" } }
+  - { vulnerability: GO-2026-6612, package: { name: "golang.org/x/net", version: "v0.58.0" } }
+  - { vulnerability: GO-2026-6617, package: { name: "golang.org/x/net", version: "v0.58.0" } }
+  - { vulnerability: GO-2026-7051, package: { name: "golang.org/x/net", version: "v0.58.0" } }
+  - { vulnerability: GO-2026-6603, package: { name: "stdlib", version: "go1.26.6" } }
+  - { vulnerability: GO-2026-6605, package: { name: "stdlib", version: "go1.26.6" } }
+  - { vulnerability: GO-2026-6607, package: { name: "stdlib", version: "go1.26.6" } }
+  - { vulnerability: GO-2026-6608, package: { name: "stdlib", version: "go1.26.6" } }
+  - { vulnerability: GO-2026-6610, package: { name: "stdlib", version: "go1.26.6" } }
+  - { vulnerability: GO-2026-6611, package: { name: "stdlib", version: "go1.26.6" } }
+  - { vulnerability: GO-2026-6612, package: { name: "stdlib", version: "go1.26.6" } }
+  - { vulnerability: GO-2026-6613, package: { name: "stdlib", version: "go1.26.6" } }
+  - { vulnerability: GO-2026-6617, package: { name: "stdlib", version: "go1.26.6" } }
+  - { vulnerability: GO-2026-7037, package: { name: "stdlib", version: "go1.26.6" } }
+  - { vulnerability: GO-2026-7051, package: { name: "stdlib", version: "go1.26.6" } }
+  - { vulnerability: GO-2026-7052, package: { name: "stdlib", version: "go1.26.6" } }
+  # envoy: the newest release of Envoy has this version (2026-12-30).
+  - { vulnerability: CVE-2026-136270, package: { name: "libc6", version: "2.41-12+deb13u4" } }
+  - { vulnerability: CVE-2026-19499, package: { name: "libc6", version: "2.41-12+deb13u4" } }
+  - { vulnerability: CVE-2026-5435, package: { name: "libc6", version: "2.41-12+deb13u4" } }
+  - { vulnerability: CVE-2026-84243, package: { name: "libc6", version: "2.41-12+deb13u4" } }
+  # install-cni: the newest release of the platform chart has this version (2026-12-30).
+  - { vulnerability: CVE-2026-146837, package: { name: "glibc-2.44", version: "2.44-r35" } }
+  - { vulnerability: CVE-2026-146837, package: { name: "glibc-2.44-locale-posix", version: "2.44-r35" } }
+  - { vulnerability: CVE-2026-146837, package: { name: "ld-linux-2.44", version: "2.44-r35" } }
+  # mta-in: Debian testing does not have the corrected package yet (2026-12-30).
+  - { vulnerability: CVE-2026-146837, package: { name: "libc-bin", version: "2.44-6" } }
+  - { vulnerability: CVE-2026-146837, package: { name: "libc-gconv-modules-extra", version: "2.44-6" } }
+  - { vulnerability: CVE-2026-146837, package: { name: "libc6", version: "2.44-6" } }
+  - { vulnerability: CVE-2026-137326, package: { name: "libicu78", version: "78.3-2" } }
+  - { vulnerability: CVE-2026-148636, package: { name: "perl-base", version: "5.44.0-3" } }
+  - { vulnerability: CVE-2026-151128, package: { name: "perl-base", version: "5.44.0-3" } }
+  - { vulnerability: CVE-2026-151129, package: { name: "perl-base", version: "5.44.0-3" } }
+  - { vulnerability: CVE-2026-82560, package: { name: "perl-base", version: "5.44.0-3" } }
+  # ztunnel: the newest release of the platform chart has this version (2026-12-30).
+  - { vulnerability: CVE-2026-150246, package: { name: "login", version: "1:4.13+dfsg1-4ubuntu3.2" } }
+  - { vulnerability: CVE-2026-150246, package: { name: "passwd", version: "1:4.13+dfsg1-4ubuntu3.2" } }

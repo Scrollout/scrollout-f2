@@ -100,6 +100,9 @@ func (f *Folder) writeRevision(number Number, content []byte) error {
 
 // removeRevision returns without an error only if the file is gone, also after a power failure.
 func (f *Folder) removeRevision(number Number) error {
+	if err := assert.Parameter("number", number > 0, "use the number of a revision"); err != nil {
+		return err
+	}
 	if err := f.do("remove", func() error { return f.root.Remove(revisionFile(number)) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}

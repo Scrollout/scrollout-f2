@@ -16,19 +16,18 @@ import (
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 )
 
-var (
+// TimeRemover gives a function that removes the time from the start of a line. It keeps each other line as it is.
+func TimeRemover() func(line []byte) []byte {
 	// The header of the Kubernetes library klog, e.g. "I1228 12:51:13.666198       1 api.go:106] ". Its first letter is the severity.
-	klogTime = regexp.MustCompile(`^([IWEF])\d{4} \d{2}:\d{2}:\d{2}\.\d{6} +`)
+	klogTime := regexp.MustCompile(`^([IWEF])\d{4} \d{2}:\d{2}:\d{2}\.\d{6} +`)
 	// The header of the package log of Go, e.g. "2026/12/28 12:09:32 ".
-	goTime = regexp.MustCompile(`^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)? `)
-)
-
-// WithoutTime removes the time from the start of a line. It keeps each other line as it is.
-func WithoutTime(line []byte) []byte {
-	if klogTime.Match(line) {
-		return klogTime.ReplaceAll(line, []byte("$1 "))
+	goTime := regexp.MustCompile(`^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)? `)
+	return func(line []byte) []byte {
+		if klogTime.Match(line) {
+			return klogTime.ReplaceAll(line, []byte("$1 "))
+		}
+		return goTime.ReplaceAll(line, nil)
 	}
-	return goTime.ReplaceAll(line, nil)
 }
 
 // Run starts a program, passes on each signal, and returns its exit code after the end of its log.
@@ -100,11 +99,12 @@ func passOn(signals <-chan os.Signal, process *os.Process, ended <-chan struct{}
 // After a failed write, it reads on: otherwise, the program would wait for ever.
 func copyLines(to io.Writer, from io.Reader) error {
 	var failed error
+	withoutTime := TimeRemover()
 	lines := bufio.NewReaderSize(from, 64*1024)
 	for start := true; ; {
 		part, err := lines.ReadSlice('\n')
 		if start {
-			part = WithoutTime(part)
+			part = withoutTime(part)
 		}
 		if failed == nil {
 			_, failed = to.Write(part)

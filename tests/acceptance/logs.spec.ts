@@ -1,3 +1,4 @@
+// oxlint-disable import/max-dependencies -- a story test uses most of the test library.
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import { accountId, createAccount, logInToProvider } from "./lib/accounts.ts";
@@ -20,6 +21,7 @@ import { receivedMails, reloadMailServer, sendMail, sendMails } from "./lib/mail
 import { testMessage } from "./lib/messages.ts";
 import { installedSecrets, usedSecrets } from "./lib/secrets.ts";
 import { administratorApi } from "./lib/settings-api.ts";
+import { kubectl } from "./lib/system.ts";
 
 const settings = { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 } as const;
 
@@ -82,11 +84,19 @@ test("each part has its log lines (SC-010)", async ({ page }) => {
   });
 });
 
-/** RFC 3339 with `T` and `Z`. Kubernetes writes such a time before each line. */
-const correctTime = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/gu;
-
-/** The time of Postfix, e.g. `Dec 28 12:57:57`. */
-const postfixTime = /[A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2}/u;
+test("each error of the database names the user and the client", async () => {
+  const mark = `refused_${randomUUID().replaceAll("-", "_")}`;
+  const ask = async (options: readonly string[]): Promise<string> =>
+    await kubectl(["exec", "postgresql-0", "--container", "postgresql", "--", "psql", ...options, "--command", mark]);
+  // On its own socket, the database refuses the text. Through the network, it refuses the login to an unknown database.
+  await expect(ask(["--username", "postgres"])).rejects.toThrow(mark);
+  await expect(ask([`host=127.0.0.1 user=config-read dbname=${mark} sslmode=require`])).rejects.toThrow("FATAL");
+  await untilLogs((logs) => {
+    const lines = linesOf(logs, "postgresql").filter((line) => /(?:ERROR|FATAL): /u.test(line) && line.includes(mark));
+    const starts = lines.map((line) => /^\[\d+\] (?<start>.*?) (?:ERROR|FATAL): /u.exec(line)?.groups?.["start"]);
+    expect(starts).toEqual(["user=postgres client=[local]", expect.stringMatching(/^user=config-read client=127\.0\.0\.1\(\d+\)$/u)]);
+  });
+});
 
 /**
  * Two programs of Postfix write statistics with a time: `anvil` counts clients, and `scache` keeps open connections to a next hop.
@@ -109,6 +119,10 @@ async function writeStatistics(): Promise<void> {
 }
 
 test("no log line has its time in another format than RFC 3339 (FR-009)", async ({ page }) => {
+  /** RFC 3339 with `T` and `Z`. Kubernetes writes such a time before each line. */
+  const correctTime = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/gu;
+  /** The time of Postfix, e.g. `Dec 28 12:57:57`. */
+  const postfixTime = /[A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2}/u;
   void await useEachPart(page);
   await writeStatistics();
   await causeWrongHandshake();
@@ -132,10 +146,9 @@ test("no log line has its time in another format than RFC 3339 (FR-009)", async 
   }
 });
 
-/** Kubernetes ends a log entry at LF. A terminal also goes back to the start of the line at CR. */
-const lineBreaks = ["\n", "\r", "\r\n"];
-
 test("a line break in a domain, a path or a sender address starts no new log entry (FR-009, SC-010)", async ({ request }) => {
+  /** Kubernetes ends a log entry at LF. A terminal also goes back to the start of the line at CR. */
+  const lineBreaks = ["\n", "\r", "\r\n"];
   const mark = `forged-${randomUUID()}`;
   const api = await administratorApi();
   const trace = newTrace();
@@ -177,16 +190,6 @@ test("a line break in a domain, a path or a sender address starts no new log ent
   });
 });
 
-/** Secrets of any person, also of those that no test knows. */
-const secretPatterns = [
-  // A JSON Web Token.
-  String.raw`eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`,
-  String.raw`Bearer [A-Za-z0-9._~+/-]{16,}`,
-  String.raw`__Host-(session|login)=.`,
-  String.raw`[?&](code|state|access_token|refresh_token|id_token_hint|code_verifier|client_secret)=[^&[:space:]"]{6,}`,
-  String.raw`PRIVATE KEY-----`,
-];
-
 /** A one-time code has only 6 digits. So the search covers only the lines of this login, in the parts that see the code. */
 async function logInWithCode(page: Page): Promise<{ readonly code: RegExp; readonly start: string }> {
   const start = new Date().toISOString();
@@ -197,6 +200,15 @@ async function logInWithCode(page: Page): Promise<{ readonly code: RegExp; reado
 }
 
 test("no password, token, cookie or login code is in any log (FR-009, SC-010)", async ({ page }) => {
+  /** Secrets of any person, also of those that no test knows. */
+  const secretPatterns = [
+    // A JSON Web Token.
+    String.raw`eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`,
+    String.raw`Bearer [A-Za-z0-9._~+/-]{16,}`,
+    String.raw`__Host-(session|login)=.`,
+    String.raw`[?&](code|state|access_token|refresh_token|id_token_hint|code_verifier|client_secret)=[^&[:space:]"]{6,}`,
+    String.raw`PRIVATE KEY-----`,
+  ];
   const trace = newTrace();
   const { code, start } = await logInWithCode(page);
   // Only the log counts: the check below finds this request there.

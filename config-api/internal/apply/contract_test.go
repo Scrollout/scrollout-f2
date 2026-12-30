@@ -27,7 +27,7 @@ func loadContract(t *testing.T) routers.Router {
 	return router
 }
 
-// contractServer is a mail server that knows only the contract. It refuses each other call, and its answer must meet the contract too.
+// contractServer is a mail server that knows only the contract. It rejects each other call, and its answer must meet the contract too.
 func contractServer(t *testing.T, trace platform.Trace, answer string) string {
 	t.Helper()
 	router := loadContract(t)

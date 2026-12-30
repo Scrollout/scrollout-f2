@@ -23,7 +23,7 @@ func Parse(number int) (Level, bool) {
 	}
 }
 
-// RejectLimit is the score from which a message is refused.
+// RejectLimit is the score from which a message is rejected.
 func (l Level) RejectLimit() Score {
 	assert.Require(assert.Parameter("level", l != Level{}, "use a level that Parse gives"))
 	return l.limit

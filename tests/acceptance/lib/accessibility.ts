@@ -1,9 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 
-/** Rules of axe for WCAG 2.1 Level A and AA (FR-016). */
-const rules = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
-
 /** Light and dark mode, each on a usual screen and at a width of 320 pixels. */
 const looks = [
   { colorScheme: "light", width: 1280 },
@@ -22,6 +19,8 @@ async function show(page: Page, { colorScheme, width }: Look): Promise<void> {
 }
 
 async function scan(page: Page): Promise<string[]> {
+  /** Rules of axe for WCAG 2.1 Level A and AA (FR-016). */
+  const rules = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
   const { violations } = await new AxeBuilder({ page }).withTags(rules).analyze();
   return violations.flatMap(({ id, nodes }) => nodes.map((node) => `${id} at ${node.target.join(" ")}`));
 }

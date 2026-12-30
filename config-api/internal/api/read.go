@@ -99,6 +99,8 @@ func toChangeBody(change store.Change) changeBody {
 func quoteTag(revision domain.RevisionNumber) string { return `"` + revision.String() + `"` }
 
 func (a *API) getCurrentUser(w http.ResponseWriter, r *http.Request) {
+	// roleName is the name of the role in F2. A provider can use another value.
+	const roleName = "Administrator"
 	a.writeOK(w, r, userBody{Name: callerOf(r).actor.Name, Roles: []string{roleName}})
 }
 

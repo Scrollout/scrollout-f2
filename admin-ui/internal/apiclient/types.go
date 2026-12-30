@@ -2,6 +2,7 @@ package apiclient
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 )
 
@@ -22,10 +23,23 @@ const (
 	Failed  Result = "failed"
 )
 
+// Revision is the number of a change. The API gives only positive ones.
+type Revision int64
+
+func (r Revision) String() string { return strconv.FormatInt(int64(r), 10) }
+
+// NextHop is the text that a person entered, or the form that the API stores. Only the API checks it.
+type NextHop string
+
+// SpamLevel is one of the levels that the API offers. Only the API checks it.
+type SpamLevel int
+
+func (s SpamLevel) String() string { return strconv.Itoa(int(s)) }
+
 // DomainValues are the settings of one domain.
 type DomainValues struct {
-	NextHop   string `json:"nextHop"`
-	SpamLevel int    `json:"spamLevel"`
+	NextHop   NextHop   `json:"nextHop"`
+	SpamLevel SpamLevel `json:"spamLevel"`
 }
 
 // Domain has the values in use.
@@ -38,8 +52,8 @@ type Domain struct {
 
 // LastChange is the newest change of a domain, also if it failed.
 type LastChange struct {
-	Revision int64  `json:"revision"`
-	Result   Result `json:"result"`
+	Revision Revision `json:"revision"`
+	Result   Result   `json:"result"`
 }
 
 // DomainListItem is one row of the list.
@@ -57,7 +71,7 @@ type Actor struct {
 
 // Change is the record of one change. The admin UI needs only these fields.
 type Change struct {
-	Revision  int64        `json:"revision"`
+	Revision  Revision     `json:"revision"`
 	ChangedAt time.Time    `json:"changedAt"`
 	Actor     Actor        `json:"actor"`
 	Domain    string       `json:"domain"`
@@ -65,19 +79,25 @@ type Change struct {
 	Result    Result       `json:"result"`
 }
 
-// Types of a Problem that a page shows in its own way.
+// ProblemType names a kind of error. A later version of the API can add types, so it stays text.
+type ProblemType string
+
+// problemPage describes each type.
+const problemPage = "https://github.com/Scrollout/scrollout-f2-gateway/blob/main/docs/problems.md#"
+
+// The types that a page shows in its own way.
 const (
-	TypeUnauthenticated = "/problems/unauthenticated"
-	TypeRoleMissing     = "/problems/role-missing"
-	TypeNotFound        = "/problems/not-found"
-	TypeInvalidValues   = "/problems/invalid-values"
-	TypeDomainChanged   = "/problems/domain-changed"
-	TypeDomainExists    = "/problems/domain-exists"
+	TypeUnauthenticated ProblemType = problemPage + "unauthenticated"
+	TypeRoleMissing     ProblemType = problemPage + "role-missing"
+	TypeNotFound        ProblemType = problemPage + "not-found"
+	TypeInvalidValues   ProblemType = problemPage + "invalid-values"
+	TypeDomainChanged   ProblemType = problemPage + "domain-changed"
+	TypeDomainExists    ProblemType = problemPage + "domain-exists"
 )
 
 // Problem is an error answer of the API (RFC 9457).
 type Problem struct {
-	Type   string       `json:"type"`
+	Type   ProblemType  `json:"type"`
 	Status int          `json:"status"`
 	Errors []ValueError `json:"errors"`
 }

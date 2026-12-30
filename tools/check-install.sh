@@ -22,7 +22,9 @@ case "${0##*/} $*" in
   "jq --raw-output .hosts."*) echo "${2#.hosts.}.example" ;;
   "kubectl --namespace f2 exec --stdin deploy/keycloak "*)
     case "${FAKE_ACCOUNT}" in
-      exists) echo '{ "realm" : "master" }' ;;
+      exists) cat >>"${FAKE_CALLS}" ;;
+      # The first connection to the database is closed.
+      restarted) if [[ $(grep -c "exec --stdin deploy/keycloak " "${FAKE_CALLS}") == 1 ]]; then echo "[unknown_error]" >&2; exit 1; fi ;;
       absent) echo "Invalid user credentials [invalid_grant]" >&2; exit 1 ;;
       *) echo "Connection refused" >&2; exit 1 ;;
     esac ;;
@@ -37,7 +39,7 @@ case "${0##*/} $*" in
 esac
 FAKE
 chmod +x "${work}/bin/helm"
-for name in kubectl jq yq sha256sum; do ln -s helm "${work}/bin/${name}"; done
+for name in kubectl jq yq sha256sum sleep; do ln -s helm "${work}/bin/${name}"; done
 
 failed=0
 fail() { echo "$1: $2" >&2; failed=1; }
@@ -68,6 +70,9 @@ check_with_account() {
   install exists
   ends "with the account" complete
   has "with the account" "${always[@]}" "${account[@]}"
+  # WCAG 2.2.1: Keycloak has no other place for the limits of its first realm.
+  grep -qE "kcadm.sh update realms/master .*accessCodeLifespanLogin=86400 .*accessCodeLifespanUserAction=86400" "${work}/calls" ||
+    fail "with the account" "the login pages of the realm master keep their short time limits"
 }
 
 check_without_account() {
@@ -78,12 +83,38 @@ check_without_account() {
   lacks "without the account" "temporary account" "keycloak-temporary-account"
 }
 
+# After a restart of the database, the first request of Keycloak can fail.
+check_restarted_database() {
+  echo "== install: Keycloak answers only at the second try"
+  install restarted
+  ends "second try" complete
+  has "second try" "${always[@]}" "${account[@]}"
+}
+
 # A silent end would hide that the account still exists.
 check_no_answer() {
+  local tries
   echo "== install: no answer of Keycloak"
   install broken
   ends "no answer" failed
   has "no answer" "Connection refused"
+  tries=$(grep -c "exec --stdin deploy/keycloak " "${work}/calls")
+  [[ ${tries} == 3 ]] || fail "no answer" "the installation does not try 3 times"
+}
+
+# The first wait is 2 to 4 s, and the second one 4 to 8 s. With a fixed wait, all callers would come back at the same moment.
+check_waits() {
+  local round calls waits=() different
+  echo "== install: the waits between the tries are random and grow"
+  for round in 1 2 3; do
+    install broken
+    calls=$(sed -n 's/^sleep //p' "${work}/calls")
+    [[ ${calls//$'\n'/ } =~ ^([23]\.[0-9]{3}|4\.000)\ ([4-7]\.[0-9]{3}|8\.000)$ ]] ||
+      fail "waits" "round ${round} does not have two growing waits: ${calls}"
+    waits+=("${BASH_REMATCH[1]:-}")
+  done
+  different=$(printf '%s\n' "${waits[@]}" | sort -u | wc -l)
+  ((different > 1)) || fail "waits" "each wait is the same: ${waits[*]}"
 }
 
 # Without the values, nobody knows if Keycloak is there. A normal end would hide the warning.
@@ -129,7 +160,9 @@ check_images() {
 
 check_with_account
 check_without_account
+check_restarted_database
 check_no_answer
+check_waits
 check_no_values
 check_proxies
 check_images

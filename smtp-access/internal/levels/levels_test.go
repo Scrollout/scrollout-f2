@@ -29,7 +29,7 @@ func TestAHigherLevelLetsMoreMailPass(t *testing.T) {
 	}
 }
 
-// Its limit would be 0, so the filter would refuse all mail.
+// Its limit would be 0, so the filter would reject all mail.
 func TestAnEmptyLevelHasNoLimit(t *testing.T) {
 	t.Parallel()
 	expect.RefuseAll(t, []expect.WrongCall{

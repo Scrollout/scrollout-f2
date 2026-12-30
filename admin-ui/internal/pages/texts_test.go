@@ -13,12 +13,11 @@ import (
 	adminui "github.com/Scrollout/scrollout-f2-gateway/admin-ui"
 )
 
-// A template uses a text as {{t "key"}}, and Go code as textKey("key").
-var usedKey = regexp.MustCompile(`(?:\bt |textKey\()"([^"]+)"`)
-
 func usedKeys(t *testing.T) map[string]string {
 	t.Helper()
 	used := map[string]string{}
+	// A template uses a text as {{t "key"}}, and Go code as textKey("key").
+	usedKey := regexp.MustCompile(`(?:\bt |textKey\()"([^"]+)"`)
 	note := func(name string, content []byte, err error) {
 		if err != nil {
 			t.Fatal(err)

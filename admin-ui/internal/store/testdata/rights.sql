@@ -1,6 +1,7 @@
 -- Each attempt runs alone after state.sql, as `admin-ui`.
 -- A number is the error code that PostgreSQL must give (42501: no right, or a row rule).
 -- `1 / (…)::int` checks a number of rows: a wrong one divides by zero (22012).
+-- "SELECT *" needs the right for each column, and nothing reads the columns.
 
 -- attempt: allowed | reads its own session with all columns
 SELECT set_config('f2.key', repeat('01', 32), true);
@@ -147,4 +148,4 @@ ALTER TABLE session DISABLE ROW LEVEL SECURITY;
 CREATE TABLE other (id int);
 
 -- attempt: 42501 | reads the list of migrations
-SELECT * FROM goose_db_version;
+SELECT * FROM goose_db_version; -- noqa: AM04

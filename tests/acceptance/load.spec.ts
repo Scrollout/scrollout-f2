@@ -6,11 +6,6 @@ import { testMessage } from "./lib/messages.ts";
 import { accepted } from "./lib/replies.ts";
 import { administratorApi } from "./lib/settings-api.ts";
 
-/** plan.md, "Performance Goals": 95 % of the answers within 50 ms. */
-const threshold = 50;
-/** Postfix allows 50 connections for each client. */
-const messagesOfClient = 50;
-
 /** The time that 95 % of the answers do not exceed, in milliseconds. */
 function percentile95(times: readonly number[]): number {
   const sorted = times.toSorted((a, b) => a - b);
@@ -18,6 +13,10 @@ function percentile95(times: readonly number[]): number {
 }
 
 test("100 messages in parallel are delivered, and smtp-access answers in time (FR-033, FR-040)", async () => {
+  /** plan.md, "Performance Goals": 95 % of the answers within 50 ms. */
+  const threshold = 50;
+  /** Postfix allows 50 connections for each client. */
+  const messagesOfClient = 50;
   test.setTimeout(120_000);
   const domain = `load-${randomUUID().slice(0, 8)}.example`;
   void await (await administratorApi()).apply(domain, { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 });

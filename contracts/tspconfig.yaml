@@ -6,3 +6,9 @@ options:
     openapi-versions: [3.0.0]
     new-line: lf
 output-dir: "{project-root}"
+linter:
+  # Each rule of the compiler and of the library is on, also a new one of a later version.
+  # The libraries openapi and openapi3 have no rules.
+  extends:
+    - "@typespec/compiler/all"
+    - "@typespec/http/all"

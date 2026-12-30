@@ -66,9 +66,9 @@ spec:
               seen=$(sha256sum /certificates/tls.crt)
               while sleep 10 & wait $!; do
                 now=$(sha256sum /certificates/tls.crt)
-                if [[ "$now" != "$seen" ]] && pkill -HUP -o -x postgres; then
+                if [[ "${now}" != "${seen}" ]] && pkill -HUP -o -x postgres; then
                   echo "The certificate changed. PostgreSQL reads it again."
-                  seen=$now
+                  seen=${now}
                 fi
               done
           securityContext: {{- include "f2.containerSecurity" . | nindent 12 }}
@@ -82,16 +82,19 @@ spec:
             - bash
             - -euc
             - |
-              export POSTGRES_PASSWORD="$(head -c 32 /dev/urandom | base64)"
+              set -o pipefail
+              POSTGRES_PASSWORD=$(head -c 32 /dev/urandom | base64)
+              export POSTGRES_PASSWORD
               exec docker-entrypoint.sh "$@"
             - start
           args:
             - postgres
             - -c
             - hba_file=/files/pg_hba.conf
+            # The user and the client of each connection. A process of the server itself has neither.
             # No own time in a line: Kubernetes writes one before each line, in the format of RFC 3339.
             - -c
-            - "log_line_prefix=[%p] "
+            - "log_line_prefix=[%p] %quser=%u client=%r "
             - -c
             - ssl=on
             - -c

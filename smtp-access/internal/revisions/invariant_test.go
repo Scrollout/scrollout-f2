@@ -34,5 +34,6 @@ func TestARevisionWithoutANumberOrAContentGetsNoFile(t *testing.T) {
 	expect.RefuseAll(t, []expect.WrongCall{
 		{Function: "writeRevision", Parameter: "number", Call: func() error { return (&Folder{}).writeRevision(0, []byte("a")) }},
 		{Function: "writeRevision", Parameter: "content", Call: func() error { return (&Folder{}).writeRevision(1, nil) }},
+		{Function: "removeRevision", Parameter: "number", Call: func() error { return (&Folder{}).removeRevision(0) }},
 	})
 }

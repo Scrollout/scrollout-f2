@@ -198,9 +198,9 @@ spec:
 {{- end }}
 {{- end }}
 
-{{/* `instance` finds the entry in the log of the proxy. */}}
+{{/* `type` is the address in contracts/common.tsp. `instance` finds the entry in the log of the proxy. */}}
 {{- define "f2.problem" -}}
-{"type":"/problems/{{ .type }}","title":"{{ .title }}","status":{{ .status }},"instance":"urn:uuid:%{{ .id | default "REQ(X-REQUEST-ID)" }}%"}
+{"type":"https://github.com/Scrollout/scrollout-f2-gateway/blob/main/docs/problems.md#{{ .type }}","title":"{{ .title }}","status":{{ .status }},"instance":"urn:uuid:%{{ .id | default "REQ(X-REQUEST-ID)" }}%"}
 {{- end }}
 
 {{/*

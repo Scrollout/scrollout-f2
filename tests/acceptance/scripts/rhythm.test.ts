@@ -5,9 +5,6 @@ import { type Browser, chromium, type Page } from "@playwright/test";
 
 // These tests run the scripts of the admin UI in a real browser, with made-up answers and without real waits.
 
-const origin = "https://admin.example";
-const address = `${origin}/domains/a.example/changes/1`;
-
 /** An answer to one question of a script. */
 interface Answer {
   readonly status: number;
@@ -53,6 +50,7 @@ function replaceTime(age: number): void {
 
 /** Opens a page with this script. It gets these answers, one after the other. After the last one, no answer comes. */
 async function open(script: string, content: string, answers: readonly Answer[], age = 0): Promise<Page> {
+  const address = "https://admin.example/domains/a.example/changes/1";
   const page = await browser.newPage();
   const left = [...answers];
   void await page.addInitScript(replaceTime, age);

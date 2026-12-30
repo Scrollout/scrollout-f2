@@ -9,7 +9,7 @@ CREATE ROLE "config-worker" LOGIN;
 CREATE ROLE "config-migrate" LOGIN;
 CREATE ROLE "admin-ui" LOGIN;
 CREATE ROLE "admin-ui-migrate" LOGIN;
-CREATE ROLE "keycloak" LOGIN;
+CREATE ROLE keycloak LOGIN;
 
 -- Each new database is a copy of template1, so its schema is closed from the start.
 \connect template1
@@ -18,7 +18,7 @@ REVOKE ALL ON SCHEMA public FROM PUBLIC;
 
 CREATE DATABASE settings OWNER "config-migrate";
 CREATE DATABASE admin_ui OWNER "admin-ui-migrate";
-CREATE DATABASE keycloak OWNER "keycloak";
+CREATE DATABASE keycloak OWNER keycloak;
 
 -- By default, each role can connect to each database. PostgreSQL does not copy this right from template1.
 REVOKE ALL ON DATABASE postgres, template1, settings, admin_ui, keycloak FROM PUBLIC;

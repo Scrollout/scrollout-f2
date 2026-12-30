@@ -17,8 +17,6 @@ async function route(action: "add" | "del", network: string): Promise<void> {
   void await runIn(client, ["busybox", "ip", "route", action, network, "via", system.mailAddress]);
 }
 
-const adminHosts = [system.adminHost, system.apiHost, system.loginHost];
-
 test.describe("mail network", () => {
   test.describe.configure({ mode: "serial", timeout: 120_000 });
 
@@ -230,6 +228,7 @@ test.describe("port 25", () => {
 });
 
 test.describe("admin network", () => {
+  const adminHosts = [system.adminHost, system.apiHost, system.loginHost];
   for (const host of adminHosts) {
     test(`${host} has a certificate for its name and uses TLS 1.3 (FR-019)`, async () => {
       const result = await handshake(host);

@@ -38,6 +38,7 @@ Each other check also runs alone, e.g. `make check-chart`.
 | Directory | Content |
 |---|---|
 | `contracts/` | HTTP contracts: TypeSpec sources and the OpenAPI files made from them |
+| `docs/` | [Problems](docs/problems.md): each type of error of the APIs |
 | `config-api/` | Settings API and the worker that applies changes |
 | `smtp-access/` | Answers the mail server and the filter with the settings in use |
 | `admin-ui/` | Web pages for the administrator |

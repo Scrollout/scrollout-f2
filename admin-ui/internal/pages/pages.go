@@ -74,18 +74,23 @@ func New(parts Parts) (*Pages, error) {
 	mux.HandleFunc("GET /domains/{domain}/changes/{revision}", p.open(session.Use, p.changePage))
 	mux.HandleFunc("GET /domains/{domain}/changes/{revision}/result", p.open(session.Watch, p.result))
 	mux.HandleFunc("GET /domains/{domain}/changes/{revision}/form", p.open(session.Watch, p.changedForm))
-	mux.HandleFunc("GET /session", p.sessionTime)
-	mux.HandleFunc("POST /session", p.extendSession)
+	mux.HandleFunc("GET "+sessionPath, p.sessionTime)
+	mux.HandleFunc("POST "+sessionPath, p.extendSession)
+	mux.HandleFunc(sessionPath, p.rejectMethod)
 	for _, name := range []string{"tokens.css", "app.css", "result.js", "session.js", "wait.js"} {
 		mux.HandleFunc("GET /static/"+name, staticFile)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		p.showMessage(w, r, http.StatusNotFound, p.accountOf(r).Name, textKey("notFound.title"), textKey("notFound.text"))
 	})
-	refuse := func(w http.ResponseWriter, r *http.Request, account store.Account) {
+	reject := func(w http.ResponseWriter, r *http.Request, account store.Account) {
+		if r.URL.Path == sessionPath {
+			p.sendProblem(w, r, http.StatusForbidden, textKey("wrongOrigin.text"))
+			return
+		}
 		p.showMessage(w, r, http.StatusForbidden, account.Name, textKey("wrongOrigin.title"), textKey("wrongOrigin.text"))
 	}
-	p.handler = protect(parts.Logger, p.accountOf, refuse, mux)
+	p.handler = protect(parts.Logger, p.accountOf, reject, mux)
 	return p, nil
 }
 
@@ -97,7 +102,11 @@ func (p *Pages) ServeHTTP(w http.ResponseWriter, r *http.Request) { p.handler.Se
 func (p *Pages) Fault(w http.ResponseWriter, r *http.Request) {
 	// It can be the length of the answer that failed.
 	w.Header().Del("Content-Length")
-	p.send(w, r, http.StatusInternalServerError, p.faultPage)
+	if r.URL.Path == sessionPath {
+		p.sendProblem(w, r, http.StatusInternalServerError, textKey("unexpected.text"))
+		return
+	}
+	p.send(w, r, http.StatusInternalServerError, htmlPage, p.faultPage)
 }
 
 // staticFile sends a file of the program. A new version of the program can change it, so the browser asks each time.
@@ -106,16 +115,15 @@ func staticFile(w http.ResponseWriter, r *http.Request) {
 	http.ServeFileFS(w, r, adminui.Files, "static/"+path.Base(r.URL.Path))
 }
 
-// loginReasons are the texts for each reason in the address of the login page. It ignores any other text there.
-var loginReasons = map[login.Reason]textKey{
-	login.ReasonFailed:       textKey("login.failed"),
-	login.ReasonProviderAway: textKey("login.providerAway"),
-	login.ReasonUnavailable:  textKey("login.unavailable"),
-	login.ReasonEnded:        textKey("login.sessionEnded"),
-	login.ReasonOnlyHere:     textKey("login.onlyHere"),
-}
-
 func (p *Pages) loginPage(w http.ResponseWriter, r *http.Request) {
+	// loginReasons are the texts for each reason in the address of the login page. It ignores any other text there.
+	loginReasons := map[login.Reason]textKey{
+		login.ReasonFailed:       textKey("login.failed"),
+		login.ReasonProviderAway: textKey("login.providerAway"),
+		login.ReasonUnavailable:  textKey("login.unavailable"),
+		login.ReasonEnded:        textKey("login.sessionEnded"),
+		login.ReasonOnlyHere:     textKey("login.onlyHere"),
+	}
 	reason := loginReasons[login.Reason(r.URL.Query().Get("reason"))]
 	p.show(w, r, http.StatusOK, "login", view{
 		Title: textKey("login.title"), Account: p.accountOf(r).Name, Body: struct{ Reason textKey }{reason},
@@ -190,18 +198,18 @@ func (p *Pages) accountOf(r *http.Request) store.Account {
 	return account
 }
 
-// toLogin refuses the request. The script of a page gets plain text and no page, because it would show a page as the result.
+// toLogin rejects the request. The script of a page gets no page, because it would show a page as the result.
 func (p *Pages) toLogin(v visit, reason, address string) {
-	p.logRefusal(v, reason)
+	p.logRejection(v, reason)
 	if v.purpose == session.Watch {
-		http.Error(v.w, p.texts[textKey("login.sessionEnded")], http.StatusForbidden)
+		p.sendProblem(v.w, v.r, http.StatusForbidden, textKey("login.sessionEnded"))
 		return
 	}
 	redirect(v.w, v.r, address)
 }
 
-func (p *Pages) logRefusal(v visit, reason string) {
-	events.LogEvent(v.r, p.logger, slog.LevelWarn, events.EventRequestRefused,
+func (p *Pages) logRejection(v visit, reason string) {
+	events.LogEvent(v.r, p.logger, slog.LevelWarn, events.EventRequestRejected,
 		slog.String("reason", reason), slog.String("account", v.account.Subject))
 }
 
@@ -212,14 +220,17 @@ func (p *Pages) fail(v visit, err error) {
 		// The API does not take this token any more, so the session has no use.
 		if _, endErr := p.sessions.End(v.r.Context(), session.IDOf(v.r)); endErr == nil {
 			events.LogEvent(v.r, p.logger, slog.LevelInfo, events.EventSessionEnded,
-				slog.String("reason", "token refused by the settings API"), slog.String("account", v.account.Subject))
+				slog.String("reason", "token rejected by the settings API"), slog.String("account", v.account.Subject))
 		}
-		p.toLogin(v, "token refused by the settings API", login.Address(login.ReasonEnded))
+		p.toLogin(v, "token rejected by the settings API", login.Address(login.ReasonEnded))
 	case apiclient.TypeRoleMissing:
-		p.logRefusal(v, "role missing")
+		p.logRejection(v, "role missing")
 		p.showMessage(v.w, v.r, http.StatusForbidden, v.account.Name, textKey("roleMissing.title"), textKey("roleMissing.text"))
 	case apiclient.TypeNotFound:
 		p.notFound(v)
+	case apiclient.TypeInvalidValues, apiclient.TypeDomainChanged, apiclient.TypeDomainExists:
+		p.logger.ErrorContext(v.r.Context(), "the settings API answers a question with the error of a save", slog.Any("error", err))
+		p.Fault(v.w, v.r)
 	default:
 		p.unavailable(v, err)
 	}
@@ -235,7 +246,7 @@ func (p *Pages) unavailable(v visit, err error) {
 }
 
 // problemType is empty if the error is no answer of the settings API.
-func problemType(err error) string {
+func problemType(err error) apiclient.ProblemType {
 	if problem, found := errors.AsType[*apiclient.Problem](err); found {
 		return problem.Type
 	}

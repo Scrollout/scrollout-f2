@@ -1,6 +1,6 @@
 {
   "$schema": "./tests/acceptance/node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "unicorn", "oxc", "import", "promise", "node"],
+  "plugins": ["typescript", "unicorn", "oxc", "import", "promise", "node", "jsdoc"],
   "categories": {
     "correctness": "error",
     "suspicious": "error",
@@ -99,6 +99,12 @@
     "prefer-named-capture-group": "off", // Each pattern here has one or two groups.
     "unicorn/prefer-string-raw": "off",
     "import/consistent-type-specifier-style": "off",
+    // Texts of JSDoc. The types are in TypeScript or in the tags, and the compiler checks both.
+    "jsdoc/require-param": "off", // A comment here says what a function does, and the names of its parameters say the rest.
+    "jsdoc/require-param-description": "off",
+    "jsdoc/require-property-description": "off",
+    "jsdoc/require-returns": "off",
+    "jsdoc/require-returns-description": "off",
     // Parts of the language that are normal here.
     "import/no-named-export": "off",
     "import/prefer-default-export": "off", // The opposite of the rule above.

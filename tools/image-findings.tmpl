@@ -1,0 +1,6 @@
+{{- /* One line for each finding with the severity high or critical. The first word says if a corrected version exists. */ -}}
+{{- range .Matches }}
+{{- if or (eq .Vulnerability.Severity "High") (eq .Vulnerability.Severity "Critical") }}
+{{- or .Vulnerability.Fix.State "unknown" }} {{ .Vulnerability.Severity }} {{ .Vulnerability.ID }} {{ .Artifact.Name }} {{ .Artifact.Version }}{{ range .Vulnerability.Fix.Versions }} -> {{ . }}{{ end }}
+{{ end }}
+{{- end -}}
