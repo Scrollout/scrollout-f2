@@ -29,38 +29,38 @@ function serve(client: Socket, port: number): void {
   const server = connect(mailpit);
   let visible: Socket = client;
   const end = (): void => {
-    visible.destroy();
-    client.destroy();
-    server.destroy();
+    void visible.destroy();
+    void client.destroy();
+    void server.destroy();
   };
   const listen = (): void => {
-    visible.on("data", (data: Buffer) => {
+    void visible.on("data", (data: Buffer) => {
       if (!/^STARTTLS\r\n$/iu.test(data.toString("latin1"))) {
-        server.write(data);
+        void server.write(data);
         return;
       }
       const reply = replies[port] ?? "";
-      client.write(`${reply}\r\n`);
+      void client.write(`${reply}\r\n`);
       if (reply.startsWith("220")) {
-        client.removeAllListeners("data");
+        void client.removeAllListeners("data");
         visible = new TLSSocket(client, { isServer: true, key: pem, cert: pem });
-        visible.on("error", end);
+        void visible.on("error", end);
         listen();
       }
     });
   };
   listen();
-  server.on("data", (data: Buffer) => {
-    visible.write(data.toString("latin1").replace("250-8BITMIME\r\n250 SMTPUTF8\r\n", "250 HELP\r\n"), "latin1");
+  void server.on("data", (data: Buffer) => {
+    void visible.write(data.toString("latin1").replace("250-8BITMIME\r\n250 SMTPUTF8\r\n", "250 HELP\r\n"), "latin1");
   });
   for (const socket of [client, server]) {
-    socket.on("error", end);
-    socket.on("close", end);
+    void socket.on("error", end);
+    void socket.on("close", end);
   }
 }
 
 for (const port of Object.keys(replies).map(Number)) {
-  createServer((client) => {
+  void createServer((client) => {
     serve(client, port);
   }).listen(port);
 }

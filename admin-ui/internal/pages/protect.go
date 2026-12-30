@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/events"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 )
 
@@ -28,7 +28,7 @@ func protect(logger *slog.Logger, accountOf func(*http.Request) store.Account,
 		header.Set("Cache-Control", "no-store")
 		if err := checkOrigin(origins, r); err != nil {
 			account := accountOf(r)
-			platform.LogEvent(r, logger, slog.LevelWarn, platform.EventRequestRefused,
+			events.LogEvent(r, logger, slog.LevelWarn, events.EventRequestRefused,
 				slog.String("reason", "wrong origin"), slog.String("account", account.Subject))
 			refuse(w, r, account)
 			return

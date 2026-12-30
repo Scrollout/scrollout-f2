@@ -1,0 +1,129 @@
+openapi: 3.0.0
+info:
+  title: Scrollout F2 message settings
+  version: 0.1.0
+  description: |-
+    Internal call of Rspamd to `smtp-access`, for each message. No proxy exposes it.
+
+    - `smtp-access`, port 8080. Only `content-filter` may call it.
+    - The mesh checks the caller by its workload identity (`AuthorizationPolicy`). A NetworkPolicy also limits it.
+    - After each answer other than `200`, Rspamd has no symbol `F2_SETTINGS`, and the sender gets `451 4.3.0`.
+tags: []
+paths:
+  /messageSettings:
+    post:
+      operationId: getMessageSettings
+      description: 'The settings of the revision with which the message started. `404`: this server does not have the revision.'
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageSettings'
+        '400':
+          description: The body is no JSON object with these fields, or has more than 1 MiB.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: This resource does not exist.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: '`/problems/domains-not-in-revision`: no recipient, more than one domain, or a domain that is not in this revision.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        default:
+          description: Any other error, e.g. `503` while the store is away.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageEnvelope'
+security:
+  - {}
+components:
+  schemas:
+    Actions:
+      type: object
+      required:
+        - reject
+      properties:
+        reject:
+          type: number
+          format: double
+          description: The limit of the spam level minus 0.000001, because Rspamd adds the weights as binary numbers.
+          minimum: 0
+          exclusiveMinimum: true
+    MessageEnvelope:
+      type: object
+      properties:
+        revision:
+          type: string
+          description: The first header `X-F2-Revision` of the message, as Rspamd reads it. A correct one is a `RevisionNumber` in decimal digits.
+        recipients:
+          type: array
+          items:
+            type: string
+          description: Each recipient of the SMTP transaction.
+      description: Rspamd leaves out a field without a value.
+    MessageSettings:
+      type: object
+      required:
+        - actions
+        - symbols
+      properties:
+        actions:
+          $ref: '#/components/schemas/Actions'
+        symbols:
+          type: array
+          items:
+            type: string
+            enum:
+              - F2_SETTINGS
+          minItems: 1
+          maxItems: 1
+          description: Rspamd refuses a message for now if it does not find this symbol.
+    Problem:
+      type: object
+      required:
+        - type
+        - title
+        - status
+        - instance
+      properties:
+        type:
+          allOf:
+            - $ref: '#/components/schemas/UriReference'
+          description: |-
+            `/problems/` and one of: `unauthenticated`, `role-missing`, `not-found`, `malformed`, `invalid-values`,
+            `precondition-required`, `domain-changed`, `domain-exists`, `domains-not-in-revision`, `too-large`,
+            `unsupported-media-type`, `method-not-allowed`, `unavailable`, `internal`.
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        detail:
+          type: string
+        instance:
+          allOf:
+            - $ref: '#/components/schemas/UriReference'
+          description: E.g. `urn:trace:4bf92f3577b34da6a3ce929d0e0e4736`.
+      description: RFC 9457. No internal details. `instance` finds the log entry.
+    UriReference:
+      type: string
+      format: uri-reference
+      description: Absolute or relative address (RFC 3986).

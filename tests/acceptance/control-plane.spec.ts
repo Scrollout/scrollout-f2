@@ -17,11 +17,13 @@ import {
 import { expectDelivery } from "./lib/clean-mail.ts";
 import { damageSettingsCopy } from "./lib/fault.ts";
 import { isEvent, logLines } from "./lib/logs.ts";
+import { openPage, reloadPage } from "./lib/pages.ts";
 import { errorsDuring, expectEarlyProblem, expectProxyLog, expectProxyPage, headersOf } from "./lib/proxy-errors.ts";
 import { sendRaw } from "./lib/raw-http.ts";
 import { receivedMails, sendMail } from "./lib/mail.ts";
 import { testMessage, type MessageName } from "./lib/messages.ts";
 import { accepted, gtube, refusalOf, relayDenied, tryAgain } from "./lib/replies.ts";
+import { retryWaits } from "./lib/retry-waits.ts";
 import { administratorApi, expectProblem, type SettingsApi } from "./lib/settings-api.ts";
 import {
   crashPart,
@@ -52,7 +54,7 @@ test.beforeEach(async () => {
     api = await administratorApi();
   }).toPass({ timeout: 60_000 });
   domain = newDomain();
-  await api.apply(domain, before);
+  void await api.apply(domain, before);
 });
 
 test.afterEach(async () => {
@@ -94,14 +96,14 @@ test("mail flows without the control plane, also after a restart of the mail pat
   await expectNormalMail();
   await stopControlPlane();
   await expectNormalMail();
-  await Promise.all(mailPath.map(async (part) => {
+  void await Promise.all(mailPath.map(async (part) => {
     await restartPart(part);
   }));
   await expectNormalMail();
 });
 
 test("a waiting change is applied after a stop of the control plane (3.7, FR-030, FR-031, Q-39)", async ({ page }) => {
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   // Without its answer, the change stays "waiting".
   await stopPart("smtp-access");
   await store();
@@ -120,12 +122,12 @@ async function expectApplyAfterCrash(moment: number): Promise<void> {
   const parts: readonly Part[] = ["config-worker", "config-read", "config-write", "postgresql"];
   // Kubernetes waits longer after each crash of the same pod. A new pod starts again at once.
   await restartPart("postgresql");
-  await Promise.all(parts.slice(0, -1).map(async (part) => {
+  void await Promise.all(parts.slice(0, -1).map(async (part) => {
     await restartPart(part);
   }));
   await store();
   await sleep(moment);
-  await Promise.all(parts.map(async (part) => {
+  void await Promise.all(parts.map(async (part) => {
     await crashPart(part);
   }));
   await expectApplied();
@@ -142,7 +144,7 @@ for (const moment of [0, 300, 700]) {
 const notConfirmed = "The mail server has not confirmed this change yet. The previous settings can still be in use.";
 
 test("after 60 seconds without an answer of the mail server, the page says so (FR-030)", async ({ page }) => {
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   await openDomain(page, domain);
   await field(page, "Next hop").fill(after.nextHop);
   await stopPart("smtp-access");
@@ -156,7 +158,7 @@ test("after 60 seconds without an answer of the mail server, the page says so (F
   expect(Date.now() - saved).toBeGreaterThanOrEqual(60_000);
   await expect(resultOf(page)).toContainText("waiting");
   expect(await faultsOf(page)).toEqual([]);
-  await page.reload();
+  await reloadPage(page);
   await expect(note).toBeVisible();
 
   await startPart("smtp-access");
@@ -191,7 +193,7 @@ for (const [part, method] of [["config-read", "GET"], ["config-write", "PUT"]] a
 test("a request for another protocol gets the error format of the settings API (FR-025)", async () => {
   const lines = ["GET /domains HTTP/1.1", `Host: ${system.apiHost}`, "Connection: Upgrade, close", "Upgrade: other"];
   const answer = await sendRaw(system.apiHost, `${lines.join("\r\n")}\r\n\r\n`);
-  await expectProblem(answer, 400, "malformed");
+  void await expectProblem(answer, 400, "malformed");
   expect(answer.headers.get("strict-transport-security")).toContain("max-age=31536000");
 });
 
@@ -221,22 +223,22 @@ test("a path with a wrong percent sign gets the error format of the settings API
     ["GET", "/domains/a%?x=1"],
     ["PUT", "/domains/50%off.example"],
   ] as const;
-  await Promise.all(wrong.map(async ([method, path]) => {
+  void await Promise.all(wrong.map(async ([method, path]) => {
     await expectEarlyProblem(await askFor(method, path), 400, "malformed");
   }));
   // These paths are correct. The request has no token, and the settings API itself says so.
-  await Promise.all(["/domains/a%2Fb", "/domains/a.example?x=%zz"].map(async (path) => {
+  void await Promise.all(["/domains/a%2Fb", "/domains/a.example?x=%zz"].map(async (path) => {
     const problem = await expectProblem(await askFor("GET", path), 401, "unauthenticated");
     expect(problem["instance"], path).toMatch(/^urn:trace:/u);
   }));
 });
 
 test("a path with a wrong percent sign gets a page of the admin UI (FR-016)", async () => {
-  await Promise.all(["/domains/%zz", "/domains/a%", "/domains/a%2", "/domains/50%off.example"].map(async (path) => {
+  void await Promise.all(["/domains/%zz", "/domains/a%", "/domains/a%2", "/domains/50%off.example"].map(async (path) => {
     await expectProxyPage(await askFor("GET", path, system.adminHost), 400, "The request is not correct");
   }));
   // These paths are correct. The admin UI itself sends the browser to the login.
-  await Promise.all(["/domains/a%2Fb", "/domains/a.example?x=%zz"].map(async (path) => {
+  void await Promise.all(["/domains/a%2Fb", "/domains/a.example?x=%zz"].map(async (path) => {
     const answer = await askFor("GET", path, system.adminHost);
     expect(answer.status, path).toBe(303);
     expect(answer.headers.get("location"), path).toMatch(/^\/login/u);
@@ -288,7 +290,7 @@ for (const { part, host, path, ownError } of [
     }
     await stopPart(part);
     await expectProxyPage(await fetch(address));
-    await page.goto(address);
+    await openPage(page, address, 503);
     await expect(page.getByRole("heading", { level: 1 })).toContainText("not available");
     expect(await faultsOf(page)).toEqual([]);
     await startPart(part);
@@ -309,17 +311,17 @@ test("a damaged copy counts as absent until the control plane supplies the setti
   const lines = await logLines("smtp-access");
   expect(lines.some((line) => isEvent(line, "a revision on the disk counts as absent"))).toBe(true);
   await startControlPlane();
-  await expect.poll(async () => (await send(`user@${domain}`)).reply, { timeout: 30_000 }).toMatch(accepted);
+  await expect.poll(async () => (await send(`user@${domain}`)).reply, { intervals: retryWaits(), timeout: 30_000 }).toMatch(accepted);
   await expectNormalMail();
 });
 
 test("while the identity provider is down, an open session works until its token ends (edge case, FR-006)", async ({ page }) => {
   // The token is valid for 5 minutes.
   test.setTimeout(480_000);
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   await openDomain(page, domain);
   await stopPart("keycloak");
-  await page.reload();
+  await reloadPage(page);
   await expect(field(page, "Next hop")).toHaveValue(before.nextHop);
   await sleep(300_000);
 

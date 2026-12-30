@@ -1,0 +1,29 @@
+package pages
+
+import (
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/Scrollout/scrollout-f2-shared/expect"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/apiclient"
+)
+
+func TestOnlyANewerChangeReplacesThePreviousValues(t *testing.T) {
+	t.Parallel()
+	for revision, isPrevious := range map[int64]bool{6: true, 7: true, 8: false} {
+		outcome := newOutcome(apiclient.Change{Revision: 7, Result: apiclient.Failed}, []apiclient.Change{{Revision: revision, Result: apiclient.Applied}})
+		expect.Equal(t, "the values from before the change are in use", outcome.Previous, isPrevious)
+	}
+}
+
+// After more than 60 seconds, the page says that no mail server has confirmed the change (FR-030).
+func TestAChangeIsLateAfterOneMinute(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		for _, age := range []time.Duration{confirmationTime, confirmationTime + 1} {
+			outcome := newOutcome(apiclient.Change{Result: apiclient.Waiting, ChangedAt: time.Now().Add(-age)}, nil)
+			expect.Equal(t, "late after "+age.String(), outcome.Late, age > confirmationTime)
+		}
+	})
+}

@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Page } from "@playwright/test";
 import { nextCode, type Account } from "./accounts.ts";
+import { openPage } from "./pages.ts";
 import { rememberSecrets, rememberTokens } from "./secrets.ts";
 import { system } from "./system.ts";
 
@@ -71,11 +72,11 @@ async function listen(): Promise<{ redirect: string; code: Promise<string> }> {
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     if (url.pathname !== "/callback") {
-      response.writeHead(404).end();
+      void response.writeHead(404).end();
       return;
     }
-    response.end("You can close this page.");
-    server.close();
+    void response.end("You can close this page.");
+    void server.close();
     const code = url.searchParams.get("code");
     if (code === null) {
       answer.reject(new Error(url.searchParams.get("error") ?? "no code"));
@@ -84,7 +85,7 @@ async function listen(): Promise<{ redirect: string; code: Promise<string> }> {
     }
   });
   const ready = Promise.withResolvers<void>();
-  server.listen(0, "127.0.0.1", ready.resolve);
+  void server.listen(0, "127.0.0.1", ready.resolve);
   await ready.promise;
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a TCP server always has this type of address.
   const { port } = server.address() as AddressInfo;
@@ -95,7 +96,7 @@ async function listen(): Promise<{ redirect: string; code: Promise<string> }> {
 export async function authorize(page: Page, account: Account, fill = fillLogin): Promise<Grant> {
   const { redirect, code } = await listen();
   const verifier = randomBytes(32).toString("base64url");
-  await page.goto(authorizationUrl(redirect, { code_challenge: challengeOf(verifier) }));
+  await openPage(page, authorizationUrl(redirect, { code_challenge: challengeOf(verifier) }));
   await fill(page, account);
   const consent = page.getByRole("button", { name: "Yes" });
   await consent.or(page.getByText("You can close this page.")).waitFor();

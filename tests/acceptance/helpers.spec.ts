@@ -6,7 +6,8 @@ import { expectReceived } from "./lib/clean-mail.ts";
 import { addSlowCheck, fillQueueDisk, freeQueueDisk, removeSettingsCopy, removeSlowCheck } from "./lib/fault.ts";
 import { receivedMails, sendMail, type Mail } from "./lib/mail.ts";
 import { testMessage, type TestMessage } from "./lib/messages.ts";
-import { accepted, closing, noSettings, refusalOf, relayDenied, tryAgain } from "./lib/replies.ts";
+import { accepted, badSyntax, closing, noSettings, refusalOf, relayDenied, tryAgain } from "./lib/replies.ts";
+import { retryWaits } from "./lib/retry-waits.ts";
 import { administratorApi } from "./lib/settings-api.ts";
 import type { SmtpResult } from "./lib/smtp-client.ts";
 import { freezePart, startPart, startTimes, stopPart, thawPart, waitForNewStart } from "./lib/system.ts";
@@ -35,15 +36,15 @@ async function expectNormalResult(message: TestMessage): Promise<void> {
       expect(refusalOf(result)).toMatch(/^4/u);
     }
     expect(result.data).toMatch(accepted);
-  }).toPass({ intervals: [1000], timeout: 15_000 });
+  }).toPass({ timeout: 15_000 });
   await expectReceived("next-hop-1", message.id);
 }
 
 test.beforeAll(async () => {
   test.setTimeout(90_000);
   const api = await administratorApi();
-  await api.apply(domain, { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 });
-  await api.apply(otherDomain, { nextHop: "next-hop-2.f2.test:1025", spamLevel: 5 });
+  void await api.apply(domain, { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 });
+  void await api.apply(otherDomain, { nextHop: "next-hop-2.f2.test:1025", spamLevel: 5 });
 });
 
 test.beforeEach(() => {
@@ -204,8 +205,12 @@ test("without settings, each recipient gets a 4xx reply (FR-039)", async () => {
     expect(refusalOf(result), address).toMatch(tryAgain);
     expect(result.data).toBeUndefined();
   }
+  // No settings can make this address correct, so its reply is final also now (edge case "Recipient with a local part that breaks RFC 5321").
+  const wrong = await send(message, { recipients: [`first..last@${domain}`] });
+  expect(refusalOf(wrong)).toBe(badSyntax);
+  expect(wrong.data).toBeUndefined();
   await startPart("config-read");
-  await expect.poll(async () => (await send(message)).data, { timeout: 30_000 }).toMatch(accepted);
+  await expect.poll(async () => (await send(message)).data, { intervals: retryWaits(), timeout: 30_000 }).toMatch(accepted);
   await expectReceived("next-hop-1", message.id);
   expect(refusalOf(await send(message, { recipients: ["user@other.example"] }))).toMatch(relayDenied);
 });
@@ -217,14 +222,14 @@ test("a message over the size limit gets a permanent reply (FR-042)", async () =
   expect(limit).toBeGreaterThan(0);
   const announced = await send(small, { announcedSize: limit + 1 });
   expect(announced.mail).toMatch(/^552 5\.3\.4 /u);
-  refusalOf(announced);
+  void refusalOf(announced);
 
   const large = await testMessage("clean", recipient);
   const line = "The meeting starts at ten, and each person brings one page of notes.\r\n";
   const text = large.text + line.repeat(Math.ceil(limit / line.length));
   const sent = await send({ ...large, text });
   expect(sent.data).toMatch(/^552 5\.3\.4 /u);
-  refusalOf(sent);
+  void refusalOf(sent);
   expect(await receivedMails("next-hop-1", large.id)).toHaveLength(0);
 });
 
@@ -233,7 +238,7 @@ test("without disk space for a message, the sender gets a 4xx reply (edge case, 
   await fillQueueDisk();
   const refused = await send(message);
   expect(refused.mail).toMatch(/^452 4\.3\.1 /u);
-  refusalOf(refused);
+  void refusalOf(refused);
   await freeQueueDisk();
   await expectNormalResult(message);
 });

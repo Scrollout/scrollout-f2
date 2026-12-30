@@ -1,12 +1,18 @@
 // Asks for the result of a change until it is final. Without this script, the page has a link for it.
 
+import { Backoff } from "./wait.js";
+
 const everySecond = 1000;
 const everyFiveSeconds = 5000;
 const slowAfter = 60_000;
 const answerTime = 10_000;
 
 const start = Date.now();
+/** The longest wait is the usual one, so a person sees the result within 5 seconds after the end of a fault. */
+const failures = new Backoff(everySecond, everyFiveSeconds);
 const box = document.querySelector("#result");
+
+/** @typedef {"final" | "waiting" | "failed"} State "failed" is a question without a usable answer. */
 
 /**
  * @param {string} part
@@ -68,51 +74,59 @@ async function updateForm() {
 }
 
 /**
- * The session or the role is gone. Without a session, the answer has no page: session.js then shows its dialog, and this page
+ * The session or the role is gone. Without a session, the answer is no page: session.js then shows its dialog, and this page
  * stays with all typed values. Without the role, the page itself shows why.
  * @param {Response} answer
- * @returns {Promise<boolean>} True if the session has ended.
+ * @returns {State} "final" if the session has ended.
  */
-async function explainRefusal(answer) {
-  if ((await answer.text()) === "") {
-    document.dispatchEvent(new Event("session-ended"));
-    return true;
+function explainRefusal(answer) {
+  if (answer.headers.get("Content-Type")?.startsWith("text/html") !== true) {
+    void document.dispatchEvent(new Event("session-ended"));
+    return "final";
   }
   location.reload();
-  return false;
+  return "waiting";
 }
 
 /**
  * The element stays, and only its content changes. So a screen reader announces the new word.
  * @param {Element} result
- * @returns {Promise<boolean>} True if no more questions are necessary.
+ * @returns {Promise<State>}
  */
 async function update(result) {
   const answer = await ask("result");
   if (answer.status === 403) {
-    return await explainRefusal(answer);
+    return explainRefusal(answer);
   }
   if (!answer.ok) {
-    return false;
+    return "failed";
   }
   const { body } = new DOMParser().parseFromString(await answer.text(), "text/html");
   // The form comes first. Without it, the word stays, and the next question tries both again.
   if (body.querySelector("[data-failed]") !== null && !(await updateForm())) {
-    return false;
+    return "failed";
   }
   if (body.textContent.trim() !== result.textContent.trim()) {
     result.replaceChildren(...body.childNodes);
   }
-  return isFinal(result);
+  return isFinal(result) ? "final" : "waiting";
+}
+
+/**
+ * The wait after a good answer.
+ * @returns {number}
+ */
+function usualWait() {
+  return Date.now() - start < slowAfter ? everySecond : everyFiveSeconds;
 }
 
 /**
  * @param {Element} result
+ * @param {number} wait
  * @returns {void}
  */
-function askLater(result) {
-  const wait = Date.now() - start < slowAfter ? everySecond : everyFiveSeconds;
-  setTimeout(() => {
+function askLater(result, wait) {
+  void setTimeout(() => {
     void askAgain(result);
   }, wait);
 }
@@ -123,15 +137,18 @@ function askLater(result) {
  */
 async function askAgain(result) {
   // No answer: the result stays as it is, and the next question comes.
-  const isDone = await update(result).catch(() => false);
-  if (!isDone) {
-    askLater(result);
+  const state = await update(result).catch(() => "failed");
+  if (state === "failed") {
+    askLater(result, failures.next());
+  } else if (state === "waiting") {
+    failures.reset();
+    askLater(result, usualWait());
   }
 }
 
 if (box !== null) {
   document.querySelector("#update-result")?.remove();
   if (!isFinal(box)) {
-    askLater(box);
+    askLater(box, usualWait());
   }
 }

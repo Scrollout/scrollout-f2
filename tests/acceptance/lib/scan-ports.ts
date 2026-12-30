@@ -15,14 +15,14 @@ async function isOpen(host: string, port: number): Promise<boolean> {
   const socket = connect({ host, port });
   const finish = (open: boolean): void => {
     clearTimeout(timer);
-    socket.destroy();
+    void socket.destroy();
     resolve(open);
   };
   const timer = setTimeout(finish, timeout, false);
-  socket.once("connect", () => {
+  void socket.once("connect", () => {
     finish(true);
   });
-  socket.once("error", (error: NodeJS.ErrnoException) => {
+  void socket.once("error", (error: NodeJS.ErrnoException) => {
     if (error.code !== undefined && closed.has(error.code)) {
       finish(false);
     } else {
@@ -39,11 +39,11 @@ async function openPorts(host: string): Promise<number[]> {
     const ports = Array.from({ length: Math.min(parallel, lastPort - first + 1) }, (_, index) => first + index);
     // oxlint-disable-next-line no-await-in-loop -- a limit for the open files of this process.
     const results = await Promise.all(ports.map(async (port) => await isOpen(host, port)));
-    open.push(...ports.filter((_, index) => results[index] === true));
+    void open.push(...ports.filter((_, index) => results[index] === true));
   }
   return open;
 }
 
 const hosts = process.argv.slice(2);
 const results = await Promise.all(hosts.map(async (host) => [host, await openPorts(host)] as const));
-process.stdout.write(JSON.stringify(Object.fromEntries(results)));
+void process.stdout.write(JSON.stringify(Object.fromEntries(results)));

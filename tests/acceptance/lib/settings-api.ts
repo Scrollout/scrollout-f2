@@ -23,6 +23,9 @@ export interface Change {
   readonly finishedAt?: string;
 }
 
+/** FR-051, SC-011: while all parts run, each saved change is "applied" or "failed" after this number of milliseconds. */
+export const applyLimit = 5000;
+
 interface CallOptions {
   readonly headers?: Record<string, string>;
   readonly body?: unknown;
@@ -52,11 +55,12 @@ export class SettingsApi {
     const found = await this.call("GET", `/domains/${domain}`);
     const headers: Record<string, string> =
       found.status === 404 ? { "if-none-match": "*" } : { "if-match": found.headers.get("etag") ?? "" };
+    const saved = Date.now();
     const stored = await this.call("PUT", `/domains/${domain}`, { headers, body: settings });
     if (stored.status !== 202) {
       throw new Error(`PUT ${domain}: ${stored.status} ${await stored.text()}`);
     }
-    const change = await this.result(stored.headers.get("location") ?? "");
+    const change = await this.result(stored.headers.get("location") ?? "", saved);
     if (change.result !== "applied") {
       throw new Error(`${domain}: ${change.result} ${change.reason ?? ""}`);
     }
@@ -70,15 +74,18 @@ export class SettingsApi {
     return ((await answer.json()) as { changes: Change[] }).changes;
   }
 
-  /** Waits for the result of a change, at most 10 seconds. */
-  async result(location: string): Promise<Change> {
-    const end = Date.now() + 10_000;
+  /** Waits for the result of a change. It throws if the result comes later than `applyLimit` after the save. */
+  async result(location: string, saved: number): Promise<Change> {
     for (;;) {
       // oxlint-disable-next-line no-await-in-loop -- each question comes after the answer before it.
       const answer = await this.call("GET", location);
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion, no-await-in-loop -- settings-api.openapi.yaml.
       const change = (await answer.json()) as Change;
-      if (change.result !== "waiting" || Date.now() > end) {
+      const time = Date.now() - saved;
+      if (time > applyLimit) {
+        throw new Error(`${location}: "${change.result}" ${time} ms after the save, the limit is ${applyLimit} ms (FR-051, SC-011)`);
+      }
+      if (change.result !== "waiting") {
         return change;
       }
       // oxlint-disable-next-line no-await-in-loop -- as above.

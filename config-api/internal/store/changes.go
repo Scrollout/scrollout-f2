@@ -2,11 +2,13 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store/queries"
 )
@@ -52,8 +54,18 @@ type SaveRequest struct {
 	Expected domain.RevisionNumber
 }
 
+func (r SaveRequest) check() error {
+	return errors.Join(
+		assert.Text("Actor.Issuer", r.Actor.Issuer), assert.Text("Actor.Subject", r.Actor.Subject), assert.Text("Actor.Name", r.Actor.Name),
+		assert.Parameter("Domain", r.Domain.IsComplete(), "set the name, the next hop and the spam level"),
+		assert.Parameter("Expected", r.Expected >= 0, "set 0 or the number of a revision"))
+}
+
 // Save stores one new revision with its change record, or nothing.
 func (s *Store) Save(ctx context.Context, request SaveRequest) (Change, error) {
+	if err := request.check(); err != nil {
+		return Change{}, err
+	}
 	var change Change
 	err := s.transaction(ctx, pgx.TxOptions{}, func(ctx context.Context, q *queries.Queries) error {
 		// Before any read: otherwise two changes could start from the same revision, and one would be lost.
@@ -104,7 +116,11 @@ func insert(ctx context.Context, q *queries.Queries, current base, old *Values, 
 		New:    Values{request.Domain.NextHop, request.Domain.SpamLevel},
 		Result: domain.Waiting,
 	}
-	content, err := encodeSettings(current.settings.With(request.Domain))
+	settings, err := current.settings.With(request.Domain)
+	if err != nil {
+		return Change{}, err
+	}
+	content, err := encodeSettings(settings)
 	if err != nil {
 		return Change{}, fmt.Errorf("encode the settings: %w", err)
 	}
@@ -143,5 +159,12 @@ func insert(ctx context.Context, q *queries.Queries, current base, old *Values, 
 		return Change{}, fmt.Errorf("insert the change record: %w", err)
 	}
 	change.Revision, change.ChangedAt = domain.RevisionNumber(number), changedAt.Time
-	return change, nil
+	return change, change.check(current.number)
+}
+
+// check tests a new change before the end of its transaction. The parameter is the revision before it.
+func (c Change) check(before domain.RevisionNumber) error {
+	return errors.Join(
+		assert.Parameter("Revision", c.Revision > before, "use a later number than the revision before it"),
+		assert.Parameter("Action", (c.Action == ActionAdd) == (c.Old == nil), "only a new domain has no old values"))
 }

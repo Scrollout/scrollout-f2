@@ -1,4 +1,6 @@
-# The mail path without Kubernetes: Postfix, smtp-access and Rspamd. The container "check" sends the mail, and plays config-read.
+# The mail path without Kubernetes: Postfix, smtp-access and Rspamd. Their ports are others than in the Helm chart,
+# so this check fails if a port is fixed in a program or an image. The container "check" sends the mail, and plays config-read.
+# It also stands between Rspamd and smtp-access, and compares each call with the contract.
 name: f2-filter-check
 
 networks:
@@ -10,7 +12,14 @@ services:
   smtp-access:
     image: f2-smtp-access
     pull_policy: never
-    environment: { F2_SETTINGS_SOURCE: "http://config-read:8081", F2_SETTINGS_FOLDER: /settings }
+    environment:
+      F2_SETTINGS_SOURCE: "http://config-read:8081"
+      F2_SETTINGS_FOLDER: /settings
+      F2_POLICY_PORT: "20031"
+      F2_SOCKETMAP_PORT: "20032"
+      F2_MESSAGE_SETTINGS_PORT: "20080"
+      F2_STATE_PORT: "20081"
+      F2_HEALTH_PORT: "20082"
     user: "65532"
     tmpfs: ["/settings:uid=65532,gid=65532,mode=0700"]
     networks: { default: { aliases: [smtp-access.f2.test] } }
@@ -18,7 +27,8 @@ services:
   content-filter:
     image: f2-content-filter
     pull_policy: never
-    environment: { RSPAMD_SMTP_ACCESS: smtp-access.f2.test, RSPAMD_POD_NETWORK: 10.42.0.0/16 }
+    volumes: ["./test-rules.lua:/etc/rspamd/rspamd.local.lua:ro"]
+    environment: { RSPAMD_SMTP_ACCESS: "message-settings.f2.test:20090", RSPAMD_MILTER_PORT: "21332", RSPAMD_POD_NETWORK: 10.42.0.0/16 }
     # The same limit as in the Helm chart. A message that needs more gets 421.
     mem_limit: ${F2_FILTER_MEMORY:?}
     memswap_limit: ${F2_FILTER_MEMORY:?}
@@ -26,7 +36,12 @@ services:
   mta-in:
     image: f2-mta-in
     pull_policy: never
-    environment: { F2_MAIL_NAME: mail.f2.test }
+    environment:
+      F2_MAIL_NAME: mail.f2.test
+      F2_SMTP_PORT: "25"
+      F2_POLICY: "smtp-access:20031"
+      F2_SOCKETMAP: "smtp-access:20032"
+      F2_CONTENT_FILTER: "content-filter:21332"
     volumes: ["${F2_CERTIFICATES:?}:/certificates:ro"]
 
   check:
@@ -36,6 +51,8 @@ services:
     user: ${F2_USER:?}
     volumes:
       - ..:/tests:ro
+      - ../../../admin-ui/static:/admin-ui/static:ro
+      - ../../../contracts:/contracts:ro
       - ${F2_COLLECTIONS:?}:/collections:ro
       - ${F2_OUTPUT:?}:/output
-    networks: { default: { aliases: [config-read] } }
+    networks: { default: { aliases: [config-read, message-settings.f2.test] } }

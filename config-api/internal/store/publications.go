@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store/queries"
 )
@@ -38,16 +40,32 @@ func (s *Store) PublishedList(ctx context.Context) (PublishedList, error) {
 	if err != nil {
 		return PublishedList{}, fmt.Errorf("read the published list: %w", err)
 	}
-	return PublishedList{
+	list := PublishedList{
 		Current:       optional(row.Current),
 		NewestApplied: domain.RevisionNumber(row.NewestApplied),
 		Revisions:     toNumbers(row.Revisions),
 		Refused:       toNumbers(row.Refused),
-	}, nil
+	}
+	if err := list.check(); err != nil {
+		return PublishedList{}, err
+	}
+	return list, nil
+}
+
+// check tests what the query promises. A mail server goes back to an earlier revision if the list is wrong.
+func (l PublishedList) check() error {
+	isAbsent := func(number domain.RevisionNumber) bool { return !slices.Contains(l.Revisions, number) }
+	return errors.Join(
+		assert.Parameter("NewestApplied", l.NewestApplied >= 0, "set 0 or the number of a revision"),
+		assert.Parameter("Revisions", slices.IsSorted(l.Revisions), "sort the numbers"),
+		assert.Parameter("Refused", !slices.ContainsFunc(l.Refused, isAbsent), "use only revisions of the list"))
 }
 
 // PublishedRevision never gives a revision that is not published.
 func (s *Store) PublishedRevision(ctx context.Context, number domain.RevisionNumber) (PublishedRevision, error) {
+	if err := isRevision("number", number); err != nil {
+		return PublishedRevision{}, err
+	}
 	row, err := askFor(ctx, s, func(ctx context.Context) (queries.Revision, error) {
 		return s.queries.PublishedRevision(ctx, int64(number))
 	})
@@ -57,7 +75,15 @@ func (s *Store) PublishedRevision(ctx context.Context, number domain.RevisionNum
 	if err != nil {
 		return PublishedRevision{}, fmt.Errorf("read the published revision: %w", err)
 	}
-	return PublishedRevision{number, optional(row.BaseNumber), row.Content}, nil
+	revision := PublishedRevision{number, optional(row.BaseNumber), row.Content}
+	if err := revision.check(); err != nil {
+		return PublishedRevision{}, err
+	}
+	return revision, nil
+}
+
+func (r PublishedRevision) check() error {
+	return assert.Parameter("Base", r.Base < r.Number, "use an earlier revision")
 }
 
 // Publish makes each new revision available to the mail servers, then raises the current number.
@@ -95,6 +121,17 @@ type Answer struct {
 	Removed []domain.RevisionNumber
 }
 
+func (a Answer) check() error {
+	faults := assert.Parameter("Used", a.Used >= 0, "set 0 or the number of a revision")
+	for number, reason := range a.Refused {
+		faults = errors.Join(faults, isRevision("Refused", number), assert.Text("Refused", reason))
+	}
+	for _, number := range a.Removed {
+		faults = errors.Join(faults, isRevision("Removed", number))
+	}
+	return faults
+}
+
 // Results are the changes that got their final result now.
 type Results struct {
 	Applied []domain.RevisionNumber
@@ -106,6 +143,9 @@ type Results struct {
 // A refusal comes first. The result `failed` needs a later answer that the revision is gone from each mail server:
 // otherwise its values could be in use again after a restart.
 func (s *Store) StoreAnswer(ctx context.Context, answer Answer) (Results, error) {
+	if err := answer.check(); err != nil {
+		return Results{}, err
+	}
 	var results Results
 	err := s.transaction(ctx, pgx.TxOptions{}, func(ctx context.Context, q *queries.Queries) error {
 		for number, reason := range answer.Refused {
@@ -124,14 +164,22 @@ func (s *Store) StoreAnswer(ctx context.Context, answer Answer) (Results, error)
 		if err != nil {
 			return fmt.Errorf("store the failed changes: %w", err)
 		}
-		applied, err := q.StoreApplied(ctx, int64(answer.Used))
-		if err != nil {
-			return fmt.Errorf("store the applied changes: %w", err)
+		var applied []int64
+		if answer.Used > 0 {
+			if applied, err = q.StoreApplied(ctx, int64(answer.Used)); err != nil {
+				return fmt.Errorf("store the applied changes: %w", err)
+			}
 		}
 		results = Results{Applied: toNumbers(applied), Failed: toNumbers(failed)}
-		return nil
+		return results.check()
 	})
 	return results, err
+}
+
+// check tests the results before the end of their transaction. A change has only one final result.
+func (r Results) check() error {
+	isApplied := func(number domain.RevisionNumber) bool { return slices.Contains(r.Applied, number) }
+	return assert.Parameter("Failed", !slices.ContainsFunc(r.Failed, isApplied), "use only changes without the result applied")
 }
 
 func optional(number *int64) domain.RevisionNumber {

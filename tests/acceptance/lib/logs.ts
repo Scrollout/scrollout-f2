@@ -44,7 +44,7 @@ export async function waitForLine(part: Part, fits: (line: LogLine) => boolean):
   const found: LogLine[] = [];
   await expect
     .poll(async () => {
-      found.push(...(await logLines(part)).filter((line) => fits(line)));
+      void found.push(...(await logLines(part)).filter((line) => fits(line)));
       return found.length;
     }, { message: `a line in the log of ${part}`, timeout: 10_000 })
     .toBeGreaterThan(0);

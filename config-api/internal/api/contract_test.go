@@ -25,9 +25,10 @@ import (
 	"github.com/getkin/kin-openapi/routers/gorillamux"
 	"github.com/go-jose/go-jose/v4"
 
+	"github.com/Scrollout/scrollout-f2-shared/expect"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/api"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store/storetest"
 )
@@ -47,7 +48,7 @@ type provider struct {
 func newProvider(t *testing.T) *provider {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	noError(t, err)
+	expect.NoError(t, err)
 	p := &provider{key: key}
 	mux := http.NewServeMux()
 	write := func(w http.ResponseWriter, r *http.Request, body any) {
@@ -60,7 +61,7 @@ func newProvider(t *testing.T) *provider {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(body)
+		_, _ = w.Write(expect.Must(json.Marshal(body)))
 	}
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
 		write(w, r, map[string]any{
@@ -95,13 +96,13 @@ func (p *provider) trace(t *testing.T, path string) (id, state string) {
 func sign(t *testing.T, algorithm jose.SignatureAlgorithm, key any, claims map[string]any) string {
 	t.Helper()
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: algorithm, Key: key}, (&jose.SignerOptions{}).WithHeader("kid", "1"))
-	noError(t, err)
+	expect.NoError(t, err)
 	payload, err := json.Marshal(claims)
-	noError(t, err)
+	expect.NoError(t, err)
 	signed, err := signer.Sign(payload)
-	noError(t, err)
+	expect.NoError(t, err)
 	token, err := signed.CompactSerialize()
-	noError(t, err)
+	expect.NoError(t, err)
 	return token
 }
 
@@ -119,13 +120,6 @@ func (p *provider) claims(changes map[string]any) map[string]any {
 func (p *provider) token(t *testing.T, changes map[string]any) string {
 	t.Helper()
 	return sign(t, jose.RS256, p.key, p.claims(changes))
-}
-
-func noError(t *testing.T, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
 }
 
 // system runs all handlers of config-api and checks each answer against its contract.
@@ -149,41 +143,29 @@ type contract struct {
 func loadRouter(t *testing.T, file string) routers.Router {
 	t.Helper()
 	document, err := openapi3.NewLoader().LoadFromFile("../../../contracts/" + file)
-	noError(t, err)
-	noError(t, document.Validate(t.Context()))
+	expect.NoError(t, err)
+	expect.NoError(t, document.Validate(t.Context()))
 	document.Servers = nil
 	router, err := gorillamux.NewRouter(document)
-	noError(t, err)
+	expect.NoError(t, err)
 	return router
 }
 
 func newSystem(t *testing.T) *system {
 	t.Helper()
 	s := &system{provider: newProvider(t), database: storetest.New(t), log: &bytes.Buffer{}}
-	t.Cleanup(func() { sendersAreKnown(t, s.log) })
+	t.Cleanup(func() { expect.KnownSenders(t, s.log.String()) })
 	s.worker = s.database.Open(t, storetest.Worker)
 	logger := platform.NewLogger(s.log, "test", slog.LevelInfo)
-	tokens := api.NewTokens(api.TokenRules{Issuer: s.provider.server.URL, Audience: "config-api", RoleClaim: "roles", Role: "Administrator"})
+	tokens := expect.Must(api.NewTokens(api.TokenRules{Issuer: s.provider.server.URL, Audience: "config-api", RoleClaim: "roles", Role: "Administrator"}))
 	s.tokens = tokens
-	gateway := domain.Gateway{Names: []string{"mx.gateway.example"}, Networks: []netip.Prefix{netip.MustParsePrefix("10.42.0.0/16")}}
-	reader := api.New(logger, s.database.Open(t, storetest.Reader), tokens, gateway)
+	gateway := expect.Must(domain.NewGateway([]string{"mx.gateway.example"}, []netip.Addr{netip.MustParseAddr("192.0.2.10")}, []netip.Prefix{netip.MustParsePrefix("10.42.0.0/16")}))
+	reader := expect.Must(api.New(logger, s.database.Open(t, storetest.Reader), tokens, gateway))
 	s.writer = s.database.Open(t, storetest.Writer)
-	writer := api.New(logger, s.writer, tokens, gateway)
-	s.settings = contract{loadRouter(t, "settings-api.openapi.yaml"), platform.Observe(logger, reader.Read()), platform.Observe(logger, writer.Write())}
-	s.published = contract{router: loadRouter(t, "published-revisions.openapi.yaml"), read: platform.Observe(logger, reader.Published())}
+	writer := expect.Must(api.New(logger, s.writer, tokens, gateway))
+	s.settings = contract{loadRouter(t, "settings-api.openapi.yaml"), expect.Must(platform.Observe(logger, platform.ForwardedAddress, reader.Read(), reader.Fault)), expect.Must(platform.Observe(logger, platform.ForwardedAddress, expect.Must(writer.Write()), writer.Fault))}
+	s.published = contract{router: loadRouter(t, "published-revisions.openapi.yaml"), read: expect.Must(platform.Observe(logger, platform.ConnectionAddress, reader.Published(), reader.Fault))}
 	return s
-}
-
-// sendersAreKnown checks each warning and error of a request.
-func sendersAreKnown(t *testing.T, log *bytes.Buffer) {
-	t.Helper()
-	for text := range strings.Lines(log.String()) {
-		var line map[string]any
-		noError(t, json.Unmarshal([]byte(text), &line))
-		if (line["level"] == "WARN" || line["level"] == "ERROR") && line["sourceAddress"] == nil {
-			t.Errorf("the entry does not name the sender: %s", text)
-		}
-	}
 }
 
 type call struct {
@@ -226,7 +208,7 @@ func (c contract) send(t *testing.T, sent call) answer {
 	c.validate(t, request, recorder)
 	result := answer{status: recorder.Code, header: recorder.Header()}
 	if recorder.Body.Len() > 0 {
-		noError(t, json.Unmarshal(recorder.Body.Bytes(), &result.body))
+		expect.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &result.body))
 	}
 	return result
 }
@@ -260,7 +242,7 @@ func (s *system) as(t *testing.T, sent call) answer {
 	return s.settings.send(t, sent)
 }
 
-func expect(t *testing.T, name string, got answer, status int, problem string) {
+func wantAnswer(t *testing.T, name string, got answer, status int, problem string) {
 	t.Helper()
 	kind, _ := got.body["type"].(string)
 	if got.status != status || strings.TrimPrefix(kind, "/problems/") != problem {
@@ -278,10 +260,3 @@ func put(path, body, name, value string) call {
 }
 
 func get(path string) call { return call{method: http.MethodGet, path: path} }
-
-func equal(t *testing.T, what string, got, want any) {
-	t.Helper()
-	if got != want {
-		t.Errorf("%s = %v, want %v", what, got, want)
-	}
-}

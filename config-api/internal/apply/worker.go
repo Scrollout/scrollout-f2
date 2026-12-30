@@ -6,13 +6,16 @@ package apply
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-shared/assert"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
+	"github.com/Scrollout/scrollout-f2-shared/wait"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
@@ -42,27 +45,32 @@ type Worker struct {
 }
 
 // NewWorker prepares a worker.
-func NewWorker(logger *slog.Logger, settings *store.Store, servers MailServers) *Worker {
-	return &Worker{logger: logger, store: settings, servers: servers}
+func NewWorker(logger *slog.Logger, settings *store.Store, servers MailServers) (*Worker, error) {
+	if err := errors.Join(
+		assert.Present("logger", logger), assert.Present("settings", settings), assert.Present("servers", servers),
+	); err != nil {
+		return nil, err
+	}
+	return &Worker{logger: logger, store: settings, servers: servers}, nil
 }
 
 // Run works until the context ends.
 func (w *Worker) Run(ctx context.Context) error {
-	backoff := platform.Backoff{First: 250 * time.Millisecond, Max: time.Second}
+	backoff := wait.Backoff{First: 250 * time.Millisecond, Max: time.Second}
 	for {
-		wait := interval
+		pause := interval
 		// Each round is one trace, also in the log of the mail servers.
 		round := platform.WithTrace(ctx, platform.NewTrace())
 		if err := w.Round(round); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			wait = backoff.Next()
-			w.logger.WarnContext(round, "the round failed and starts again", slog.Any("error", err), slog.Duration("wait", wait))
+			pause = backoff.Next()
+			w.logger.WarnContext(round, "the round failed and starts again", slog.Any("error", err), slog.Duration("wait", pause))
 		} else {
 			backoff.Reset()
 		}
-		if err := platform.Wait(ctx, wait); err != nil {
+		if err := wait.For(ctx, pause); err != nil {
 			return err
 		}
 	}

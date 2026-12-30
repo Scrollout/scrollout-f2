@@ -20,7 +20,7 @@ function percentile95(times: readonly number[]): number {
 test("100 messages in parallel are delivered, and smtp-access answers in time (FR-033, FR-040)", async () => {
   test.setTimeout(120_000);
   const domain = `load-${randomUUID().slice(0, 8)}.example`;
-  await (await administratorApi()).apply(domain, { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 });
+  void await (await administratorApi()).apply(domain, { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 });
   const clients = ["client-1", "client-2"] as const;
   const batches = await Promise.all(
     clients.map(async (client) => {
@@ -51,7 +51,7 @@ test("100 messages in parallel are delivered, and smtp-access answers in time (F
     expect(found, `answers to ${caller}`).toHaveLength(count);
     const times = found.map((line) => Number(line["durationMs"]));
     const result = percentile95(times);
-    test.info().annotations.push({ type: caller, description: `95 % within ${result} ms, slowest ${Math.max(...times)} ms` });
+    void test.info().annotations.push({ type: caller, description: `95 % within ${result} ms, slowest ${Math.max(...times)} ms` });
     expect(result, `95 % of the answers to ${caller}`).toBeLessThanOrEqual(threshold);
   }
 });

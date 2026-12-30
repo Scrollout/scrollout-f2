@@ -15,6 +15,7 @@ import {
   saveAndWait,
   spamLevel,
 } from "./lib/admin-ui.ts";
+import { openPage, reloadPage } from "./lib/pages.ts";
 import { expectDelivery } from "./lib/clean-mail.ts";
 import { breakSettingsDisk, repairSettingsDisk } from "./lib/fault.ts";
 import { administratorApi, type Change, type SettingsApi } from "./lib/settings-api.ts";
@@ -41,9 +42,10 @@ test.afterEach(async () => {
 /** Makes a change fail through the API, then ends the fault. */
 async function failedChange(domain: string, headers: Record<string, string>): Promise<Change> {
   await breakSettingsDisk();
+  const saved = Date.now();
   const stored = await api.call("PUT", `/domains/${domain}`, { headers, body: after });
   expect(stored.status).toBe(202);
-  const change = await api.result(stored.headers.get("location") ?? "");
+  const change = await api.result(stored.headers.get("location") ?? "", saved);
   await repairSettingsDisk();
   expect(change).toMatchObject({ domain, result: "failed" });
   return change;
@@ -60,9 +62,9 @@ function previousInUse(page: Page): Locator {
 
 test("a failed change says so, and mail flows with the previous settings (1.6, FR-029, FR-049, FR-051, Q-07)", async ({ page }) => {
   const domain = newDomain();
-  await api.apply(domain, before);
+  void await api.apply(domain, before);
   const version = await versionOf(domain);
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   await openDomain(page, domain);
   await field(page, "Next hop").fill(after.nextHop);
   await breakSettingsDisk();
@@ -75,7 +77,7 @@ test("a failed change says so, and mail flows with the previous settings (1.6, F
   // The script of the page brings the values in use, without a reload.
   await expect(field(page, "Next hop")).toHaveValue(before.nextHop);
   // The page, the form and the list show the values in use, with a note about the failed change (FR-049).
-  await page.reload();
+  await reloadPage(page);
   await expect(field(page, "Next hop")).toHaveValue(before.nextHop);
   await openDomain(page, domain);
   await expect(field(page, "Next hop")).toHaveValue(before.nextHop);
@@ -94,7 +96,7 @@ test("a failed change says so, and mail flows with the previous settings (1.6, F
 
 test("a new domain that fails is not in the list, and its form keeps the values (FR-029, FR-049, FR-050)", async ({ page }) => {
   const domain = newDomain();
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   await openNewDomain(page, domain, after.nextHop);
   await breakSettingsDisk();
   await saveAndWait(page, domain, "failed");
@@ -108,16 +110,16 @@ test("a new domain that fails is not in the list, and its form keeps the values 
   expect((await api.call("GET", `/domains/${domain}`)).status).toBe(404);
 
   // The administrator can save the same values again.
-  await page.goto(changePage);
+  await openPage(page, changePage);
   await saveAndWait(page, domain, "applied");
   await expect(await openEntry(page, domain)).toContainText(after.nextHop);
 });
 
 test("a change on a waiting one fails with it, and both stay failed (FR-050, FR-051, SC-011)", async ({ page }) => {
   const [first, second] = [newDomain(), newDomain()];
-  await api.apply(first, before);
-  await api.apply(second, before);
-  await logInNewAdministrator(page);
+  void await api.apply(first, before);
+  void await api.apply(second, before);
+  void await logInNewAdministrator(page);
   const other = await page.context().newPage();
   await openDomain(page, first);
   await openDomain(other, second);
@@ -130,12 +132,12 @@ test("a change on a waiting one fails with it, and both stay failed (FR-050, FR-
   await stored;
   const savedSecond = Date.now();
   await save(other);
-  await Promise.all([expectChangePage(page, first), expectChangePage(other, second)]);
+  void await Promise.all([expectChangePage(page, first), expectChangePage(other, second)]);
   // What the administrator enters while a change waits stays there, with the focus.
   const typed = "next-hop-2.f2.test:2525";
   await spamLevel(other, 10).check();
   await field(other, "Next hop").fill(typed);
-  await Promise.all([expectResult(page, "failed", savedFirst), expectResult(other, "failed", savedSecond)]);
+  void await Promise.all([expectResult(page, "failed", savedFirst), expectResult(other, "failed", savedSecond)]);
   await expect(field(page, "Next hop")).toHaveValue(before.nextHop);
   await expect(field(other, "Next hop")).toHaveValue(typed);
   await expect(field(other, "Next hop")).toBeFocused();
@@ -162,9 +164,9 @@ test("a change on a waiting one fails with it, and both stay failed (FR-050, FR-
 
 test("after a failed change, a change to another domain is applied (1.7, FR-050, FR-051, Q-07)", async ({ page }) => {
   const [failed, other] = [newDomain(), newDomain()];
-  await api.apply(failed, before);
-  await failedChange(failed, { "if-match": await versionOf(failed) });
-  await logInNewAdministrator(page);
+  void await api.apply(failed, before);
+  void await failedChange(failed, { "if-match": await versionOf(failed) });
+  void await logInNewAdministrator(page);
   await openNewDomain(page, other, after.nextHop);
   await saveAndWait(page, other, "applied");
   await expectDelivery(other, "next-hop-2");
@@ -179,10 +181,10 @@ test("the pages of a failed change have no fault of WCAG 2.1 A and AA (FR-014, F
   // The local system keeps the domains of each earlier run. With 1330 of them, the scans of the list take 90 seconds.
   test.setTimeout(300_000);
   const [changed, added] = [newDomain(), newDomain()];
-  await api.apply(changed, before);
+  void await api.apply(changed, before);
   const change = await failedChange(changed, { "if-match": await versionOf(changed) });
   const add = await failedChange(added, { "if-none-match": "*" });
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   const paths = [
     "/domains",
     `/domains/${changed}`,
@@ -191,7 +193,7 @@ test("the pages of a failed change have no fault of WCAG 2.1 A and AA (FR-014, F
   ];
   for (const path of paths) {
     // oxlint-disable no-await-in-loop -- one page.
-    await page.goto(`${adminUi}${path}`);
+    await openPage(page, `${adminUi}${path}`);
     await expect(page.getByText(/\bfailed\b/u).first()).toBeVisible();
     expect.soft(await faultsOf(page), path).toEqual([]);
     // oxlint-enable no-await-in-loop

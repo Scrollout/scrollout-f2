@@ -5,19 +5,36 @@ run:
   relative-path-mode: cfg
 
 linters:
-  default: none
-  enable:
-    - cyclop
-    - depguard
-    - errcheck
-    - exhaustive
-    - forbidigo
-    - funlen
-    - gosec
-    - govet
-    - ineffassign
-    - staticcheck
-    - unused
+  # A new linter of a later version is on. Each linter that is off has its reason here.
+  default: all
+  disable:
+    # Layout. It cannot hide a fault, and gofmt is the one rule for it.
+    - embeddedstructfieldcheck # Empty line after an embedded type.
+    - funcorder # Order of the functions in a file. Here, a function is near its caller.
+    - lll # Length of a line.
+    - nlreturn # Empty line before "return".
+    - noinlineerr # Forbids "if err := f(); err != nil", the short form that keeps "err" in its block.
+    - wsl_v5 # Empty lines between statements.
+    # Names.
+    - errname # Wants "Error" and "Err" in the names of errors.
+    - tagliatelle # Wants one form of JSON names. OpenID Connect fixes some of them.
+    - varnamelen # Forbids short names, e.g. "t" and "w", which are usual in Go.
+    # Opinions about the design.
+    - err113 # Forbids an error with its text at the place of the fault.
+    - gochecknoglobals # Forbids fixed tables and embedded .sql files, because Go has no constant for them.
+    - goconst # Wants a constant for each repeated text. Nearly all reports are about test data.
+    - exhaustruct_v5 # Wants each field of a type written out, e.g. all fields of http.Server.
+    - ireturn # Forbids to return an interface. Only generic functions and types of libraries do this here.
+    - mnd # Forbids a number without a name, also in a table with a comment.
+    - nonamedreturns # Forbids named results, which a deferred function needs to change the error.
+    - testpackage # Forbids tests of internal functions.
+    - wrapcheck # Wants a new text around each error of a library. Here, the log entry names the step.
+    # Speed only.
+    - prealloc # Size of a list before its first value.
+    # Old versions of linters that are on.
+    - exhaustruct
+    - gomodguard
+    - wsl
 
   settings:
     cyclop:
@@ -42,65 +59,120 @@ linters:
         # Order of fields for memory only. It makes types harder to read.
         - fieldalignment
 
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+
+    gocritic:
+      # By default, only 34 of its 108 rules run.
+      enable-all: true
+      disabled-checks:
+        # Speed only. They ask for a pointer in place of a value.
+        - hugeParam
+        - rangeValCopy
+
+    revive:
+      # By default, only some of its rules run.
+      enable-all-rules: true
+      rules:
+        # Layout.
+        - { name: line-length-limit, disabled: true } # As lll above.
+        - { name: multiline-if-init, disabled: true } # Forbids a call with one parameter on each line in "if err := f(); err != nil".
+        # Names.
+        - { name: confusing-naming, disabled: true } # Forbids "serve" next to "Serve", the usual name for the inner part of a function.
+        - { name: exported, disabled: true } # Wants another name for a type that has the name of its package in it.
+        # Opinions about the design.
+        - { name: add-constant, disabled: true } # As goconst and mnd above.
+        - { name: cognitive-complexity, disabled: true } # cyclop and gocognit do this check. Its own limit is 7.
+        - { name: flag-parameter, disabled: true } # Forbids a parameter with the values true and false.
+        - { name: max-public-structs, disabled: true } # At most 5 types in a package.
+        - { name: nested-structs, disabled: true } # Wants a name for each type inside a JSON message.
+        # "value, _ := x.(T)" is an ignored value with its sign "_", as the constitution of the project asks. errcheck finds "x.(T)" alone.
+        - { name: unchecked-type-assertion, arguments: [{ accept-ignored-assertion-result: true }] }
+
     staticcheck:
       checks: ["all"]
 
+    dupword:
+      # The tests compare lists with equal words.
+      ignore: ["waiting,"]
+
+    thelper:
+      # testing.TB is "t" here, as testing.T is.
+      tb: { name: false }
+
     depguard:
       rules:
-        # No service imports code of another one. They share only the files in contracts/.
+        # No program imports code of another one. They share the files in contracts/ and the module scrollout-f2-shared.
         config-api:
           files: ["**/config-api/**"]
           deny:
             - pkg: github.com/Scrollout/scrollout-f2/smtp-access
-              desc: a service does not import another service
+              desc: a program does not import another program
             - pkg: github.com/Scrollout/scrollout-f2/admin-ui
-              desc: a service does not import another service
+              desc: a program does not import another program
+            - pkg: github.com/Scrollout/scrollout-f2/log-filter
+              desc: a program does not import another program
         smtp-access:
           files: ["**/smtp-access/**"]
           deny:
             - pkg: github.com/Scrollout/scrollout-f2/config-api
-              desc: a service does not import another service
+              desc: a program does not import another program
             - pkg: github.com/Scrollout/scrollout-f2/admin-ui
-              desc: a service does not import another service
+              desc: a program does not import another program
+            - pkg: github.com/Scrollout/scrollout-f2/log-filter
+              desc: a program does not import another program
         admin-ui:
           files: ["**/admin-ui/**"]
           deny:
             - pkg: github.com/Scrollout/scrollout-f2/config-api
-              desc: a service does not import another service
+              desc: a program does not import another program
             - pkg: github.com/Scrollout/scrollout-f2/smtp-access
-              desc: a service does not import another service
-        # Only the store and the migration command know the database.
+              desc: a program does not import another program
+            - pkg: github.com/Scrollout/scrollout-f2/log-filter
+              desc: a program does not import another program
+        log-filter:
+          files: ["**/log-filter/**"]
+          deny:
+            - pkg: github.com/Scrollout/scrollout-f2/config-api
+              desc: a program does not import another program
+            - pkg: github.com/Scrollout/scrollout-f2/smtp-access
+              desc: a program does not import another program
+            - pkg: github.com/Scrollout/scrollout-f2/admin-ui
+              desc: a program does not import another program
+        # Only the store knows the database. The migration is in the shared module.
         database:
           files:
             - $all
             - "!**/internal/store/**"
-            - "!**/cmd/*/migrate.go"
           deny:
             - pkg: database/sql
               desc: use internal/store
             - pkg: github.com/jackc/pgx
               desc: use internal/store
             - pkg: github.com/pressly/goose
-              desc: use the migration command
+              desc: use Migrate of the shared package postgres
 
     forbidigo:
       analyze-types: true
       forbid:
-        # SQL text is only in .sql files. sqlc makes the Go code that sends it.
+        # Only the shared package postgres sends a query. The checker sqltext checks that SQL text is only in .sql files.
         - pattern: \.(Exec|ExecContext|ExecParams|ExecPrepared|Query|QueryContext|QueryRow|QueryRowContext|Prepare|PrepareContext|Queue|SendBatch)$
           pkg: ^(database/sql|github\.com/jackc/pgx/v5(/.*)?)$
-          msg: write the query in db/queries/*.sql
-        - pattern: \.DBTX\.
-          msg: write the query in db/queries/*.sql
+          msg: write the query in internal/store/queries/*.sql
 
   exclusions:
-    # Only files with the standard line "Code generated ... DO NOT EDIT."
-    generated: strict
+    # The rules have no exception for generated code.
+    generated: disable
+    rules:
+      # An answer of httptest has no connection that must be closed.
+      - path: ^admin-ui/internal/login/login_test\.go$
+        linters: [bodyclose]
 
 formatters:
   enable: [gofmt]
   exclusions:
-    generated: strict
+    generated: disable
 
 issues:
   max-issues-per-linter: 0

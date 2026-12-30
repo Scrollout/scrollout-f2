@@ -4,12 +4,15 @@
 set -euo pipefail
 
 sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
+  BEGIN {
+    names["check-shell"] = "ShellCheck"
+    names["check-docker"] = "hadolint"
+    names["check-lua"] = "Luacheck"
+    names["check-helm"] = "helm lint"
+    names["check-parts"] = "acceptance parts"
+  }
   function part_of(target) {
-    if (target == "check-shell") return "ShellCheck"
-    if (target == "check-docker") return "hadolint"
-    if (target == "check-lua") return "Luacheck"
-    if (target == "check-helm") return "helm lint"
-    if (target == "check-parts") return "acceptance parts"
+    if (target in names) return names[target]
     sub(/^check-(go-)?/, "", target)
     return target
   }
@@ -17,62 +20,61 @@ sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
     if (!(name in steps)) { order[++parts] = name; steps[name] = 0 }
   }
 
-  /^== / {
-    line = substr($0, 4)
+  function begin(line,    colon) {
     colon = index(line, ": ")
     part = colon ? substr(line, 1, colon - 1) : line
     step = colon ? substr(line, colon + 2) : line
     # The numbers of a fuzz test are only in the log.
     sub(/: elapsed: .*/, "", step)
     add(part)
-    if (step != last[part]) {
-      steps[part]++
-      list[part] = list[part] (list[part] == "" ? "" : "<br>") step
-      last[part] = step
-      output[part] = ""
-    }
-    next
+    if (step == last[part]) return
+    steps[part]++
+    list[part] = list[part] (list[part] == "" ? "" : "<br>") step
+    last[part] = step
+    output[part] = ""
   }
-  /^make(\[[0-9]+\])?: \*\*\* \[.*: check-[a-z-]+\] Error/ {
-    target = $0
+  function fail(target,    name) {
     sub(/\] Error.*/, "", target)
     sub(/.*: /, "", target)
-    if (target != "check") {
-      name = part_of(target)
-      add(name)
-      # The preparation of the Go tools prints no step.
-      if (!steps[name]) output[name] = output[""]
-      failed[name] = 1
-      failures++
-    }
-    # The next lines belong to another part.
-    part = ""
-    next
+    if (target == "check") return
+    name = part_of(target)
+    add(name)
+    # The preparation of the Go tools prints no step.
+    if (!steps[name]) output[name] = output[""]
+    failed[name] = 1
+    failures++
   }
-  /^All checks passed\.$/ { complete = 1 }
-  { output[part] = output[part] $0 "\n" }
-
-  END {
-    print complete ? "## ✅ All checks passed" : "## ❌ The checks failed"
-    print ""
+  function result_of(name, is_last) {
+    if (name in failed) return "❌ failed" (steps[name] < 2 ? "" : " at: " last[name])
+    if (!complete && !failures && is_last) return "❔ not finished"
+    return "✅ " (steps[name] < 2 ? "passed" : steps[name] " passed")
+  }
+  function print_table(    i, name) {
     print "| Part | Result | Steps |"
     print "|---|---|---|"
     for (i = 1; i <= parts; i++) {
       name = order[i]
-      single = (steps[name] < 2)
-      if (name in failed) result = "❌ failed" (single ? "" : " at: " last[name])
-      else if (!complete && !failures && i == parts) result = "❔ not finished"
-      else result = "✅ " (single ? "passed" : steps[name] " passed")
-      print "| **" name "** | " result " | " (last[name] == name ? "" : list[name]) " |"
+      print "| **" name "** | " result_of(name, i == parts) " | " (last[name] == name ? "" : list[name]) " |"
     }
+  }
+  # At most the last 60 lines.
+  function print_output(name,    count, lines, j) {
+    count = split(output[name], lines, "\n")
+    print "\n### " name (steps[name] < 2 ? "" : ": " last[name]) "\n\n``````text"
+    for (j = (count > 60 ? count - 60 : 1); j <= count; j++) if (lines[j] != "") print lines[j]
+    print "``````"
+  }
+
+  /^== / { begin(substr($0, 4)); next }
+  # The next lines belong to another part.
+  /^make(\[[0-9]+\])?: \*\*\* \[.*: check-[a-z-]+\] Error/ { fail($0); part = ""; next }
+  /^All checks passed\.$/ { complete = 1 }
+  { output[part] = output[part] $0 "\n" }
+
+  END {
+    print (complete ? "## ✅ All checks passed" : "## ❌ The checks failed") "\n"
+    print_table()
     if (!complete && !failures) print "\nThe run stopped before its end. See the log of the job."
-    for (i = 1; i <= parts; i++) {
-      name = order[i]
-      if (!(name in failed)) continue
-      count = split(output[name], lines, "\n")
-      print "\n### " name (steps[name] < 2 ? "" : ": " last[name]) "\n\n``````text"
-      for (j = (count > 60 ? count - 60 : 1); j <= count; j++) if (lines[j] != "") print lines[j]
-      print "``````"
-    }
+    for (i = 1; i <= parts; i++) if (order[i] in failed) print_output(order[i])
     print "\nThe acceptance tests need the complete system, so they run in their own workflow. The local command is `make acceptance`."
   }'

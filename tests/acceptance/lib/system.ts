@@ -61,12 +61,12 @@ export async function run(program: string, args: readonly string[], options: Run
     },
   );
   // A short program can end before this call. Without an input, that is no fault: the exit code decides.
-  child.stdin?.on("error", (error) => {
+  void child.stdin?.on("error", (error) => {
     if (options.input !== undefined) {
       reject(error);
     }
   });
-  child.stdin?.end(options.input ?? "");
+  void child.stdin?.end(options.input ?? "");
   return await promise;
 }
 
@@ -105,36 +105,36 @@ async function keepLogs(): Promise<void> {
       # The file is already there, or Kubernetes changed its name in this moment. Else it is a fault.
       ln "$file" "$link" 2>/dev/null || [ -e "$link" ] || [ ! -e "$file" ] || exit 1
     done`;
-  await runIn("node", ["sh", "-c", script]);
+  void await runIn("node", ["sh", "-c", script]);
 }
 
 /** Stops a part and waits until its pod is gone. */
 export async function stopPart(part: Part): Promise<void> {
   await keepLogs();
-  await kubectl(["scale", workload(part), "--replicas=0"]);
-  await kubectl(["wait", "--for=delete", "pod", "--selector", `app=${part}`, "--timeout=60s"], { timeout: 70_000 });
+  void await kubectl(["scale", workload(part), "--replicas=0"]);
+  void await kubectl(["wait", "--for=delete", "pod", "--selector", `app=${part}`, "--timeout=60s"], { timeout: 70_000 });
 }
 
 /** Starts a part and waits until it is ready. */
 export async function startPart(part: Part): Promise<void> {
-  await kubectl(["scale", workload(part), "--replicas=1"]);
+  void await kubectl(["scale", workload(part), "--replicas=1"]);
   await waitForPart(part);
 }
 
 /** Replaces the pod of a part and waits until the new one is ready. */
 export async function restartPart(part: Part): Promise<void> {
   await keepLogs();
-  await kubectl(["rollout", "restart", workload(part)]);
+  void await kubectl(["rollout", "restart", workload(part)]);
   await waitForPart(part);
 }
 
 export async function waitForPart(part: Part): Promise<void> {
-  await kubectl(["rollout", "status", workload(part), "--timeout=120s"], { timeout: 130_000 });
+  void await kubectl(["rollout", "status", workload(part), "--timeout=120s"], { timeout: 130_000 });
 }
 
 /** Stops all parts of the control plane. */
 export async function stopControlPlane(): Promise<void> {
-  await Promise.all(controlPlane.map(async (part) => {
+  void await Promise.all(controlPlane.map(async (part) => {
     await stopPart(part);
   }));
 }
@@ -142,7 +142,7 @@ export async function stopControlPlane(): Promise<void> {
 /** Starts the control plane. The other parts need the database. It does nothing for a part that runs. */
 export async function startControlPlane(): Promise<void> {
   await startPart("postgresql");
-  await Promise.all(controlPlane.map(async (part) => {
+  void await Promise.all(controlPlane.map(async (part) => {
     await startPart(part);
   }));
 }
@@ -188,27 +188,29 @@ export async function runInNetworkOf(owner: Part | Proxy, command: readonly stri
 
 /** Freezes each process of a part: it keeps its connections, but answers nothing. */
 export async function freezePart(part: Part): Promise<void> {
-  await runIn("node", ["kill", "-STOP", ...(await processesOf(part))]);
+  void await runIn("node", ["kill", "-STOP", ...(await processesOf(part))]);
 }
 
 /** Ends the freeze. A process that Kubernetes replaced in the meantime is not frozen. */
 export async function thawPart(part: Part): Promise<void> {
-  await runIn("node", ["kill", "-CONT", ...(await processesOf(part))]);
+  void await runIn("node", ["kill", "-CONT", ...(await processesOf(part))]);
 }
 
 /** Stops a test server outside F2. */
 export async function stopServer(server: Container): Promise<void> {
-  await run("docker", ["stop", `f2-${server}-1`]);
+  void await run("docker", ["stop", `f2-${server}-1`]);
 }
 
 /** Starts a receiving server outside F2, and waits until it answers. It does nothing if the server runs. */
 export async function startServer(server: Container): Promise<void> {
-  await run("docker", ["start", `f2-${server}-1`]);
+  void await run("docker", ["start", `f2-${server}-1`]);
   const script = `
-    while (!(await fetch(process.argv[1]).then((answer) => answer.ok, () => false)))
-      await new Promise((resolve) => setTimeout(resolve, 100));`;
+    import { setTimeout } from "node:timers/promises";
+    import { Backoff } from "/admin-ui/static/wait.js";
+    const waits = new Backoff(100, 1000);
+    while (!(await fetch(process.argv[1]).then((answer) => answer.ok, () => false))) await setTimeout(waits.next());`;
   const url = `http://${server}:8025/readyz`;
-  await runIn("client-1", ["node", "--input-type=module", "--eval", script, url], { timeout: 15_000 });
+  void await runIn("client-1", ["node", "--input-type=module", "--eval", script, url], { timeout: 15_000 });
 }
 
 /** Start time of each container of F2, to show that nothing restarted. */
@@ -241,7 +243,7 @@ export async function crashPart(part: Part): Promise<void> {
   await keepLogs();
   const before = await startTimes(part);
   // Some processes end with their parent, before their turn.
-  await runIn("node", ["sh", "-c", 'kill -KILL "$@" 2>/dev/null || true', "sh", ...(await processesOf(part))]);
+  void await runIn("node", ["sh", "-c", 'kill -KILL "$@" 2>/dev/null || true', "sh", ...(await processesOf(part))]);
   await waitForNewStart(part, before);
 }
 

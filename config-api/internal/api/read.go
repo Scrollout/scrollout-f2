@@ -145,7 +145,7 @@ func (a *API) getChange(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) listChanges(w http.ResponseWriter, r *http.Request) {
-	query, detail := readChangeQuery(r.URL.Query())
+	query, detail := readChangeQuery(r.URL.RawQuery)
 	if detail != "" {
 		a.writeProblem(w, r, kindMalformed, detail)
 		return
@@ -168,12 +168,14 @@ type changeQuery struct {
 	pageSize int32
 }
 
-const maxPageSize = 100
-
 // readChangeQuery gives a text for the caller if a value is wrong.
-func readChangeQuery(values url.Values) (query changeQuery, detail string) {
+func readChangeQuery(text string) (query changeQuery, detail string) {
 	query = changeQuery{before: math.MaxInt64, pageSize: 20}
-	var err error
+	// The method Query of url.URL drops each part that it cannot decode, and says nothing.
+	values, err := url.ParseQuery(text)
+	if err != nil {
+		return query, "Send a query that is valid, e.g. ?domain=a.example&pageSize=20."
+	}
 	if query.domain, err = domain.ParseDomainName(values.Get("domain")); err != nil {
 		return query, "Set the parameter domain to a complete domain name, e.g. a.example."
 	}
@@ -184,7 +186,7 @@ func readChangeQuery(values url.Values) (query changeQuery, detail string) {
 	}
 	if values.Has("pageSize") {
 		size, err := strconv.ParseInt(values.Get("pageSize"), 10, 32)
-		if err != nil || size < 1 || size > maxPageSize {
+		if err != nil || size < 1 || size > store.MaxPageSize {
 			return query, "Set the parameter pageSize to a number from 1 to 100."
 		}
 		query.pageSize = int32(size)

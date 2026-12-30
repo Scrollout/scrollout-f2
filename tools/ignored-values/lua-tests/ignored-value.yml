@@ -1,0 +1,48 @@
+id: ignored-value
+valid:
+  - local _ = f()
+  - x = f()
+  - return f()
+  - if f() then return end
+  - repeat x = 1 until f()
+  - g = { f() }
+  - local x = f(g())
+  # A function of the same file without a value.
+  - |
+    local function none(a) a.x = 1 end
+    none(a)
+  - |
+    local function none(a)
+      if a then return end
+      none(f())
+    end
+    local function other() if a then none(1) end end
+  # This function of Rspamd gives nothing.
+  - task:insert_result('A', 1.0)
+  - rspamd_logger.errx(task, 'text')
+  - error('text')
+invalid:
+  - f()
+  - f 'text'
+  - f({ 1 })
+  - (f())()
+  - task:inject_part('text', text)
+  - rspamd_config:register_symbol({ name = 'A' })
+  - if a then f() end
+  - for _, x in ipairs(list) do table.insert(other, x) end
+  - call(function() f() return 1 end, 1); x = 1
+  - |
+    local function one() return 1 end
+    one()
+  - |
+    local function maybe(a) if a then return true end end
+    maybe(1)
+  # The function is local in another block, so this is another one.
+  - |
+    do local function none() x = 1 end end
+    none()
+  # Each file can change a global function.
+  - |
+    function none() x = 1 end
+    none()
+  - other.insert_result('A')

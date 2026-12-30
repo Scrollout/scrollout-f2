@@ -1,6 +1,7 @@
 // oxlint-disable max-lines -- one part of the acceptance tests is one file.
 // oxlint-disable import/max-dependencies -- a story test uses most of the test library.
 import { randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import { expect, test } from "@playwright/test";
 import {
   adminUi,
@@ -15,6 +16,7 @@ import { expectDelivery, expectReceived } from "./lib/clean-mail.ts";
 import { afterManyPoints, hiddenForms, similarForms, singleCrInHeader, typesNotRead } from "./lib/hidden-text.ts";
 import { largeForms, manySigns, mostReadings, overloads } from "./lib/large-mail.ts";
 import { textLines } from "./lib/logs.ts";
+import { openPage } from "./lib/pages.ts";
 import { rawMail, receivedMails, removeLargeMail, sendMail, sendMails, type Mail } from "./lib/mail.ts";
 import { messageNames, testMessage, type MessageName, type TestMessage } from "./lib/messages.ts";
 import {
@@ -90,7 +92,7 @@ test.beforeAll(async () => {
   api = await administratorApi();
   for (const level of levels) {
     // oxlint-disable-next-line no-await-in-loop -- one change after the other, as an administrator does.
-    await api.apply(domains[level], { nextHop, spamLevel: level });
+    void await api.apply(domains[level], { nextHop, spamLevel: level });
   }
 });
 
@@ -201,10 +203,10 @@ for (const level of levels) {
     const messages = new Map<string, string>();
     for (const text of [gtubeLine, phishing, cleanLine]) {
       for (const [name, part] of Object.entries(hiddenText)) {
-        messages.set(`${name}, alone, ${text}`, partAlone(recipient, part(text)));
-        messages.set(`${name}, after a text, ${text}`, partAfterText(recipient, part(text)));
+        void messages.set(`${name}, alone, ${text}`, partAlone(recipient, part(text)));
+        void messages.set(`${name}, after a text, ${text}`, partAfterText(recipient, part(text)));
       }
-      messages.set(`a part without the blank line, ${text}`, partAfterText(recipient, withoutBlankLine(text)));
+      void messages.set(`a part without the blank line, ${text}`, partAfterText(recipient, withoutBlankLine(text)));
     }
     const replies = await repliesTo(domain, messages);
     expect(replies).toEqual(Object.fromEntries([...messages.keys()].map((name) => [name, tooComplex])));
@@ -219,7 +221,7 @@ for (const level of levels) {
     for (const [text, reply] of [[gtubeLine, expect.stringMatching(gtubeOrTooComplex)], [phishing, tooComplex], [cleanLine, tooComplex]] as [string, unknown][]) {
       for (const [name, part] of Object.entries(wrongHeaders)) {
         for (const [place, message] of [["message", partAlone(recipient, part(text))], ["part", partAfterText(recipient, part(text))]] as const) {
-          messages.set(`${name}, in the header of the ${place}, ${text}`, message);
+          void messages.set(`${name}, in the header of the ${place}, ${text}`, message);
           wanted[`${name}, in the header of the ${place}, ${text}`] = reply;
         }
       }
@@ -236,7 +238,7 @@ for (const level of levels) {
       // At the other levels, the points of Rspamd for a repeated header already reject the message.
       for (const [name, part] of Object.entries(level === 10 ? { ...clearHeaders, ...sameHeaderTwice } : clearHeaders)) {
         for (const [place, message] of [["message", partAlone(recipient, part(text))], ["part", partAfterText(recipient, part(text))]] as const) {
-          messages.set(`${name}, in the header of the ${place}, ${text}`, message);
+          void messages.set(`${name}, in the header of the ${place}, ${text}`, message);
           wanted[`${name}, in the header of the ${place}, ${text}`] = reply;
         }
       }
@@ -253,14 +255,14 @@ for (const level of levels) {
     const wanted: Record<string, unknown> = {};
     for (const [text, reply] of texts) {
       for (const [name, part] of Object.entries(skippedText)) {
-        messages.set(`${name}, alone, ${text}`, partAlone(recipient, part(text)));
+        void messages.set(`${name}, alone, ${text}`, partAlone(recipient, part(text)));
         wanted[`${name}, alone, ${text}`] = reply;
-        messages.set(`${name}, after a text, ${text}`, partAfterText(recipient, part(text)));
+        void messages.set(`${name}, after a text, ${text}`, partAfterText(recipient, part(text)));
         wanted[`${name}, after a text, ${text}`] = reply;
       }
-      messages.set(`a mail with only text, alone, ${text}`, partAlone(recipient, onlyTextInMail(text)));
+      void messages.set(`a mail with only text, alone, ${text}`, partAlone(recipient, onlyTextInMail(text)));
       wanted[`a mail with only text, alone, ${text}`] = reply;
-      messages.set(`a mail with only text, after a text, ${text}`, partAfterText(recipient, onlyTextInMail(text)));
+      void messages.set(`a mail with only text, after a text, ${text}`, partAfterText(recipient, onlyTextInMail(text)));
       wanted[`a mail with only text, after a text, ${text}`] = reply;
     }
     expect(await repliesTo(domain, messages)).toEqual(wanted);
@@ -277,9 +279,9 @@ for (const level of levels) {
     for (const text of texts) {
       const reply = expect.stringMatching(text === gtubeLine ? gtubeOrTooComplex : spamOrTooComplex) as unknown;
       for (const [name, part] of Object.values(hiddenForms).flatMap((group) => Object.entries(group))) {
-        messages.set(`${name}, alone, ${text}`, partAlone(recipient, part(text)));
+        void messages.set(`${name}, alone, ${text}`, partAlone(recipient, part(text)));
         wanted[`${name}, alone, ${text}`] = reply;
-        messages.set(`${name}, after a text, ${text}`, partAfterText(recipient, part(text)));
+        void messages.set(`${name}, after a text, ${text}`, partAfterText(recipient, part(text)));
         wanted[`${name}, after a text, ${text}`] = reply;
       }
     }
@@ -307,7 +309,7 @@ for (const level of levels) {
 test("a next hop without 8BITMIME gets no text that the filter did not see (FR-035, FR-036, edge case)", async () => {
   const domain = newDomain();
   const recipient = `user@${domain}`;
-  await api.apply(domain, { nextHop: "next-hop-limited.f2.test:2525", spamLevel: 10 });
+  void await api.apply(domain, { nextHop: "next-hop-limited.f2.test:2525", spamLevel: 10 });
 
   // The conversion takes place, and changes a clean line into the line of the boundary.
   const id = randomUUID();
@@ -365,7 +367,7 @@ test("the filter checks each link of a message, or rejects the message (FR-042, 
     }).toPass({ timeout: 30_000 });
     const replies: (string | undefined)[] = [];
     for (const message of [manyLinks(recipient, 9000, spamLink), manyLinks(recipient, 9000, "The end."), manyLinks(recipient, 10_100, "The end.")]) {
-      replies.push((await sendTo(domain, "clean", { message })).result.data);
+      void replies.push((await sendTo(domain, "clean", { message })).result.data);
     }
     // oxlint-enable no-await-in-loop
     expect.soft(replies, `start ${start}`).toEqual([spam, expect.stringMatching(accepted), tooComplex]);
@@ -375,7 +377,7 @@ test("the filter checks each link of a message, or rejects the message (FR-042, 
 test("one control changes the result of the same message, without a restart (2.2, 2.3, 2.4, FR-011, FR-032, SC-004)", async ({ page }) => {
   test.setTimeout(60_000);
   const domain = newDomain();
-  await logInNewAdministrator(page);
+  void await logInNewAdministrator(page);
   await openNewDomain(page, domain, nextHop);
   await spamLevel(page, 1).check();
   await saveAndWait(page, domain, "applied");
@@ -398,8 +400,8 @@ test("one control changes the result of the same message, without a restart (2.2
 });
 
 test("the control has three levels, and its help text names both risks (FR-011, FR-012)", async ({ page }) => {
-  await logInNewAdministrator(page);
-  await page.goto(`${adminUi}/domains/new`);
+  void await logInNewAdministrator(page);
+  await openPage(page, `${adminUi}/domains/new`);
   const group = page.getByRole("radiogroup", { name: "Spam level" });
   await expect(group.getByRole("radio")).toHaveCount(3);
   // "Valid values": a new form shows 5.
@@ -412,14 +414,12 @@ test("the control has three levels, and its help text names both risks (FR-011, 
 
 test("a message keeps the level with which it started (FR-038)", async () => {
   const domain = newDomain();
-  await api.apply(domain, { nextHop, spamLevel: 1 });
+  void await api.apply(domain, { nextHop, spamLevel: 1 });
   const slow = sendTo(domain, "low", { pause: 10_000 });
   // The client needs a moment to start. The times below prove the order.
-  await new Promise((resolve) => {
-    setTimeout(resolve, 2000);
-  });
+  await sleep(2000);
   const start = Date.now();
-  await api.apply(domain, { nextHop, spamLevel: 10 });
+  void await api.apply(domain, { nextHop, spamLevel: 10 });
   const end = Date.now();
   const { result } = await slow;
   expect(result.recipientsAt, "the recipient came before the change").toBeLessThan(start);
@@ -445,13 +445,13 @@ test("only the pod network is local in the filter", async () => {
 
 test("no check of the filter uses DNS (FR-040)", async () => {
   const domain = newDomain();
-  await api.apply(domain, { nextHop, spamLevel: 5 });
+  void await api.apply(domain, { nextHop, spamLevel: 5 });
   for (const name of messageNames) {
     // oxlint-disable-next-line no-await-in-loop -- one message after the other.
-    await sendTo(domain, name);
+    void await sendTo(domain, name);
   }
   const link = `From: <sender@outside.example>\r\nTo: <user@${domain}>\r\nContent-Type: text/html\r\n\r\n${signs.html}\r\n`;
-  await sendTo(domain, "clean", { message: link });
+  void await sendTo(domain, "clean", { message: link });
   // Rspamd writes one line with its result for each message.
   let results: string[] = [];
   await expect
@@ -503,7 +503,7 @@ for (const type of ["plain", "html"] as const) {
       expect(message.length).toBeGreaterThan(size - 1000);
       // oxlint-disable-next-line no-await-in-loop -- one large message after the other.
       const { result } = await sendTo(domain, "clean", { message, timeout: 60_000 });
-      replies.push(result.data);
+      void replies.push(result.data);
     }
     expect(replies, "only the last line decides").toEqual([expect.stringMatching(accepted), spam]);
     await removeLargeMail("next-hop-1", domain);

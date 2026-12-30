@@ -45,6 +45,8 @@ spec:
                           hostPort: {{ .port }}
                           hostIP: {{ required "Set addresses.mail and addresses.admin" .address | quote }}
   {{- if eq .name "admin" }}
+  # The same limits as for port 443, see the ClientTrafficPolicy. They are for the parts with a BackendTLSPolicy.
+  backendTLS: { minVersion: "1.2", maxVersion: "1.3", ecdhCurves: [X25519MLKEM768, P-384] }
   telemetry:
     accessLog:
       settings:

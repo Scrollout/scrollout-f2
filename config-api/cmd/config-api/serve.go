@@ -6,89 +6,168 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"strings"
 
+	"k8s.io/client-go/rest"
+
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/api"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/apply"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
-const (
-	settingsAddress  = ":8080"
-	publishedAddress = ":8081"
-	statePort        = "8081"
-)
-
-// serve runs one of the process types read, write and worker.
-func serve(ctx context.Context, process string, config *platform.Config, logger *slog.Logger) error {
+func serveWorker(ctx context.Context, config *platform.Config, logger *slog.Logger, account func() (*rest.Config, error)) error {
+	healthAddress, statePort := config.Port("F2_HEALTH_PORT"), config.Port("F2_STATE_PORT")
+	namespace, set := config.Required("F2_NAMESPACE"), config.Required("F2_MAIL_SERVERS")
+	if err := config.Err(); err != nil {
+		return err
+	}
 	settings, err := store.Open(ctx, "")
 	if err != nil {
 		return err
 	}
 	defer settings.Close()
-	service := platform.NewService(logger, platform.HealthAddress)
-
-	if process == "worker" {
-		namespace, set := config.Required("F2_NAMESPACE"), config.Required("F2_MAIL_SERVERS")
-		if err = config.Err(); err != nil {
-			return err
-		}
-		pods, podsErr := apply.NewPods(namespace, set, statePort)
-		if podsErr != nil {
-			return podsErr
-		}
-		service.Go(apply.NewWorker(logger, settings, apply.NewClient(pods)).Run)
-		return service.Run(ctx)
+	kubernetes, err := account()
+	if err != nil {
+		return fmt.Errorf("account of this pod: %w", err)
 	}
-
-	tokens := api.NewTokens(api.TokenRules{
-		Issuer:    config.Required("F2_ISSUER"),
-		Audience:  config.Required("F2_AUDIENCE"),
-		RoleClaim: config.Required("F2_ROLE_CLAIM"),
-		Role:      config.Required("F2_ADMINISTRATOR_ROLE"),
-	})
-	var gateway domain.Gateway
-	if process == "write" {
-		if gateway, err = readGateway(config); err != nil {
-			return err
-		}
-	}
-	if err = config.Err(); err != nil {
+	pods, err := apply.NewPods(kubernetes, namespace, set, strings.TrimPrefix(statePort, ":"))
+	if err != nil {
 		return err
 	}
-	service.Go(func(ctx context.Context) error { return tokens.Load(ctx, logger) })
-	handlers := api.New(logger, settings, tokens, gateway)
-	if process == "write" {
-		service.Serve(settingsAddress, handlers.Write())
-		return service.Run(ctx)
+	client, err := apply.NewClient(pods)
+	if err != nil {
+		return err
 	}
-	service.Serve(settingsAddress, handlers.Read())
-	service.Serve(publishedAddress, handlers.Published())
+	worker, err := apply.NewWorker(logger, settings, client)
+	if err != nil {
+		return err
+	}
+	service, err := platform.NewService(logger, healthAddress)
+	if err != nil {
+		return err
+	}
+	if err := service.Go(worker.Run); err != nil {
+		return err
+	}
 	return service.Run(ctx)
+}
+
+// apiSettings are the settings of the process types read and write.
+type apiSettings struct {
+	healthAddress, settingsAddress string
+	certificateFile, keyFile       string
+	rules                          api.TokenRules
+	// Only for read.
+	publishedAddress string
+	// Only for write.
+	gateway domain.Gateway
+}
+
+func readAPISettings(process string, config *platform.Config) (apiSettings, error) {
+	found := apiSettings{
+		healthAddress:   config.Port("F2_HEALTH_PORT"),
+		settingsAddress: config.Port("F2_SETTINGS_PORT"),
+		certificateFile: config.Required("F2_CERTIFICATE_FILE"),
+		keyFile:         config.Required("F2_KEY_FILE"),
+		rules: api.TokenRules{
+			Issuer:    config.Required("F2_ISSUER"),
+			Audience:  config.Required("F2_AUDIENCE"),
+			RoleClaim: config.Required("F2_ROLE_CLAIM"),
+			Role:      config.Required("F2_ADMINISTRATOR_ROLE"),
+		},
+	}
+	if process == "read" {
+		found.publishedAddress = config.Port("F2_PUBLISHED_PORT")
+		return found, config.Err()
+	}
+	gateway, err := readGateway(config)
+	found.gateway = gateway
+	return found, errors.Join(config.Err(), err)
+}
+
+// serveAPI runs one of the process types read and write.
+func serveAPI(ctx context.Context, process string, config *platform.Config, logger *slog.Logger) error {
+	found, err := readAPISettings(process, config)
+	if err != nil {
+		return err
+	}
+	settings, err := store.Open(ctx, "")
+	if err != nil {
+		return err
+	}
+	defer settings.Close()
+	tokens, err := api.NewTokens(found.rules)
+	if err != nil {
+		return err
+	}
+	handlers, err := api.New(logger, settings, tokens, found.gateway)
+	if err != nil {
+		return err
+	}
+	service, err := platform.NewService(logger, found.healthAddress)
+	if err != nil {
+		return err
+	}
+	err = service.Go(func(ctx context.Context) error { return tokens.Load(ctx, logger) })
+	if err != nil {
+		return err
+	}
+	certificate, err := platform.LoadCertificate(logger, found.certificateFile, found.keyFile)
+	if err != nil {
+		return err
+	}
+	if err := addHandlers(service, certificate, process, handlers, found); err != nil {
+		return err
+	}
+	return service.Run(ctx)
+}
+
+// The admin proxy is outside the mesh, so its port has an own certificate.
+func addHandlers(service *platform.Service, certificate *platform.Certificate, process string, handlers *api.API, found apiSettings) error {
+	settings := platform.Port{
+		Address: found.settingsAddress, Certificate: certificate, Sender: platform.ForwardedAddress, Handler: handlers.Read(), Fail: handlers.Fault,
+	}
+	if process == "write" {
+		write, err := handlers.Write()
+		if err != nil {
+			return err
+		}
+		settings.Handler = write
+		return service.Serve(settings)
+	}
+	return errors.Join(
+		service.Serve(settings),
+		service.Serve(platform.Port{
+			Address: found.publishedAddress, Sender: platform.ConnectionAddress, Handler: handlers.Published(), Fail: handlers.Fault,
+		}))
 }
 
 // readGateway reads the names, addresses and networks that no next hop may have. Each one is a list with commas.
 func readGateway(config *platform.Config) (domain.Gateway, error) {
-	var gateway domain.Gateway
-	for name := range strings.SplitSeq(config.Required("F2_GATEWAY_NAMES"), ",") {
-		gateway.Names = append(gateway.Names, strings.ToLower(strings.TrimSuffix(name, ".")))
-	}
+	// An empty entry is a host that this site does not have, e.g. the login host if it uses its own identity provider.
+	names := slices.DeleteFunc(strings.Split(config.Required("F2_GATEWAY_NAMES"), ","), func(name string) bool { return name == "" })
 	var faults error
+	var addresses []netip.Addr
 	for text := range strings.SplitSeq(config.Required("F2_GATEWAY_ADDRESSES"), ",") {
 		address, err := netip.ParseAddr(text)
 		if err != nil {
 			faults = errors.Join(faults, fmt.Errorf("setting F2_GATEWAY_ADDRESSES: %w", err))
 		}
-		gateway.Addresses = append(gateway.Addresses, address)
+		addresses = append(addresses, address)
 	}
+	var networks []netip.Prefix
 	for text := range strings.SplitSeq(config.Required("F2_CLUSTER_NETWORKS"), ",") {
 		network, err := netip.ParsePrefix(text)
 		if err != nil {
 			faults = errors.Join(faults, fmt.Errorf("setting F2_CLUSTER_NETWORKS: %w", err))
 		}
-		gateway.Networks = append(gateway.Networks, network)
+		networks = append(networks, network)
 	}
-	return gateway, faults
+	if faults != nil {
+		return domain.Gateway{}, faults
+	}
+	return domain.NewGateway(names, addresses, networks)
 }

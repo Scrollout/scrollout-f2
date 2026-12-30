@@ -1,8 +1,8 @@
 import { X509Certificate } from "node:crypto";
-import { connect, type ConnectionOptions } from "node:tls";
 import { expect, test } from "@playwright/test";
 import { sendMail, sendMails } from "./lib/mail.ts";
 import { kubectl, readSecret, run, runIn, runInNetworkOf, system, type Proxy, type TestClient } from "./lib/system.ts";
+import { handshake, keyExchanges, keyOf, permittedGroups } from "./lib/tls.ts";
 
 /** Changes the routes of a client, so only this file uses this client in the parallel parts. */
 const client: TestClient = "client-2";
@@ -14,60 +14,7 @@ async function openPorts(...addresses: string[]): Promise<Record<string, number[
 }
 
 async function route(action: "add" | "del", network: string): Promise<void> {
-  await runIn(client, ["busybox", "ip", "route", action, network, "via", system.mailAddress]);
-}
-
-interface Handshake {
-  readonly protocol: string | null;
-  readonly keyExchange: string;
-  readonly certificateKey: string;
-}
-
-/** Type and size of the key in a certificate, e.g. `ec secp384r1` or `rsa 2048`. */
-function keyOf(certificate: X509Certificate | undefined): string {
-  if (certificate === undefined) {
-    throw new Error("no certificate");
-  }
-  const { asymmetricKeyType, asymmetricKeyDetails } = certificate.publicKey;
-  return `${asymmetricKeyType} ${asymmetricKeyDetails?.namedCurve ?? asymmetricKeyDetails?.modulusLength}`;
-}
-
-/** Opens a TLS connection from the admin network, with a check of the certificate. */
-async function handshake(host: string, options: ConnectionOptions = {}): Promise<Handshake> {
-  const { promise, resolve, reject } = Promise.withResolvers<Handshake>();
-  const socket = connect({ host, port: 443, servername: host, ...options }, () => {
-    const info = socket.getEphemeralKeyInfo();
-    resolve({
-      protocol: socket.getProtocol(),
-      keyExchange: info !== null && "name" in info ? (info.name ?? "") : "",
-      certificateKey: keyOf(socket.getPeerX509Certificate()),
-    });
-    socket.destroy();
-  });
-  socket.once("error", reject);
-  return await promise;
-}
-
-/** What the client offers, and the key exchange that it gets. NSA: only the hybrid one and P-384 (ADR-044). */
-const permittedGroups = {
-  "X25519MLKEM768:P-384": "X25519MLKEM768",
-  "P-384": "secp384r1",
-  X25519: "refused",
-  "P-256": "refused",
-} as const;
-
-/** Tries each offer of `permittedGroups`. The function gives the key exchange, or throws the error of the connection. */
-async function keyExchanges(tryOffer: (groups: string) => Promise<string>): Promise<Record<string, string>> {
-  const results = await Promise.all(Object.keys(permittedGroups).map(async (groups) => {
-    try {
-      return [groups, await tryOffer(groups)] as const;
-    } catch (error) {
-      // Another error is no answer of the server to the offer.
-      expect(String(error)).toMatch(/handshake failure/iu);
-      return [groups, "refused"] as const;
-    }
-  }));
-  return Object.fromEntries(results);
+  void await runIn(client, ["busybox", "ip", "route", action, network, "via", system.mailAddress]);
 }
 
 const adminHosts = [system.adminHost, system.apiHost, system.loginHost];
@@ -84,14 +31,14 @@ test.describe("mail network", () => {
     const pods = await kubectl(["get", "pods", "--output", "jsonpath={.items[*].status.podIP}"]);
     const targets = [system.adminAddress, ...new Set(pods.split(" ").filter((address) => address !== ""))];
     const networks = [`${system.adminAddress}/32`, system.podNetwork, system.serviceNetwork];
-    await Promise.all(networks.map(async (network) => {
+    void await Promise.all(networks.map(async (network) => {
       await route("add", network);
     }));
     try {
       const open = await openPorts(...targets);
       expect(open).toEqual(Object.fromEntries(targets.map((address) => [address, []])));
     } finally {
-      await Promise.all(networks.map(async (network) => {
+      void await Promise.all(networks.map(async (network) => {
         await route("del", network);
       }));
     }
@@ -109,12 +56,24 @@ async function answerOfConfigRead(port: number): Promise<string> {
 test.describe("pod network", () => {
   test("a part with a right to one port of config-read does not reach the port for the admin proxy", async () => {
     // The right of the mail server. Without this answer, the refusal below would prove nothing.
-    expect(await answerOfConfigRead(8081)).toContain("HTTP/1.1 ");
-    const refused = await answerOfConfigRead(8080);
-    expect(refused).not.toContain("HTTP/1.1 ");
+    expect(await answerOfConfigRead(8081)).toContain("HTTP/1.");
+    const refused = await answerOfConfigRead(8443);
+    expect(refused).not.toContain("HTTP/1.");
     // The mesh closes the connection. A busy computer does not always add ": Connection reset by peer".
     expect(refused).toContain("wget: error getting response");
   });
+});
+
+// The pages and the settings API work in the other tests. So with this refusal, the admin proxy uses HTTPS to each part.
+test("no part behind the admin proxy answers plain HTTP", async () => {
+  for (const part of ["admin-ui", "config-read", "config-write", "keycloak"]) {
+    // oxlint-disable-next-line no-await-in-loop -- one part after the other.
+    const address = await podAddress("f2", `app=${part}`);
+    // oxlint-disable-next-line no-await-in-loop -- one part after the other.
+    const answer = await runIn("node", ["sh", "-c", 'wget -S -T 5 -O /dev/null "$1" 2>&1 || true', "sh", `http://${address}:8443/`]);
+    // The server of Go explains the fault with the status 400. Keycloak closes the connection.
+    expect(answer, part).toMatch(/ 400 Bad Request|error getting response/u);
+  }
 });
 
 /** Address of the first pod with a label. */
@@ -130,7 +89,7 @@ async function targetsOfTheProxies(): Promise<Map<string, string>> {
     podAddress("istio-system", "app=istiod"),
     runIn("next-hop-1", ["hostname", "-i"]),
   ]);
-  const parts = { "mta-in": 25, "admin-ui": 8080, "config-read": 8080, "config-write": 8080, keycloak: 8080 };
+  const parts = { "mta-in": 25, "admin-ui": 8443, "config-read": 8443, "config-write": 8443, keycloak: 8443 };
   const behindProxies = await Promise.all(
     Object.entries(parts).map(async ([part, port]) => [part, `${await podAddress("f2", `app=${part}`)}:${port}`] as const),
   );
@@ -224,7 +183,7 @@ async function decisionFor(curve: string): Promise<string> {
     await expect.poll(async () => await kubectl(["get", name, "--output", conditions])).toMatch(/Approved|Denied/u);
     return (await kubectl(["get", name, "--output", conditions])).includes("Denied") ? "refused" : "permitted";
   } finally {
-    await kubectl(["delete", name]);
+    void await kubectl(["delete", name]);
   }
 }
 

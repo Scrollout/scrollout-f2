@@ -3,6 +3,7 @@
 -- of its character set. It also finds what mail programs read in different ways, e.g. two boundaries.
 -- force_actions.conf then rejects the message.
 
+local rspamd_logger = require 'rspamd_logger'
 local rspamd_text = require 'rspamd_text'
 local rspamd_trie = require 'rspamd_trie'
 local rspamd_util = require 'rspamd_util'
@@ -271,16 +272,19 @@ local function has_unclear_boundary(task)
   local message = task:get_content()
   local is_found = false
   -- 0: upper and lower case are different, and no character has a special meaning.
-  rspamd_trie.create(boundaries, 0):match(message, function(number, place)
+  -- The result says only if a boundary is there. The function decides.
+  local _ = rspamd_trie.create(boundaries, 0):match(message, function(number, place)
     is_found = is_found or number > count or not is_alone_in_line(message, place[1], place[2])
     return is_found and 1 or 0
   end, true)
   return is_found
 end
 
--- A mail program joins such lines, and removes the space at their end (RFC 3676, section 4.2).
+-- A mail program joins such lines, and removes the space at their end (RFC 3676, section 4.2). It does not do this with
+-- the value "no", the default. Mail programs can read each unclear form as "yes", e.g. two values.
 local function has_joined_lines(part)
-  return (headers_of(part, 'Content-Type')[1] or ''):lower():find('delsp', 1, true) ~= nil
+  local header = headers_of(part, 'Content-Type')[1] or ''
+  return header:lower():find('delsp', 1, true) ~= nil and (read_parameter(header, 'delsp') or ''):lower() ~= 'no'
 end
 
 -- The sender calls the part a text, but Rspamd does not read it as one.
@@ -383,16 +387,18 @@ local link_starts = rspamd_trie.create({
 local function has_memory_for(used, text)
   used.bytes = used.bytes + #text
   if used.bytes <= most_bytes then
-    link_starts:match(text, function()
+    -- The result says only if a start is there. The function counts all of them.
+    local _ = link_starts:match(text, function()
       used.links = used.links + 1
       return used.links > most_link_starts and 1 or 0
     end)
   end
-  used.is_full = used.is_full or used.bytes > most_bytes or used.links > most_link_starts
-  return not used.is_full
+  used.is_incomplete = used.is_incomplete or used.bytes > most_bytes or used.links > most_link_starts
+  return not used.is_incomplete
 end
 
 -- Gives a reading of a part to the rules, if it has other ASCII characters than the readings before it.
+-- If Rspamd does not take it, the message gets the refusal.
 local function add_reading(readings, text)
   local key = ascii_of(text)
   for _, other in ipairs(readings.known) do
@@ -402,7 +408,9 @@ local function add_reading(readings, text)
   end
   readings.known[#readings.known + 1] = key
   if not readings.has_first or has_memory_for(readings.used, text) then
-    readings.task:inject_part(readings.kind, text, readings.part)
+    if not readings.task:inject_part(readings.kind, text, readings.part) then
+      readings.used.is_incomplete = true
+    end
   end
   readings.has_first = true
 end
@@ -449,12 +457,12 @@ local function add_readings(task, part, used)
   local names = character_sets(part, source)
   for index = 1, math.min(#names, most_character_sets) do
     -- Each further text would need memory, and the message gets the refusal anyway.
-    local text = not used.is_full and rspamd_util.to_utf8(source, names[index])
+    local text = not used.is_incomplete and rspamd_util.to_utf8(source, names[index])
     if text then
       add_with_joined_lines(readings, text)
     end
   end
-  return #names <= most_character_sets and not used.is_full
+  return #names <= most_character_sets and not used.is_incomplete
 end
 
 -- A bounce can have only the header of a multipart, and hides nothing.
@@ -484,45 +492,74 @@ local function is_not_read(part)
   return not has_valid_type(part)
 end
 
-rspamd_config:register_symbol({
-  name = 'F2_PART_NOT_READ',
-  type = 'normal',
-  group = 'mime',
-  score = 0.0,
-  callback = function(task)
-    for _, part in ipairs(task:get_parts() or {}) do
-      if is_not_read(part) then
-        local main, sub = part:get_type()
-        return true, 1.0, string.format('%s/%s', main or '', sub or '')
-      end
+-- Gives true and a reason if the rules cannot read the complete message.
+local function find_part_not_read(task)
+  for _, part in ipairs(task:get_parts() or {}) do
+    if is_not_read(part) then
+      local main, sub = part:get_type()
+      return true, string.format('%s/%s', main or '', sub or '')
     end
-    return has_unclear_boundary(task), 1.0, 'boundary'
-  end,
-})
+  end
+  return has_unclear_boundary(task), 'boundary'
+end
 
+-- Gives true and a reason if it cannot give each reading of the message to the rules.
 local function add_all_readings(task)
   local used = { links = 0, bytes = 0 }
   for _, part in ipairs(task:get_parts() or {}) do
     -- After a blank line there is no header, only text. Rspamd still takes the next lines for a header.
     local header = tostring(part:get_raw_headers() or '')
-    if header:find('^\r?\n') then
-      task:inject_part('text', header, part)
+    if header:find('^\r?\n') and not task:inject_part('text', header, part) then
+      return true, 'header not read'
     end
     if (part:is_text() or is_skipped_text(part)) and not add_readings(task, part, used) then
-      task:insert_result('F2_PART_NOT_READ', 1.0, 'too many readings')
-      return
+      return true, 'not each reading'
     end
+  end
+  return false
+end
+
+-- After a fault in a check, Rspamd would only write a line in its log, and the message would pass. So a fault counts as
+-- a part that is not read.
+local function run(check, task)
+  local has_run, is_found, reason = pcall(check, task)
+  if has_run then
+    return is_found, reason
+  end
+  rspamd_logger.errx(task, 'a check of rspamd.lua had a fault: %s', is_found)
+  return true, 'fault'
+end
+
+-- Without this error, Rspamd would start without the rule. With it, Rspamd does not start.
+local function register(rule)
+  local id = rspamd_config:register_symbol(rule)
+  if not id or id < 0 then
+    error('cannot register ' .. rule.name)
   end
 end
 
+register({
+  name = 'F2_PART_NOT_READ',
+  type = 'normal',
+  group = 'mime',
+  score = 0.0,
+  callback = function(task)
+    local is_found, reason = run(find_part_not_read, task)
+    return is_found, 1.0, reason
+  end,
+})
+
 -- Runs before the rules that read the text and its links.
-rspamd_config:register_symbol({
+register({
   name = 'F2_OTHER_READINGS',
   type = 'prefilter',
   group = 'mime',
   score = 0.0,
   callback = function(task)
-    add_all_readings(task)
+    local is_found, reason = run(add_all_readings, task)
+    if is_found then
+      task:insert_result('F2_PART_NOT_READ', 1.0, reason)
+    end
     return false
   end,
 })

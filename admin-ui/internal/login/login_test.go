@@ -2,21 +2,23 @@ package login_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-shared/expect"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/login"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/login/logintest"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store/storetest"
@@ -36,53 +38,27 @@ type system struct {
 func newSystem(t *testing.T) *system {
 	t.Helper()
 	s := &system{provider: logintest.New(t), database: storetest.New(t), log: &bytes.Buffer{}}
-	t.Cleanup(func() { sendersAreKnown(t, s.log) })
-	s.client = login.NewProvider(login.Settings{
+	t.Cleanup(func() { expect.KnownSenders(t, s.log.String()) })
+	s.client = expect.Must(login.NewProvider(login.Settings{
 		Issuer: s.provider.Issuer, ClientID: logintest.ClientID, ClientSecret: logintest.ClientSecret,
 		Scopes: []string{"openid", "profile"}, Address: address,
-	})
+	}))
 	data := s.database.Open(t)
 	logger := platform.NewLogger(s.log, "admin-ui", slog.LevelInfo)
 	sessions, err := session.New(logger, data, s.client, bytes.Repeat([]byte{7}, 32))
-	noError(t, err)
-	s.sessions, s.login = sessions, login.New(logger, data, sessions, s.client)
+	expect.NoError(t, err)
+	s.sessions, s.login = sessions, expect.Must(login.New(logger, data, sessions, s.client))
 	return s
 }
 
-// sendersAreKnown checks each warning and error of a request.
-func sendersAreKnown(t *testing.T, log *bytes.Buffer) {
-	t.Helper()
-	for text := range strings.Lines(log.String()) {
-		var line map[string]any
-		noError(t, json.Unmarshal([]byte(text), &line))
-		if (line["level"] == "WARN" || line["level"] == "ERROR") && line["sourceAddress"] == nil {
-			t.Errorf("the entry does not name the sender: %s", text)
-		}
-	}
-}
-
-func noError(t *testing.T, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func equal(t *testing.T, what string, got, want any) {
-	t.Helper()
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("%s = %+v, want %+v", what, got, want)
-	}
-}
-
 func send(handler http.HandlerFunc, method, target string, cookies ...*http.Cookie) *http.Response {
-	r := httptest.NewRequest(method, target, http.NoBody)
+	r := httptest.NewRequestWithContext(context.Background(), method, target, http.NoBody)
 	r.Header.Set("X-Forwarded-For", "192.0.2.7")
 	for _, cookie := range cookies {
 		r.AddCookie(cookie)
 	}
 	w := httptest.NewRecorder()
-	platform.Observe(slog.New(slog.DiscardHandler), handler).ServeHTTP(w, r)
+	expect.Must(platform.Observe(slog.New(slog.DiscardHandler), platform.ForwardedAddress, handler, http.NotFound)).ServeHTTP(w, r)
 	return w.Result()
 }
 
@@ -103,7 +79,7 @@ func cookie(t *testing.T, answer *http.Response, name string) *http.Cookie {
 
 func redirect(t *testing.T, answer *http.Response) string {
 	t.Helper()
-	equal(t, "status", answer.StatusCode, http.StatusSeeOther)
+	expect.Equal(t, "status", answer.StatusCode, http.StatusSeeOther)
 	return answer.Header.Get("Location")
 }
 
@@ -119,13 +95,13 @@ func (s *system) logoutPage(w http.ResponseWriter, r *http.Request) { s.login.Lo
 // that the Content Security Policy does not name.
 func goesOn(t *testing.T, answer *http.Response) string {
 	t.Helper()
-	equal(t, "status", answer.StatusCode, http.StatusOK)
-	equal(t, "redirect", answer.Header.Get("Location"), "")
+	expect.Equal(t, "status", answer.StatusCode, http.StatusOK)
+	expect.Equal(t, "redirect", answer.Header.Get("Location"), "")
 	target, found := strings.CutPrefix(answer.Header.Get("Refresh"), "0; url=")
-	equal(t, "the page goes on at once", found, true)
+	expect.Equal(t, "the page goes on at once", found, true)
 	link, err := io.ReadAll(answer.Body)
-	noError(t, err)
-	equal(t, "address of the link", string(link), target)
+	expect.NoError(t, err)
+	expect.Equal(t, "address of the link", string(link), target)
 	return target
 }
 
@@ -150,7 +126,7 @@ func (s *system) logIn(t *testing.T, cookies ...*http.Cookie) *http.Cookie {
 	t.Helper()
 	target, browser := s.start(t)
 	answer := s.callback(s.provider.Approve(t, target), append(cookies, browser)...)
-	equal(t, "address after the login", redirect(t, answer), "/domains")
+	expect.Equal(t, "address after the login", redirect(t, answer), "/domains")
 	if left := cookie(t, answer, "__Host-login"); left == nil || left.MaxAge >= 0 {
 		t.Error("the cookie of the login is still there")
 	}
@@ -176,7 +152,7 @@ func (s *system) event(t *testing.T, name string, want map[string]string) {
 	var last map[string]any
 	for text := range strings.Lines(s.log.String()) {
 		var line map[string]any
-		noError(t, json.Unmarshal([]byte(text), &line))
+		expect.NoError(t, json.Unmarshal([]byte(text), &line))
 		if line["msg"] == name {
 			last = line
 		}
@@ -185,7 +161,7 @@ func (s *system) event(t *testing.T, name string, want map[string]string) {
 		t.Fatalf("no line for %s in %s", name, s.log)
 	}
 	for key, value := range want {
-		equal(t, name+", "+key, last[key], any(value))
+		expect.Equal(t, name+", "+key, last[key], any(value))
 	}
 }
 
@@ -193,7 +169,7 @@ func (s *system) event(t *testing.T, name string, want map[string]string) {
 func (s *system) failure(t *testing.T, reason string) {
 	t.Helper()
 	s.event(t, "login", map[string]string{"result": "failure", "sourceAddress": "192.0.2.7"})
-	equal(t, "events", strings.Count(s.log.String(), `"msg":"login"`), 1)
+	expect.Equal(t, "events", strings.Count(s.log.String(), `"msg":"login"`), 1)
 	if !strings.Contains(s.log.String(), `"reason":"`+reason) {
 		t.Errorf("the log does not have the reason %q: %s", reason, s.log)
 	}
@@ -204,17 +180,17 @@ func TestLogin(t *testing.T) {
 	s := newSystem(t)
 	target, browser := s.start(t)
 	parsed, err := url.Parse(target)
-	noError(t, err)
+	expect.NoError(t, err)
 	// The login has no time limit below 20 hours (WCAG 2.2.1).
-	equal(t, "seconds for a login", browser.MaxAge, 24*60*60)
-	equal(t, "address of the provider", target[:len(s.provider.Issuer)+6], s.provider.Issuer+"/auth?")
-	equal(t, "redirect", parsed.Query().Get("redirect_uri"), address+"/login/callback")
-	equal(t, "scope", parsed.Query().Get("scope"), "openid profile")
+	expect.Equal(t, "seconds for a login", browser.MaxAge, 24*60*60)
+	expect.Equal(t, "address of the provider", target[:len(s.provider.Issuer)+6], s.provider.Issuer+"/auth?")
+	expect.Equal(t, "redirect", parsed.Query().Get("redirect_uri"), address+"/login/callback")
+	expect.Equal(t, "scope", parsed.Query().Get("scope"), "openid profile")
 
 	id := s.logIn(t).Value
 	opened, err := s.sessions.Open(t.Context(), id, session.Use)
-	noError(t, err)
-	equal(t, "account", opened.Account, store.Account{Issuer: s.provider.Issuer, Subject: "7", Name: "A Person"})
+	expect.NoError(t, err)
+	expect.Equal(t, "account", opened.Account, store.Account{Issuer: s.provider.Issuer, Subject: "7", Name: "A Person"})
 	if left := time.Until(opened.Tokens.Expires); left < 4*time.Minute || left > 5*time.Minute {
 		t.Errorf("the access token ends in %s", left)
 	}
@@ -235,7 +211,7 @@ func TestAProviderThatDoesNotNameTheEndOfItsTokens(t *testing.T) {
 			s.provider.NoRefresh.Store(withoutRefresh)
 			id := s.logIn(t).Value
 			opened, err := s.sessions.Open(t.Context(), id, session.Use)
-			noError(t, err)
+			expect.NoError(t, err)
 			token := opened.Tokens.Access
 			calls := s.provider.Calls()
 			for i := range 5 {
@@ -243,10 +219,10 @@ func TestAProviderThatDoesNotNameTheEndOfItsTokens(t *testing.T) {
 					s.provider.Away.Store(true)
 				}
 				opened, err = s.sessions.Open(t.Context(), id, []session.Purpose{session.Use, session.Watch}[i%2])
-				noError(t, err)
-				equal(t, "access token", opened.Tokens.Access, token)
+				expect.NoError(t, err)
+				expect.Equal(t, "access token", opened.Tokens.Access, token)
 			}
-			equal(t, "calls of the provider in the first minute", s.provider.Calls()-calls, 0)
+			expect.Equal(t, "calls of the provider in the first minute", s.provider.Calls()-calls, 0)
 		})
 	}
 }
@@ -270,24 +246,29 @@ func TestTheMethodForTheClientSecret(t *testing.T) {
 			s := newSystem(t)
 			s.provider.Methods = test.methods
 			_ = s.logIn(t)
-			equal(t, "HTTP Basic at the login", s.provider.Header("/token", "Authorization") != "", test.isBasic)
+			expect.Equal(t, "HTTP Basic at the login", s.provider.Header("/token", "Authorization") != "", test.isBasic)
 			calls := s.provider.Calls()
 			_, err := s.client.Refresh(t.Context(), store.Account{Subject: "7"}, session.Tokens{Refresh: "refresh"})
-			noError(t, err)
-			equal(t, "HTTP Basic at the renewal", s.provider.Header("/token", "Authorization") != "", test.isBasic)
-			equal(t, "calls for one renewal", s.provider.Calls()-calls, 1)
+			expect.NoError(t, err)
+			expect.Equal(t, "HTTP Basic at the renewal", s.provider.Header("/token", "Authorization") != "", test.isBasic)
+			expect.Equal(t, "calls for one renewal", s.provider.Calls()-calls, 1)
 		})
 	}
 }
 
+// A name of only spaces counts as an absent one, as in the settings API.
 func TestTheNameOfAnAccount(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
-	for _, step := range []struct{ without, want string }{{"name", "person"}, {"preferred_username", "7"}} {
-		s.provider.Claim(step.without, nil)
+	for _, step := range []struct {
+		claim string
+		value any
+		want  string
+	}{{"name", " ", "person"}, {"name", nil, "person"}, {"preferred_username", " \t", "7"}, {"preferred_username", nil, "7"}} {
+		s.provider.Claim(step.claim, step.value)
 		opened, err := s.sessions.Open(t.Context(), s.logIn(t).Value, session.Use)
-		noError(t, err)
-		equal(t, "name without "+step.without, opened.Account.Name, step.want)
+		expect.NoError(t, err)
+		expect.Equal(t, fmt.Sprintf("name with %s = %q", step.claim, step.value), opened.Account.Name, step.want)
 	}
 }
 
@@ -296,9 +277,9 @@ func TestEachLoginStartsANewSession(t *testing.T) {
 	s := newSystem(t)
 	first := s.logIn(t)
 	second := s.logIn(t, first)
-	equal(t, "same ID", first.Value == second.Value, false)
-	equal(t, "old session", s.isOpen(t, first.Value), false)
-	equal(t, "new session", s.isOpen(t, second.Value), true)
+	expect.Equal(t, "same ID", first.Value == second.Value, false)
+	expect.Equal(t, "old session", s.isOpen(t, first.Value), false)
+	expect.Equal(t, "new session", s.isOpen(t, second.Value), true)
 	s.event(t, "sessionEnded", map[string]string{"account": "7", "reason": "new login"})
 }
 
@@ -327,6 +308,8 @@ func TestWrongAnswersOfALogin(t *testing.T) {
 		"no nonce":       {before: func(p *logintest.Provider) { p.Claim("nonce", nil) }, reason: login.ReasonFailed},
 		"other audience": {before: func(p *logintest.Provider) { p.Claim("aud", "other") }, reason: login.ReasonFailed},
 		"old token":      {before: func(p *logintest.Provider) { p.Claim("exp", 1) }, reason: login.ReasonFailed},
+		"no person":      {before: func(p *logintest.Provider) { p.Claim("sub", nil) }, reason: login.ReasonFailed},
+		"only spaces":    {before: func(p *logintest.Provider) { p.Claim("sub", " ") }, reason: login.ReasonFailed},
 		"no answer":      {before: func(p *logintest.Provider) { p.Away.Store(true) }, reason: login.ReasonProviderAway},
 	}
 	for name, test := range tests {
@@ -343,7 +326,7 @@ func TestWrongAnswersOfALogin(t *testing.T) {
 				cookies = test.change(query, cookies)
 			}
 			answer := s.callback(query, cookies...)
-			equal(t, "address", redirect(t, answer), "/login?reason="+string(test.reason))
+			expect.Equal(t, "address", redirect(t, answer), "/login?reason="+string(test.reason))
 			if cookie(t, answer, "__Host-session") != nil {
 				t.Error("the answer starts a session")
 			}
@@ -362,8 +345,8 @@ func TestAnAnswerWorksOnce(t *testing.T) {
 	s := newSystem(t)
 	target, browser := s.start(t)
 	query := s.provider.Approve(t, target)
-	equal(t, "first use", redirect(t, s.callback(query, browser)), "/domains")
-	equal(t, "second use", redirect(t, s.callback(query, browser)), "/login?reason="+string(login.ReasonFailed))
+	expect.Equal(t, "first use", redirect(t, s.callback(query, browser)), "/domains")
+	expect.Equal(t, "second use", redirect(t, s.callback(query, browser)), "/login?reason="+string(login.ReasonFailed))
 	s.event(t, "login", map[string]string{"result": "failure"})
 }
 
@@ -372,7 +355,7 @@ func TestALoginWithoutTheProvider(t *testing.T) {
 	s := newSystem(t)
 	s.provider.Away.Store(true)
 	answer := send(s.startPage, http.MethodPost, "/login")
-	equal(t, "address", redirect(t, answer), "/login?reason="+string(login.ReasonProviderAway))
+	expect.Equal(t, "address", redirect(t, answer), "/login?reason="+string(login.ReasonProviderAway))
 	s.failure(t, "the identity provider does not answer")
 	s.provider.Away.Store(false)
 	_ = s.logIn(t)
@@ -383,11 +366,11 @@ func TestALoginWithoutTheDatabase(t *testing.T) {
 	s := newSystem(t)
 	target, browser := s.start(t)
 	query := s.provider.Approve(t, target)
-	noError(t, s.database.Drop(t.Context()))
-	equal(t, "start", redirect(t, send(s.startPage, http.MethodPost, "/login")), "/login?reason="+string(login.ReasonUnavailable))
+	expect.NoError(t, s.database.Drop(t.Context()))
+	expect.Equal(t, "start", redirect(t, send(s.startPage, http.MethodPost, "/login")), "/login?reason="+string(login.ReasonUnavailable))
 	s.failure(t, "the database does not answer")
 	s.log.Reset()
-	equal(t, "answer", redirect(t, s.callback(query, browser)), "/login?reason="+string(login.ReasonUnavailable))
+	expect.Equal(t, "answer", redirect(t, s.callback(query, browser)), "/login?reason="+string(login.ReasonUnavailable))
 	s.failure(t, "the database does not answer")
 }
 
@@ -396,24 +379,24 @@ func TestLogout(t *testing.T) {
 	s := newSystem(t)
 	browser := s.logIn(t)
 	opened, err := s.sessions.Open(t.Context(), browser.Value, session.Use)
-	noError(t, err)
+	expect.NoError(t, err)
 	answer := send(s.logoutPage, http.MethodPost, "/logout", browser)
 	target, err := url.Parse(goesOn(t, answer))
-	noError(t, err)
-	equal(t, "address", target.Scheme+"://"+target.Host+target.Path, s.provider.Issuer+"/logout")
-	equal(t, "query", target.Query(), url.Values{
+	expect.NoError(t, err)
+	expect.Equal(t, "address", target.Scheme+"://"+target.Host+target.Path, s.provider.Issuer+"/logout")
+	expect.Equal(t, "query", target.Query(), url.Values{
 		"id_token_hint": {opened.Tokens.ID}, "client_id": {logintest.ClientID}, "post_logout_redirect_uri": {address + "/login"},
 	})
 	if left := cookie(t, answer, "__Host-session"); left == nil || left.MaxAge >= 0 {
 		t.Error("the cookie is still there")
 	}
-	equal(t, "session", s.isOpen(t, browser.Value), false)
+	expect.Equal(t, "session", s.isOpen(t, browser.Value), false)
 	s.event(t, "logout", map[string]string{"account": "7", "reason": "requested by the person"})
 	if strings.Contains(s.log.String(), "eyJ") || strings.Contains(s.log.String(), browser.Value) {
 		t.Error("the log has a token or a cookie")
 	}
-	equal(t, "second logout", redirect(t, send(s.logoutPage, http.MethodPost, "/logout", browser)), "/login")
-	equal(t, "logout without a cookie", redirect(t, send(s.logoutPage, http.MethodPost, "/logout")), "/login")
+	expect.Equal(t, "second logout", redirect(t, send(s.logoutPage, http.MethodPost, "/logout", browser)), "/login")
+	expect.Equal(t, "logout without a cookie", redirect(t, send(s.logoutPage, http.MethodPost, "/logout")), "/login")
 }
 
 func TestALogoutThatTheProviderDoesNotOffer(t *testing.T) {
@@ -421,8 +404,8 @@ func TestALogoutThatTheProviderDoesNotOffer(t *testing.T) {
 	s := newSystem(t)
 	s.provider.NoLogout.Store(true)
 	browser := s.logIn(t)
-	equal(t, "address", redirect(t, send(s.logoutPage, http.MethodPost, "/logout", browser)), "/login?reason="+string(login.ReasonOnlyHere))
-	equal(t, "session", s.isOpen(t, browser.Value), false)
+	expect.Equal(t, "address", redirect(t, send(s.logoutPage, http.MethodPost, "/logout", browser)), "/login?reason="+string(login.ReasonOnlyHere))
+	expect.Equal(t, "session", s.isOpen(t, browser.Value), false)
 }
 
 func TestRefresh(t *testing.T) {
@@ -431,7 +414,7 @@ func TestRefresh(t *testing.T) {
 	person := store.Account{Issuer: s.provider.Issuer, Subject: "7"}
 	old := session.Tokens{Refresh: "refresh", ID: "old"}
 	got, err := s.client.Refresh(t.Context(), person, old)
-	noError(t, err)
+	expect.NoError(t, err)
 	if !strings.HasPrefix(got.Access, "access-") || !strings.HasPrefix(got.Refresh, "refresh-") || got.ID == "old" || time.Until(got.Expires) < 4*time.Minute {
 		t.Errorf("got the tokens %+v", got)
 	}
@@ -447,7 +430,7 @@ func TestRefresh(t *testing.T) {
 	calls := s.provider.Calls()
 	s.provider.Removed.Store(true)
 	refused("removed account", person, old)
-	equal(t, "calls for one refresh", s.provider.Calls()-calls, 1)
+	expect.Equal(t, "calls for one refresh", s.provider.Calls()-calls, 1)
 
 	s.provider.Removed.Store(false)
 	s.provider.Away.Store(true)
@@ -460,7 +443,7 @@ func TestRefresh(t *testing.T) {
 func TestAWrongSecretEndsNoSession(t *testing.T) {
 	t.Parallel()
 	provider := logintest.New(t)
-	client := login.NewProvider(login.Settings{Issuer: provider.Issuer, ClientID: logintest.ClientID, ClientSecret: "wrong", Address: address})
+	client := expect.Must(login.NewProvider(login.Settings{Issuer: provider.Issuer, ClientID: logintest.ClientID, ClientSecret: "wrong", Scopes: []string{"openid"}, Address: address}))
 	_, err := client.Refresh(t.Context(), store.Account{Subject: "7"}, session.Tokens{Refresh: "refresh"})
 	if err == nil || errors.Is(err, session.ErrRefused) {
 		t.Errorf("got the error %v", err)
@@ -473,7 +456,7 @@ func TestTheCircuitBreakerOpens(t *testing.T) {
 	s := newSystem(t)
 	person, old := store.Account{Subject: "7"}, session.Tokens{Refresh: "refresh"}
 	_, err := s.client.Refresh(t.Context(), person, old)
-	noError(t, err)
+	expect.NoError(t, err)
 	s.provider.Away.Store(true)
 	before := s.provider.Calls()
 	for range 10 {
@@ -486,17 +469,18 @@ func TestTheCircuitBreakerOpens(t *testing.T) {
 	if err == nil || errors.Is(err, session.ErrRefused) {
 		t.Errorf("open circuit breaker: got the error %v", err)
 	}
-	equal(t, "calls while the circuit breaker is open", s.provider.Calls(), before)
+	expect.Equal(t, "calls while the circuit breaker is open", s.provider.Calls(), before)
 }
 
 func TestAFaultOfTheLogoutNamesTheSender(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	s.provider.Away.Store(true)
-	id, err := s.sessions.Start(t.Context(), store.Account{Issuer: s.provider.Issuer, Subject: "7"}, session.Tokens{})
-	noError(t, err)
+	id, err := s.sessions.Start(t.Context(), store.Account{Issuer: s.provider.Issuer, Subject: "7", Name: "A Person"},
+		session.Tokens{Access: "access", Received: time.Now()})
+	expect.NoError(t, err)
 	answer := send(s.logoutPage, http.MethodPost, "/logout", session.NewCookie("__Host-session", id, 0))
-	equal(t, "address", redirect(t, answer), "/login?reason="+string(login.ReasonOnlyHere))
+	expect.Equal(t, "address", redirect(t, answer), "/login?reason="+string(login.ReasonOnlyHere))
 	s.event(t, "no logout at the identity provider", map[string]string{"sourceAddress": "192.0.2.7", "account": "7"})
 }
 
@@ -506,7 +490,7 @@ func TestCallsOfTheProviderCarryTheTrace(t *testing.T) {
 	const id, state = "0af7651916cd43dd8448eb211c80319c", "a=1,b=2"
 	in := http.Header{"Traceparent": {"00-" + id + "-b7ad6b7169203331-01"}, "Tracestate": {state}}
 	ctx := platform.WithTrace(t.Context(), platform.TraceFromHeader(in))
-	_, err := s.client.Refresh(ctx, store.Account{}, session.Tokens{Refresh: "unknown"})
+	_, err := s.client.Refresh(ctx, store.Account{Subject: "8"}, session.Tokens{Refresh: "unknown"})
 	if !errors.Is(err, session.ErrRefused) {
 		t.Errorf("Refresh = %v", err)
 	}
@@ -515,7 +499,7 @@ func TestCallsOfTheProviderCarryTheTrace(t *testing.T) {
 		if !strings.HasPrefix(got, "00-"+id+"-") || strings.Contains(got, "b7ad6b7169203331") {
 			t.Errorf("%s got the traceparent %q, want the same trace with an own span", path, got)
 		}
-		equal(t, path+", tracestate", s.provider.Header(path, "Tracestate"), state)
+		expect.Equal(t, path+", tracestate", s.provider.Header(path, "Tracestate"), state)
 	}
 
 	// The keys are loaded later, also for other requests. So this call has its own trace.

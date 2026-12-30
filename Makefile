@@ -22,11 +22,11 @@ NODE_RUN := docker run --rm $(USER_ARGS) -v $(CURDIR):/src -v $(CURDIR)/.cache/n
 COMPOSE := docker compose --file deploy/local/compose.yaml
 FIND := find . \( -name node_modules -o -name .cache \) -prune -o
 
-.PHONY: help start stop remove acceptance filter-check send test check contracts \
-	check-all check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts check-tools $(GO_MODULES:%=check-go-%)
+.PHONY: help start stop remove acceptance filter-check mutation-check send test check contracts \
+	check-all check-sql-text check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts check-tools $(GO_MODULES:%=check-go-%) $(GO_MODULES:%=mutation-check-%)
 
 help:
-	@echo "Targets: start [LAN_ADDRESS=<address>], stop, remove, check, test, acceptance [PART='<name> ...'], filter-check [STEP=<n>], send TO=<address> MESSAGE=<name>, contracts"
+	@echo "Targets: start [LAN_ADDRESS=<address>], stop, remove, check, test, acceptance [PART='<name> ...'], filter-check [STEP=<n>], mutation-check [BASE=<commit>], send TO=<address> MESSAGE=<name>, contracts"
 	@echo "With TEST='<regular expression>', the targets test, acceptance and filter-check run only the tests or messages with a matching name."
 
 # ---------- The local system ----------
@@ -54,23 +54,37 @@ send:
 filter-check:
 	@NODE_IMAGE=$(NODE_IMAGE) tests/acceptance/filter-check/run.sh $(STEP)
 
+# Changes one condition of the Go code at a time: the tests must see it. BASE=<commit> takes only the lines that are new since then.
+mutation-check: | .cache/go
+	@$(MAKE) --no-print-directory --jobs=2 --keep-going --output-sync=target $(GO_MODULES:%=mutation-check-%)
+
+$(GO_MODULES:%=mutation-check-%): mutation-check-%: check-tools
+	@MUTATIONS=$(or $(BASE),all) tools/check-go.sh $*
+
 # Runs only the Go tests, without the other checks.
 test: | .cache/go
-	@tools/test-go.sh $(GO_MODULES) tools
+	@tools/test-go.sh $(GO_MODULES)
 
 # All checks run at the same time. The output of each one stays together.
 check: | .cache/go .cache/npm
 	@$(MAKE) --no-print-directory --jobs=4 --keep-going --output-sync=target check-all
 	@echo "All checks passed."
 
-check-all: check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts $(GO_MODULES:%=check-go-%)
+check-all: check-sql-text check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts $(GO_MODULES:%=check-go-%)
 
 .cache/go .cache/npm:
 	@mkdir -p $@
 
+# The checkers come from the shared codebase, and other tools from their projects. tools/go.mod has all versions.
 check-tools:
-	@echo "== tools: go.mod, golangci-lint, tests and build"
-	@$(GO_RUN) -w /src/tools $(GO_IMAGE) sh -c 'go mod tidy -diff && golangci-lint run ./... && go test ./... && mkdir -p /cache/bin && go build -o /cache/bin/ tool'
+	@echo "== tools: go.mod and build"
+	@$(GO_RUN) -w /src/tools $(GO_IMAGE) sh -c 'go mod tidy -diff && mkdir -p /cache/bin && go build -o /cache/bin/ tool'
+
+# All tracked and new files of each language, except the .sql files.
+check-sql-text: check-tools
+	@echo "== SQL text is only in .sql files"
+	@git ls-files --cached --others --exclude-standard | grep -v '\.sql$$' | while read -r file; do if [ -f "$$file" ]; then echo "$$file"; fi; done | \
+		docker run --rm -i $(USER_ARGS) -v $(CURDIR):/src:ro -w /src $(GO_IMAGE) .cache/go/bin/sqltext
 
 $(GO_MODULES:%=check-go-%): check-go-%: check-tools
 	@tools/check-go.sh $*
@@ -78,10 +92,9 @@ $(GO_MODULES:%=check-go-%): check-go-%: check-tools
 check-node:
 	@$(NODE_RUN) $(NODE_IMAGE) bash tools/check-node.sh
 
-# SC2250: braces around each variable, style only. SC2310 and SC2312: a note about each function in a condition.
 check-shell:
 	@echo "== ShellCheck"
-	@$(FIND) -name '*.sh' -print0 | xargs -0 docker run --rm -v $(CURDIR):/mnt:ro $(SHELLCHECK_IMAGE) --enable=all --exclude=SC2250,SC2310,SC2312
+	@$(FIND) -name '*.sh' -print0 | xargs -0 docker run --rm -v $(CURDIR):/mnt:ro $(SHELLCHECK_IMAGE) --enable=all
 
 check-docker:
 	@echo "== hadolint"
@@ -91,6 +104,9 @@ check-docker:
 check-lua:
 	@echo "== Luacheck"
 	@$(FIND) -name '*.lua' -print0 | xargs -0 docker run --rm -v $(CURDIR):/src:ro -w /src $(LUACHECK_IMAGE) --std luajit --globals rspamd_config --max-cyclomatic-complexity 10 --
+	@echo "== Rspamd: faults in the own rules"
+	@docker run --rm --network none -v $(CURDIR)/content-filter:/src:ro -e F2_RULES=/src/local.d --entrypoint rspamadm \
+		$$(sed -n 's/^FROM \(rspamd\/rspamd:.*\)$$/\1/p' content-filter/Dockerfile) lua /src/tests/faults.lua
 
 check-helm:
 	@echo "== helm lint"

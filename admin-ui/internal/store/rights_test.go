@@ -30,7 +30,7 @@ func errorCode(err error) string {
 	return err.Error()
 }
 
-// The access of each role to the databases is in the tests of config-api, because one file sets it for all databases.
+// The access before the migrations is in the tests of config-api, because one file sets it for all databases.
 func TestRightsOfTheService(t *testing.T) {
 	t.Parallel()
 	database := storetest.New(t)
@@ -43,8 +43,7 @@ func TestRightsOfTheService(t *testing.T) {
 		want, name, _ := strings.Cut(title, " | ")
 		_ = t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			// The rollback keeps the state for the other attempts.
-			err := database.Run(t.Context(), storetest.Service, "BEGIN;\n"+statements+"\nROLLBACK;")
+			err := database.Try(t.Context(), storetest.Service, statements)
 			if got := errorCode(err); got != want {
 				t.Errorf("got %s, want %s: %v", got, want, err)
 			}
@@ -52,6 +51,22 @@ func TestRightsOfTheService(t *testing.T) {
 	}
 	if len(parts) < 35 {
 		t.Errorf("only %d attempts", len(parts))
+	}
+}
+
+func TestTheMigrationsOpenTheDatabaseForTheService(t *testing.T) {
+	t.Parallel()
+	database := storetest.New(t)
+	for role, want := range map[string]string{
+		storetest.Service: "allowed", storetest.Migration: "allowed",
+		"config-read": "42501", "config-write": "42501", "config-worker": "42501", "config-migrate": "42501", "keycloak": "42501",
+	} {
+		_ = t.Run(role, func(t *testing.T) {
+			t.Parallel()
+			if got := errorCode(database.Run(t.Context(), role, "")); got != want {
+				t.Errorf("got %s, want %s", got, want)
+			}
+		})
 	}
 }
 

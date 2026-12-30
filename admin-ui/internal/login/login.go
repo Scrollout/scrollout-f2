@@ -16,7 +16,9 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
+	"github.com/Scrollout/scrollout-f2-shared/assert"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/events"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 )
@@ -35,7 +37,19 @@ const (
 )
 
 // Address is the login page with a reason.
-func Address(reason Reason) string { return "/login?reason=" + string(reason) }
+func Address(reason Reason) string {
+	assert.Require(assert.Parameter("reason", reason.isKnown(), "use a reason of this package"))
+	return "/login?reason=" + string(reason)
+}
+
+func (r Reason) isKnown() bool {
+	switch r {
+	case ReasonFailed, ReasonProviderAway, ReasonUnavailable, ReasonEnded, ReasonOnlyHere:
+		return true
+	default:
+		return false
+	}
+}
 
 const (
 	// It binds a login attempt to one browser.
@@ -60,8 +74,14 @@ type Login struct {
 }
 
 // New needs a provider that Sessions uses too.
-func New(logger *slog.Logger, attempts *store.Store, sessions *session.Sessions, provider *Provider) *Login {
-	return &Login{logger: logger, store: attempts, sessions: sessions, provider: provider}
+func New(logger *slog.Logger, attempts *store.Store, sessions *session.Sessions, provider *Provider) (*Login, error) {
+	if err := errors.Join(
+		assert.Present("logger", logger), assert.Present("attempts", attempts),
+		assert.Present("sessions", sessions), assert.Present("provider", provider),
+	); err != nil {
+		return nil, err
+	}
+	return &Login{logger: logger, store: attempts, sessions: sessions, provider: provider}, nil
 }
 
 // ShowLink sends a page with a link to this address.
@@ -69,6 +89,7 @@ type ShowLink func(w http.ResponseWriter, r *http.Request, target string)
 
 // Start sends the browser to the identity provider.
 func (l *Login) Start(w http.ResponseWriter, r *http.Request, show ShowLink) {
+	assert.Require(assert.Present("show", show))
 	state := randomText()
 	attempt := store.LoginAttempt{Nonce: randomText(), CodeVerifier: oauth2.GenerateVerifier()}
 	target, err := l.provider.loginAddress(r.Context(), state, attempt)
@@ -78,7 +99,7 @@ func (l *Login) Start(w http.ResponseWriter, r *http.Request, show ShowLink) {
 		}
 	}
 	if err != nil {
-		l.logEvent(r, slog.LevelWarn, platform.EventLogin, store.Account{}, "failure", err.Error())
+		l.logEvent(r, slog.LevelWarn, events.EventLogin, store.Account{}, "failure", err.Error())
 		redirect(w, r, Address(reasonOf(err)))
 		return
 	}
@@ -91,14 +112,14 @@ func (l *Login) Callback(w http.ResponseWriter, r *http.Request) {
 	id, account, err := l.finish(r)
 	http.SetCookie(w, session.NewCookie(cookieName, "", -1))
 	if err != nil {
-		l.logEvent(r, slog.LevelWarn, platform.EventLogin, account, "failure", err.Error())
+		l.logEvent(r, slog.LevelWarn, events.EventLogin, account, "failure", err.Error())
 		redirect(w, r, Address(reasonOf(err)))
 		return
 	}
 	r = r.WithContext(platform.WithAccount(r.Context(), account.Subject))
 	l.endOld(r)
 	session.SetCookie(w, id)
-	l.logEvent(r, slog.LevelInfo, platform.EventLogin, account, "success", "")
+	l.logEvent(r, slog.LevelInfo, events.EventLogin, account, "success", "")
 	redirect(w, r, "/domains")
 }
 
@@ -109,7 +130,8 @@ func (l *Login) finish(r *http.Request) (string, store.Account, error) {
 		return "", store.Account{}, err
 	}
 	query := r.URL.Query()
-	if err = l.checkAnswer(query); err != nil {
+	err = l.checkAnswer(query)
+	if err != nil {
 		return "", store.Account{}, err
 	}
 	account, tokens, err := l.provider.finish(r.Context(), query.Get("code"), attempt)
@@ -164,14 +186,17 @@ func (l *Login) endOld(r *http.Request) {
 	old, err := l.sessions.End(r.Context(), id)
 	switch {
 	case err == nil:
-		l.logEvent(r, slog.LevelInfo, platform.EventSessionEnded, old.Account, "", "new login")
+		l.logEvent(r, slog.LevelInfo, events.EventSessionEnded, old.Account, "", "new login")
 	case !errors.Is(err, session.ErrEnded):
 		l.logger.WarnContext(r.Context(), "the old session stays until its time limit", slog.Any("error", err))
+	default:
+		// It ended before.
 	}
 }
 
 // Logout ends the session here first, then at the provider.
 func (l *Login) Logout(w http.ResponseWriter, r *http.Request, show ShowLink) {
+	assert.Require(assert.Present("show", show))
 	ended, err := l.sessions.End(r.Context(), session.IDOf(r))
 	if errors.Is(err, session.ErrEnded) {
 		session.DeleteCookie(w)
@@ -184,12 +209,13 @@ func (l *Login) Logout(w http.ResponseWriter, r *http.Request, show ShowLink) {
 		redirect(w, r, Address(ReasonUnavailable))
 		return
 	}
-	r = r.WithContext(platform.WithAccount(r.Context(), ended.Account.Subject))
+	ctx := platform.WithAccount(r.Context(), ended.Account.Subject)
+	r = r.WithContext(ctx)
 	session.DeleteCookie(w)
-	l.logEvent(r, slog.LevelInfo, platform.EventLogout, ended.Account, "", "requested by the person")
-	target, err := l.provider.logoutAddress(r.Context(), ended.Tokens.ID)
+	l.logEvent(r, slog.LevelInfo, events.EventLogout, ended.Account, "", "requested by the person")
+	target, err := l.provider.logoutAddress(ctx, ended.Tokens.ID)
 	if err != nil {
-		l.logger.WarnContext(r.Context(), "no logout at the identity provider", slog.Any("error", err))
+		l.logger.WarnContext(ctx, "no logout at the identity provider", slog.Any("error", err))
 	}
 	if target == "" {
 		redirect(w, r, Address(ReasonOnlyHere))
@@ -198,8 +224,8 @@ func (l *Login) Logout(w http.ResponseWriter, r *http.Request, show ShowLink) {
 	goOn(w, r, target, show)
 }
 
-func (l *Login) logEvent(r *http.Request, level slog.Level, event platform.Event, account store.Account, result, reason string) {
-	platform.LogEvent(r, l.logger, level, event,
+func (l *Login) logEvent(r *http.Request, level slog.Level, event events.Event, account store.Account, result, reason string) {
+	events.LogEvent(r, l.logger, level, event,
 		slog.String("result", result), slog.String("reason", reason), slog.String("account", account.Subject))
 }
 

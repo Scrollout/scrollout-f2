@@ -13,7 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Scrollout/scrollout-f2/smtp-access/internal/platform"
+	"github.com/Scrollout/scrollout-f2-shared/assert"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
+	"github.com/Scrollout/scrollout-f2-shared/wait"
 )
 
 const (
@@ -47,13 +49,17 @@ type Revisions struct {
 }
 
 // Open loads the copy, so this server can work while the control plane is away.
-func Open(logger *slog.Logger, folder *Folder, source Source) (*Revisions, error) {
+func Open(ctx context.Context, logger *slog.Logger, folder *Folder, source Source) (*Revisions, error) {
+	if err := errors.Join(
+		assert.Present("logger", logger), assert.Present("folder", folder), assert.Present("source", source),
+	); err != nil {
+		return nil, err
+	}
 	r := &Revisions{
 		logger: logger, folder: folder, source: source,
 		loaded: map[Number]*Revision{}, files: map[Number]bool{}, refused: map[Number]Reason{},
 		marked: map[Number]bool{}, old: map[Number]time.Time{},
 	}
-	ctx := context.Background()
 	state, stateErr := folder.readState()
 	if stateErr != nil {
 		state = savedState{}
@@ -125,21 +131,21 @@ func (r *Revisions) Get(number Number) *Revision {
 
 // Run fetches and applies revisions until the context ends.
 func (r *Revisions) Run(ctx context.Context) error {
-	backoff := platform.Backoff{First: 250 * time.Millisecond, Max: time.Second}
+	backoff := wait.Backoff{First: 250 * time.Millisecond, Max: time.Second}
 	for {
-		wait := interval
+		pause := interval
 		// Each round is one trace, also in the log of config-read.
 		round := platform.WithTrace(ctx, platform.NewTrace())
 		if err := r.Round(round); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			wait = backoff.Next()
-			r.logger.WarnContext(round, "the round failed and starts again", slog.Any("error", err), slog.Int64("waitMs", wait.Milliseconds()))
+			pause = backoff.Next()
+			r.logger.WarnContext(round, "the round failed and starts again", slog.Any("error", err), slog.Int64("waitMs", pause.Milliseconds()))
 		} else {
 			backoff.Reset()
 		}
-		if err := platform.Wait(ctx, wait); err != nil {
+		if err := wait.For(ctx, pause); err != nil {
 			return err
 		}
 	}
@@ -159,9 +165,35 @@ func (r *Revisions) Round(ctx context.Context) error {
 		r.useNewest(ctx)
 		r.incomplete = false
 	}
+	if fault := r.checkState(); fault != nil {
+		// Mail continues with the settings in memory. The next round tries again.
+		return errors.Join(err, fault)
+	}
 	// First the number, then the removal: a stop between both must not leave a number without its file.
 	saved := r.saveState(ctx)
 	return errors.Join(err, r.clean(saved))
+}
+
+// checkState tests what each complete round leaves. A fault means a mistake of the program, so nothing goes to the disk.
+func (r *Revisions) checkState() error {
+	_, isRefused := r.refused[r.active]
+	numbers := slices.Collect(maps.Keys(r.loaded))
+	return errors.Join(
+		always("the revision in use is loaded", r.active == 0 || r.loaded[r.active] != nil),
+		always("the revision in use is not refused", !isRefused),
+		always("each loaded revision has a file", !slices.ContainsFunc(numbers, func(number Number) bool { return !r.files[number] })),
+		always("each loaded revision has its own number", !slices.ContainsFunc(numbers, func(number Number) bool { return r.loaded[number].Number != number })),
+	)
+}
+
+// always gives an error if a rule of this package does not hold.
+//
+//assertions:check
+func always(rule string, holds bool) error {
+	if holds {
+		return nil
+	}
+	return fmt.Errorf("mistake of the program, broken rule: %s", rule)
 }
 
 func (r *Revisions) takeList(list List) {
@@ -202,8 +234,8 @@ func (r *Revisions) newestUsable() Number {
 	var newest Number
 	for number, revision := range r.loaded {
 		_, refused := r.refused[number]
-		if number > newest && !refused && !r.marked[number] && !r.blocked(number, revision.Base) {
-			newest = number
+		if !refused && !r.marked[number] && !r.blocked(number, revision.Base) {
+			newest = max(newest, number)
 		}
 	}
 	return newest
@@ -234,6 +266,10 @@ func (r *Revisions) use(ctx context.Context, number Number) {
 	r.active = number
 	r.mutex.Unlock()
 	r.logger.InfoContext(ctx, "revisionInUse", slog.String("revision", number.String()), slog.String("before", before.String()))
+	if revision := r.loaded[number]; revision != nil && revision.ignored != nil {
+		r.logger.WarnContext(ctx, "config-api is newer, and this version ignores a field of the revision",
+			slog.String("revision", number.String()), slog.Any("error", revision.ignored))
+	}
 }
 
 // loadAll takes the lowest number first, so a base comes before the revisions that were built from it.
@@ -257,12 +293,12 @@ func (r *Revisions) loadAll(ctx context.Context) error {
 
 // load brings one revision to the disk, or refuses it. It returns an error if the next round must try again.
 func (r *Revisions) load(ctx context.Context, number Number) error {
-	waits := platform.Backoff{First: 100 * time.Millisecond, Max: 200 * time.Millisecond}
+	waits := wait.Backoff{First: 100 * time.Millisecond, Max: 200 * time.Millisecond}
 	var reason Reason
 	var fault error
 	for try := range tries {
 		if try > 0 {
-			if err := platform.Wait(ctx, waits.Next()); err != nil {
+			if err := wait.For(ctx, waits.Next()); err != nil {
 				return err
 			}
 		}

@@ -10,8 +10,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sony/gobreaker/v2"
 
+	"github.com/Scrollout/scrollout-f2-shared/assert"
+	"github.com/Scrollout/scrollout-f2-shared/postgres"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store/queries"
 )
 
@@ -26,6 +27,18 @@ type Account struct {
 	Issuer  string
 	Subject string
 	Name    string
+}
+
+func (a Account) check() error {
+	return errors.Join(
+		assert.Text("Account.Issuer", a.Issuer), assert.Text("Account.Subject", a.Subject), assert.Text("Account.Name", a.Name))
+}
+
+// isHash refuses the zero value, because no SHA-256 gives it.
+//
+//assertions:check
+func isHash(parameter string, hash Hash) error {
+	return assert.Parameter(parameter, hash != Hash{}, "use a SHA-256")
 }
 
 // Session is one login of one browser.
@@ -50,7 +63,8 @@ type LoginAttempt struct {
 type Store struct {
 	pool    *pgxpool.Pool
 	queries *queries.Queries
-	breaker *gobreaker.CircuitBreaker[struct{}]
+	// While PostgreSQL is away, each request gets its answer at once.
+	guard *postgres.Guard
 	// One place for each renewal that runs.
 	renewals chan struct{}
 }
@@ -80,7 +94,15 @@ func Open(ctx context.Context, address string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("prepare the connection pool: %w", err)
 	}
-	return &Store{pool: pool, queries: queries.New(pool), breaker: newBreaker(), renewals: make(chan struct{}, maxRenewals)}, nil
+	sender, err := queries.New(pool)
+	if err != nil {
+		return nil, err
+	}
+	guard, err := postgres.NewGuard(5*time.Second, isAway)
+	if err != nil {
+		return nil, err
+	}
+	return &Store{pool: pool, queries: sender, guard: guard, renewals: make(chan struct{}, maxRenewals)}, nil
 }
 
 // Close ends all connections.
@@ -89,10 +111,10 @@ func (s *Store) Close() { s.pool.Close() }
 // transaction states the hash first, because the row rules show nothing without it.
 // It keeps the writes of the function only if it returns no error.
 func (s *Store) transaction(ctx context.Context, hash Hash, work func(context.Context, *queries.Queries) error) error {
-	return s.ask(ctx, func(ctx context.Context) error {
+	return s.guard.Ask(ctx, func(ctx context.Context) error {
 		return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 			q := s.queries.WithTx(tx)
-			if err := q.StateHash(ctx, hash[:]); err != nil {
+			if err := q.StateHash(ctx, hash); err != nil {
 				return fmt.Errorf("state the hash: %w", err)
 			}
 			return work(ctx, q)

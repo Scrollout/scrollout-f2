@@ -12,6 +12,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/Scrollout/scrollout-f2-shared/assert"
 )
 
 const (
@@ -23,8 +25,8 @@ const (
 // Folder is the copy on the disk of this server. A file with its final name is complete.
 type Folder struct {
 	root *os.Root
-	// A test can stop the work before any step on the disk.
-	before func(step string) error
+	// Each step on the disk goes through this function, so a test can stop the work before any step.
+	do func(step string, action func() error) error
 }
 
 // sealed is the content of each file.
@@ -43,6 +45,9 @@ type savedState struct {
 
 // OpenFolder prepares the folder. It must exist.
 func OpenFolder(name string) (*Folder, error) {
+	if err := assert.Text("name", name); err != nil {
+		return nil, err
+	}
 	root, err := os.OpenRoot(name)
 	if err != nil {
 		return nil, fmt.Errorf("open the settings folder: %w", err)
@@ -50,8 +55,10 @@ func OpenFolder(name string) (*Folder, error) {
 	if err := root.Mkdir(revisionFolder, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, errors.Join(fmt.Errorf("prepare the settings folder: %w", err), root.Close())
 	}
-	return &Folder{root: root, before: func(string) error { return nil }}, nil
+	return &Folder{root: root, do: work}, nil
 }
+
+func work(_ string, action func() error) error { return action() }
 
 // Close releases the folder.
 func (f *Folder) Close() error { return f.root.Close() }
@@ -82,15 +89,18 @@ func (f *Folder) numbers() ([]Number, error) {
 func (f *Folder) readRevision(number Number) ([]byte, error) { return f.read(revisionFile(number)) }
 
 func (f *Folder) writeRevision(number Number, content []byte) error {
+	if err := errors.Join(
+		assert.Parameter("number", number > 0, "use the number of a revision"),
+		assert.Parameter("content", len(content) > 0, "use the answer of config-read"),
+	); err != nil {
+		return err
+	}
 	return f.write(revisionFile(number), content)
 }
 
 // removeRevision returns without an error only if the file is gone, also after a power failure.
 func (f *Folder) removeRevision(number Number) error {
-	if err := f.before("remove"); err != nil {
-		return err
-	}
-	if err := f.root.Remove(revisionFile(number)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := f.do("remove", func() error { return f.root.Remove(revisionFile(number)) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return f.syncFolder(revisionFolder)
@@ -102,7 +112,9 @@ func (f *Folder) readState() (savedState, error) {
 	if err != nil {
 		return state, err
 	}
-	return state, json.Unmarshal(content, &state)
+	// Not in one line: Go does not say if it copies the state before or after this call.
+	err = json.Unmarshal(content, &state)
+	return state, err
 }
 
 // read checks the checksum.
@@ -128,16 +140,10 @@ func (f *Folder) write(name string, content []byte) error {
 		return err
 	}
 	file := slices.Concat([]byte(`{"sha256":"`+checksum(compact.Bytes())+`","content":`), compact.Bytes(), []byte("}\n"))
-	if err := f.before("write"); err != nil {
+	if err := f.do("write", func() error { return f.writePart(name+partSuffix, file) }); err != nil {
 		return err
 	}
-	if err := f.writePart(name+partSuffix, file); err != nil {
-		return err
-	}
-	if err := f.before("rename"); err != nil {
-		return err
-	}
-	if err := f.root.Rename(name+partSuffix, name); err != nil {
+	if err := f.do("rename", func() error { return f.root.Rename(name+partSuffix, name) }); err != nil {
 		return err
 	}
 	return f.syncFolder(path.Dir(name))
@@ -149,23 +155,18 @@ func (f *Folder) writePart(name string, content []byte) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
-	if _, err := file.Write(content); err != nil {
-		return err
-	}
-	return file.Sync()
+	_, err = file.Write(content)
+	return errors.Join(err, f.do("sync file", file.Sync))
 }
 
 // syncFolder brings new and removed names to the disk.
 func (f *Folder) syncFolder(name string) (err error) {
-	if err = f.before("sync"); err != nil {
-		return err
-	}
 	folder, err := f.root.Open(name)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, folder.Close()) }()
-	return folder.Sync()
+	return f.do("sync", folder.Sync)
 }
 
 func checksum(content []byte) string {

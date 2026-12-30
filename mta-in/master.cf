@@ -1,5 +1,6 @@
 # service  type  private unpriv  chroot  wakeup  maxproc command
 # The proxy gives the address of the client.
+# start.sh replaces the name "smtp" with the port from the environment.
 # One process keeps each lookup result for its whole life, so it takes only one connection.
 smtp       inet  n       -       n       -       -       smtpd
   -o smtpd_upstream_proxy_protocol=haproxy
@@ -10,7 +11,7 @@ cleanup    unix  n       -       n       -       0       cleanup
 # For the bounces of Postfix. smtp-access gives a bounce to an outside sender the transport "smtp". Each other one takes the usual way.
 # The two empty settings: otherwise, a header of the returned message could choose the way.
 cleanup-bounce unix n    -       n       -       0       cleanup
-  -o header_checks=socketmap:inet:smtp-access:10032:bounces
+  -o header_checks=socketmap:inet:$f2_socketmap:bounces
   -o mime_header_checks=
   -o nested_header_checks=
 qmgr       unix  n       -       n       300     1       qmgr

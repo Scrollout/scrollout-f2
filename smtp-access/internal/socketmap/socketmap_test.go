@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions/revisionstest"
+	"github.com/Scrollout/scrollout-f2/smtp-access/internal/tcp"
 )
 
 func netstring(text string) string { return fmt.Sprintf("%d:%s,", len(text), text) }
@@ -24,7 +26,7 @@ func ask(t *testing.T, maps *Maps, text string) string {
 func TestAnswers(t *testing.T) {
 	t.Parallel()
 	settings := &revisionstest.Settings{}
-	maps := New(settings.Current)
+	maps := expect.Must(New(settings.Current))
 	if got := ask(t, maps, netstring("domains a.example")); got != netstring("TEMP no settings") {
 		t.Errorf("without settings: %q", got)
 	}
@@ -92,4 +94,11 @@ func FuzzReadNetstring(f *testing.F) {
 			t.Errorf("%q, %q, %v", got, left, err)
 		}
 	})
+}
+
+func TestARequestHasALimit(t *testing.T) {
+	t.Parallel()
+	maps := expect.Must(New((&revisionstest.Settings{}).Current))
+	expect.Equal(t, "largest one", ask(t, maps, netstring(strings.Repeat("a", tcp.MaxRequest))), netstring("TEMP no settings"))
+	expect.Equal(t, "one byte more", ask(t, maps, netstring(strings.Repeat("a", tcp.MaxRequest+1))), "the request is too large")
 }

@@ -10,19 +10,20 @@ import (
 	"github.com/getkin/kin-openapi/routers"
 	"github.com/getkin/kin-openapi/routers/gorillamux"
 
+	"github.com/Scrollout/scrollout-f2-shared/expect"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/apply"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
 )
 
 func loadContract(t *testing.T) routers.Router {
 	t.Helper()
 	document, err := openapi3.NewLoader().LoadFromFile("../../../contracts/published-revisions.openapi.yaml")
-	noError(t, err)
-	noError(t, document.Validate(t.Context()))
+	expect.NoError(t, err)
+	expect.NoError(t, document.Validate(t.Context()))
 	document.Servers = nil
 	router, err := gorillamux.NewRouter(document)
-	noError(t, err)
+	expect.NoError(t, err)
 	return router
 }
 
@@ -68,9 +69,9 @@ func TestTheQuestionForTheStateMeetsTheContract(t *testing.T) {
 	trace := platform.NewTrace()
 	used := contractServer(t, trace, `{"current":7,"refused":[{"revision":8,"reason":"invalidContent"}],"removed":[6]}`)
 	unused := contractServer(t, trace, `{"refused":[],"removed":[]}`)
-	states, err := apply.NewClient(addresses{used, unused}).States(platform.WithTrace(t.Context(), trace))
-	noError(t, err)
-	equal(t, "states", states, []apply.State{
+	states, err := expect.Must(apply.NewClient(addresses{used, unused})).States(platform.WithTrace(t.Context(), trace))
+	expect.NoError(t, err)
+	expect.Equal(t, "states", states, []apply.State{
 		{Current: 7, Refused: map[domain.RevisionNumber]string{8: "invalidContent"}, Removed: []domain.RevisionNumber{6}},
 		{Refused: map[domain.RevisionNumber]string{}, Removed: []domain.RevisionNumber{}},
 	})

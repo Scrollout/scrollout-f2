@@ -105,19 +105,27 @@ export class Session {
   }
 
   async command(line: string): Promise<string> {
-    this.#socket.write(`${line}\r\n`);
+    void this.#socket.write(`${line}\r\n`);
     return await this.reply();
+  }
+
+  /** Sends a command that has only one correct reply. Another reply is an error of the session. */
+  async expect(line: string, code: string): Promise<void> {
+    const reply = await this.command(line);
+    if (!reply.startsWith(code)) {
+      throw new Error(`${line}: ${reply}`);
+    }
   }
 
   /** Sends one byte for each character, so a test can send bytes that are no UTF-8. */
   async bytes(line: string): Promise<string> {
-    this.#socket.write(`${line}\r\n`, "latin1");
+    void this.#socket.write(`${line}\r\n`, "latin1");
     return await this.reply();
   }
 
   async startTls(offer: TlsOffer): Promise<string> {
     const { promise, resolve, reject } = Promise.withResolvers<TLSSocket>();
-    this.#socket.removeAllListeners("data");
+    void this.#socket.removeAllListeners("data");
     // The gateway has a certificate of the test CA. A sending server does not check it.
     const options: ConnectionOptions = { socket: this.#socket, rejectUnauthorized: false };
     if (offer.groups !== undefined) {
@@ -132,19 +140,19 @@ export class Session {
     const socket = connectTls(options, () => {
       resolve(socket);
     });
-    socket.once("error", reject);
+    void socket.once("error", reject);
     this.#socket = this.#watch(await promise);
     const info = socket.getEphemeralKeyInfo();
     return `${socket.getProtocol() ?? "none"} ${info !== null && "name" in info ? (info.name ?? "") : ""}`;
   }
 
   close(): void {
-    this.#socket.destroy();
+    void this.#socket.destroy();
   }
 
   /** Keeps each reply and the end of the connection, also while nobody waits for it. */
   #watch<Kind extends Socket>(socket: Kind): Kind {
-    socket.on("data", (chunk: Buffer) => {
+    void socket.on("data", (chunk: Buffer) => {
       this.#buffer += chunk.toString("latin1");
       this.#wake?.();
     });
@@ -152,8 +160,8 @@ export class Session {
       this.#end ??= error;
       this.#wake?.();
     };
-    socket.on("error", end);
-    socket.on("close", () => {
+    void socket.on("error", end);
+    void socket.on("close", () => {
       end(new Error("connection closed"));
     });
     return socket;
@@ -189,11 +197,11 @@ function accepted(reply: string): boolean {
 async function sendRecipients(session: Session, request: SmtpRequest, result: Transaction): Promise<void> {
   for (const recipient of request.recipients) {
     // oxlint-disable-next-line no-await-in-loop -- SMTP sends one command after the other.
-    result.recipients.push(await session.command(`RCPT TO:<${recipient}>`));
+    void result.recipients.push(await session.command(`RCPT TO:<${recipient}>`));
   }
   for (const command of request.recipientCommands ?? []) {
     // oxlint-disable-next-line no-await-in-loop -- SMTP sends one command after the other.
-    result.recipients.push(await session.bytes(command));
+    void result.recipients.push(await session.bytes(command));
   }
 }
 
@@ -227,23 +235,23 @@ async function talk(session: Session, request: SmtpRequest, result: Changeable<S
   result.greeting = await session.reply();
   result.ehlo = await session.command("EHLO client.outside.example");
   if (request.startTls !== undefined) {
-    await session.command("STARTTLS");
+    await session.expect("STARTTLS", "220");
     result.tls = await session.startTls(request.startTls);
     result.ehlo = await session.command("EHLO client.outside.example");
   }
   for (const command of request.commands ?? []) {
     // oxlint-disable-next-line no-await-in-loop -- SMTP sends one command after the other.
-    result.commands.push(await session.command(command));
+    void result.commands.push(await session.command(command));
   }
   if (request.repeatAfter !== undefined) {
     const firstTry: Changeable<Transaction> = { mail: "", recipients: [] };
     result.firstTry = firstTry;
     await transact(session, request, firstTry);
-    await session.command("RSET");
+    await session.expect("RSET", "250");
     await sleep(request.repeatAfter);
   }
   await transact(session, request, result);
-  await session.command("QUIT");
+  await session.expect("QUIT", "221");
 }
 
 export async function send(request: SmtpRequest): Promise<SmtpResult> {
@@ -267,5 +275,5 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- lib/mail.ts writes this value.
   const requests = JSON.parse(await text(process.stdin)) as SmtpRequest[];
   // All sessions run at the same time.
-  process.stdout.write(JSON.stringify(await Promise.all(requests.map(async (request) => await send(request)))));
+  void process.stdout.write(JSON.stringify(await Promise.all(requests.map(async (request) => await send(request)))));
 }

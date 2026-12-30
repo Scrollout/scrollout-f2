@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/Scrollout/scrollout-f2-shared/assert"
 	adminui "github.com/Scrollout/scrollout-f2/admin-ui"
 )
 
@@ -63,15 +64,31 @@ func (p *Pages) showMessage(w http.ResponseWriter, r *http.Request, status int, 
 
 // render writes nothing before the template is complete, so a fault never gives half a page.
 func (p *Pages) render(w http.ResponseWriter, r *http.Request, status int, set *template.Template, name string, content any) {
+	// The name of a page without a template gives nil.
+	assert.Require(assert.Present("set", set))
 	var page bytes.Buffer
 	if err := set.ExecuteTemplate(&page, name, content); err != nil {
 		p.logger.ErrorContext(r.Context(), "make the page", slog.Any("error", err))
-		w.WriteHeader(http.StatusInternalServerError)
+		p.Fault(w, r)
 		return
 	}
+	p.send(w, r, status, page.Bytes())
+}
+
+// makeFaultPage names no account, because the fault can be about it.
+func makeFaultPage(templates templateSet) ([]byte, error) {
+	var page bytes.Buffer
+	content := view{Title: textKey("unexpected.title"), Body: message{Text: textKey("unexpected.text"), Back: true}}
+	if err := templates["message"].ExecuteTemplate(&page, "layout", content); err != nil {
+		return nil, fmt.Errorf("make the page for an unexpected fault: %w", err)
+	}
+	return page.Bytes(), nil
+}
+
+func (p *Pages) send(w http.ResponseWriter, r *http.Request, status int, page []byte) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	if _, err := page.WriteTo(w); err != nil {
+	if _, err := w.Write(page); err != nil {
 		p.logger.InfoContext(r.Context(), "the browser closed the connection", slog.Any("error", err))
 	}
 }

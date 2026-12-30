@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"time"
 
 	"github.com/sony/gobreaker/v2"
 
+	"github.com/Scrollout/scrollout-f2-shared/assert"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
 )
 
 const (
@@ -35,7 +37,10 @@ type Client struct {
 }
 
 // NewClient prepares the calls. The mesh encrypts them.
-func NewClient(finder Finder) *Client {
+func NewClient(finder Finder) (*Client, error) {
+	if err := assert.Present("finder", finder); err != nil {
+		return nil, err
+	}
 	return &Client{
 		finder: finder,
 		http:   &http.Client{Timeout: askTime},
@@ -44,7 +49,7 @@ func NewClient(finder Finder) *Client {
 			Timeout:     2 * time.Second,
 			ReadyToTrip: func(counts gobreaker.Counts) bool { return counts.ConsecutiveFailures >= 5 },
 		}),
-	}
+	}, nil
 }
 
 // States asks one server after the other.
@@ -75,10 +80,7 @@ func (c *Client) ask(ctx context.Context, address string) (state State, err erro
 	if err != nil {
 		return State{}, err
 	}
-	if trace, found := platform.TraceFrom(ctx); found {
-		trace.SetHeader(request.Header)
-	}
-	response, err := c.http.Do(request)
+	response, err := c.http.Do(platform.PassTrace(request))
 	if err != nil {
 		return State{}, err
 	}
@@ -99,12 +101,36 @@ func readState(body io.Reader) (State, error) {
 		} `json:"refused"`
 		Removed []domain.RevisionNumber `json:"removed"`
 	}
-	if err := json.NewDecoder(body).Decode(&answer); err != nil {
+	content, err := io.ReadAll(body)
+	if err != nil {
+		return State{}, fmt.Errorf("read the answer: %w", err)
+	}
+	if err = json.Unmarshal(content, &answer); err != nil {
 		return State{}, fmt.Errorf("read the answer: %w", err)
 	}
 	state := State{Current: answer.Current, Refused: map[domain.RevisionNumber]string{}, Removed: answer.Removed}
 	for _, refused := range answer.Refused {
 		state.Refused[refused.Revision] = refused.Reason
 	}
-	return state, nil
+	return state, state.check()
+}
+
+// isReason permits the form of RefusalReason of contracts/published-revisions.tsp. A newer mail server can have more reasons.
+var isReason = regexp.MustCompile(`^[A-Za-z]{1,64}$`).MatchString
+
+func (s State) check() error {
+	if s.Current < 0 {
+		return fmt.Errorf("the current revision is %d", s.Current)
+	}
+	for number, reason := range s.Refused {
+		if number < 1 || !isReason(reason) {
+			return fmt.Errorf("the refused revision %d has the reason %.40q", number, reason)
+		}
+	}
+	for _, number := range s.Removed {
+		if number < 1 {
+			return fmt.Errorf("the removed revision is %d", number)
+		}
+	}
+	return nil
 }

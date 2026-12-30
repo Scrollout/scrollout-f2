@@ -26,7 +26,7 @@ export async function sendMail(mail: Mail, client: TestClient = "client-1"): Pro
 
 /** Postfix reads its settings again. Its running programs end after their work, and new ones start. */
 export async function reloadMailServer(): Promise<void> {
-  await kubectl(["exec", "mta-in-0", "--", "postfix", "reload"]);
+  void await kubectl(["exec", "mta-in-0", "--", "postfix", "reload"]);
 }
 
 export interface ReceivedMail {
@@ -49,7 +49,7 @@ async function mailpit(server: NextHop, path: string, method = "GET", body?: unk
 
 /** The server refuses each recipient for good, or takes all of them again. */
 export async function refuseRecipients(server: "next-hop-2", refuse: boolean): Promise<void> {
-  await mailpit(server, "/api/v1/chaos", "PUT", { Recipient: { ErrorCode: 550, Probability: refuse ? 100 : 0 } });
+  void await mailpit(server, "/api/v1/chaos", "PUT", { Recipient: { ErrorCode: 550, Probability: refuse ? 100 : 0 } });
 }
 
 /** Messages with this text in a header or in the body that a server received, newest first. */
@@ -69,7 +69,7 @@ export async function removeLargeMail(server: NextHop, domain: string): Promise<
       return (JSON.parse(await mailpit(server, search)) as { messages: unknown[] }).messages.length;
     }, { message: `${server} receives the large message`, timeout: 30_000 })
     .toBe(1);
-  await mailpit(server, search, "DELETE");
+  void await mailpit(server, search, "DELETE");
 }
 
 /** The complete message as the server received it. */

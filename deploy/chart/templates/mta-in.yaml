@@ -76,7 +76,12 @@ spec:
       containers:
         - name: mta-in
           image: {{ $image }}
-          env: [{ name: F2_MAIL_NAME, value: {{ $name | quote }} }]
+          env:
+            - { name: F2_MAIL_NAME, value: {{ $name | quote }} }
+            - { name: F2_SMTP_PORT, value: "25" }
+            - { name: F2_POLICY, value: "smtp-access:10031" }
+            - { name: F2_SOCKETMAP, value: "smtp-access:10032" }
+            - { name: F2_CONTENT_FILTER, value: "content-filter:11332" }
           # The wait gives the network rule of the mail proxy the time to learn the address of a new pod.
           readinessProbe: { exec: { command: [postfix, status] }, initialDelaySeconds: 3, periodSeconds: 2, timeoutSeconds: 3 }
           securityContext:

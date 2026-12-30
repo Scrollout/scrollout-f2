@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import { rememberSecrets, rememberTokens } from "./secrets.ts";
 import { readSecret, system } from "./system.ts";
 
@@ -76,7 +77,7 @@ export async function createAccount(options: {
   readonly as?: Account;
 }): Promise<Account> {
   const account: Account = { name: `test-${randomUUID()}`, password: randomBytes(18).toString("base64url") };
-  await provider("/users", "POST", {
+  void await provider("/users", "POST", {
     username: account.name,
     enabled: true,
     firstName: "Test",
@@ -101,7 +102,7 @@ export async function accountId(account: Account, options: ProviderOptions = {})
 }
 
 export async function removeAccount(account: Account, options: ProviderOptions = {}): Promise<void> {
-  await provider(`/users/${await accountId(account, options)}`, "DELETE", undefined, options);
+  void await provider(`/users/${await accountId(account, options)}`, "DELETE", undefined, options);
 }
 
 /** Takes the role Administrator away: the account leaves each group. */
@@ -109,7 +110,7 @@ export async function removeRole(account: Account): Promise<void> {
   const user = `/users/${await accountId(account)}`;
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- format of the administration API.
   const groups = (await (await provider(`${user}/groups`)).json()) as { id: string }[];
-  await Promise.all(groups.map(async (group) => await provider(`${user}/groups/${group.id}`, "DELETE")));
+  void await Promise.all(groups.map(async (group) => await provider(`${user}/groups/${group.id}`, "DELETE")));
 }
 
 /**
@@ -119,20 +120,20 @@ export async function removeRole(account: Account): Promise<void> {
 export async function createSecondTemporaryAccount(): Promise<Account> {
   const account: Account = { name: `temporary-${randomUUID()}`, password: randomBytes(32).toString("base64url") };
   const master = { realm: "master" } as const;
-  await provider("/users", "POST", {
+  void await provider("/users", "POST", {
     username: account.name,
     enabled: true,
     credentials: [{ type: "password", value: account.password, temporary: false }],
   }, master);
   const role: unknown = await (await provider("/roles/admin", "GET", undefined, master)).json();
-  await provider(`/users/${await accountId(account, master)}/role-mappings/realm`, "POST", [role], master);
+  void await provider(`/users/${await accountId(account, master)}/role-mappings/realm`, "POST", [role], master);
   return account;
 }
 
 /** One-time code of RFC 6238 for a step of 30 seconds. */
 function codeOf(secret: string, step: number): string {
   const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(step));
+  void counter.writeBigUInt64BE(BigInt(step));
   const digest = createHmac("sha1", secret).update(counter).digest();
   const offset = digest.readUInt8(digest.length - 1) % 16;
   const value = digest.readUInt32BE(offset) % 2 ** 31;
@@ -149,9 +150,7 @@ export async function nextCode(account: Account): Promise<string> {
   account.lastStep = step;
   const early = (step - 1) * stepSeconds * 1000 - Date.now();
   if (early > 0) {
-    const { promise, resolve } = Promise.withResolvers<void>();
-    setTimeout(resolve, early);
-    await promise;
+    await sleep(early);
   }
   account.lastCode = codeOf(account.oneTimeSecret, step);
   return account.lastCode;

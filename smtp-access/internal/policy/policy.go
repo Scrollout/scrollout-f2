@@ -4,10 +4,12 @@ package policy
 import (
 	"bufio"
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions"
 )
 
@@ -35,12 +37,18 @@ type Policy struct {
 }
 
 // New prepares a policy without messages.
-func New(logger *slog.Logger, settings Settings) *Policy {
-	return &Policy{logger: logger, settings: settings, messages: newMessages(revisions.MessageTime, maxMessages)}
+func New(logger *slog.Logger, settings Settings) (*Policy, error) {
+	if err := errors.Join(assert.Present("logger", logger), assert.Present("settings", settings)); err != nil {
+		return nil, err
+	}
+	return &Policy{logger: logger, settings: settings, messages: newMessages(revisions.MessageTime, maxMessages)}, nil
 }
 
 // Answer is a tcp.Answer.
 func (p *Policy) Answer(ctx context.Context, reader *bufio.Reader) ([]byte, error) {
+	if err := assert.Present("reader", reader); err != nil {
+		return nil, err
+	}
 	asked, err := readRequest(reader)
 	if err != nil {
 		return nil, err
@@ -94,15 +102,12 @@ func (p *Policy) decideRecipient(asked request) string {
 // hasRoute finds the forms that reject_unauth_destination in Postfix refuses, e.g. user%x.example@a.example.
 // Postfix gives the address without its quotes.
 func hasRoute(address string) bool {
-	local := address[:max(0, strings.LastIndexByte(address, '@'))]
+	local, _, _ := strings.CutLast(address, "@")
 	return strings.ContainsAny(local, "%!@")
 }
 
 // domainOf gives the part after the last @ in lower case, or nothing.
 func domainOf(address string) string {
-	at := strings.LastIndexByte(address, '@')
-	if at < 0 {
-		return ""
-	}
-	return strings.ToLower(address[at+1:])
+	_, domain, _ := strings.CutLast(address, "@")
+	return strings.ToLower(domain)
 }

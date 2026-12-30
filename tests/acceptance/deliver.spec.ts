@@ -49,8 +49,8 @@ async function waitForMail(server: NextHop, subject: string): Promise<string> {
 test.beforeAll(async () => {
   test.setTimeout(90_000);
   const api = await administratorApi();
-  await api.apply(domainA, { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 });
-  await api.apply(domainB, { nextHop: "next-hop-2.f2.test:1025", spamLevel: 5 });
+  void await api.apply(domainA, { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 });
+  void await api.apply(domainB, { nextHop: "next-hop-2.f2.test:1025", spamLevel: 5 });
 });
 
 test("clean mail reaches the next hop of its domain (1.2, FR-033)", async () => {
@@ -82,7 +82,7 @@ test("the domain name can have upper case (FR-034)", async () => {
   });
   expect(result.recipients).toEqual([expect.stringMatching(/^250 2\.1\.5 /u)]);
   expect(result.data).toMatch(/^250 2\.0\.0 /u);
-  await waitForMail("next-hop-2", subject);
+  void await waitForMail("next-hop-2", subject);
 });
 
 test("a domain that was refused before gets mail after its change is applied (FR-033)", async () => {
@@ -94,12 +94,12 @@ test("a domain that was refused before gets mail after its change is applied (FR
   const refused = await sendMail(mail);
   expect(refused.recipients).toEqual([expect.stringMatching(/^550 5\.7\.1 /u)]);
   const api = await administratorApi();
-  await api.apply(domain, { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 });
+  void await api.apply(domain, { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 });
   // The same sender and recipient: Postfix must not answer from memory.
   const result = await sendMail(mail);
   expect(result.recipients).toEqual([expect.stringMatching(/^250 2\.1\.5 /u)]);
   expect(result.data).toMatch(/^250 2\.0\.0 /u);
-  await waitForMail("next-hop-1", subject);
+  void await waitForMail("next-hop-1", subject);
 });
 
 test("an open session uses a change as soon as it is applied (US1/AC2, FR-033)", async () => {
@@ -112,7 +112,7 @@ test("an open session uses a change as soon as it is applied (US1/AC2, FR-033)",
   // The client needs a moment to start. The times below prove the order.
   await sleep(3000);
   const start = Date.now();
-  await api.apply(domain, { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 });
+  void await api.apply(domain, { nextHop: "next-hop-1.f2.test:1025", spamLevel: 5 });
   const end = Date.now();
   const result = await session;
   expect(result.firstTry?.recipientsAt, "the first try came before the change").toBeLessThan(start);
@@ -120,7 +120,7 @@ test("an open session uses a change as soon as it is applied (US1/AC2, FR-033)",
   expect(result.firstTry?.recipients).toEqual([expect.stringMatching(denied)]);
   expect(result.recipients).toEqual([expect.stringMatching(recipientAccepted)]);
   expect(result.data).toMatch(/^250 2\.0\.0 /u);
-  await waitForMail("next-hop-1", subject);
+  void await waitForMail("next-hop-1", subject);
 });
 
 test("no address form opens the relay (1.3, SC-005)", async () => {
@@ -160,7 +160,7 @@ test("the address of Postfix for its own checks changes nothing for a hosted rec
     expect.stringMatching(recipientAccepted),
   ]);
   expect(result.data).toMatch(/^250 2\.0\.0 /u);
-  await waitForMail("next-hop-1", subject);
+  void await waitForMail("next-hop-1", subject);
 });
 
 function rcpt(address: string): string {
@@ -191,7 +191,7 @@ test("postmaster without a domain is refused at once (1.3, FR-034, SC-005)", asy
     "<@x.example,@y.example:postmaster>",
   ].map((form) => rcpt(form));
   // Postfix ignores white space before a command.
-  forms.push(` ${rcpt("<postmaster>")}`, `\f${rcpt("<postmaster>")}`);
+  void forms.push(` ${rcpt("<postmaster>")}`, `\f${rcpt("<postmaster>")}`);
   // Postfix takes the inner address, or an address of a group.
   const nested = ["<foo <postmaster>>", '<foo <"postmaster">>', "<postmaster <postmaster>>", "postmaster@:;postmaster", "postmaster>"].map((form) => rcpt(form));
   expect(await repliesTo([...forms, ...nested])).toEqual({ ...each(forms, denied), ...each(nested, badSyntax) });
@@ -226,7 +226,7 @@ test("a local part that breaks RFC 5321 gets a final reply (FR-033, edge case)",
     "foo user",
     "",
   ].map((localPart) => rcpt(`<${localPart}@${domainA}>`));
-  wrong.push(
+  void wrong.push(
     rcpt("<(comment)postmaster>"),
     rcpt("<postmaster(comment)>"),
     rcpt(`<user@${domainA}(comment)>`),
@@ -265,7 +265,7 @@ test("a local part in quotes or with special characters reaches the next hop (FR
   });
   expect(result.recipients).toEqual(commands.map((): unknown => expect.stringMatching(recipientAccepted)));
   expect(result.data).toMatch(/^250 2\.0\.0 /u);
-  await waitForMail("next-hop-1", subject);
+  void await waitForMail("next-hop-1", subject);
 });
 
 test("a route has no effect, also before a local part with angle brackets (FR-033, edge case)", async () => {
@@ -323,7 +323,7 @@ test("encryption is an offer (FR-048, Q-29)", async () => {
         message: cleanMessage(recipient, subject),
         ...(startTls === undefined ? {} : { startTls }),
       });
-      await waitForMail("next-hop-1", subject);
+      void await waitForMail("next-hop-1", subject);
       return result;
     }),
   );

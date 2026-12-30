@@ -1,5 +1,5 @@
 # Postfix for incoming mail. It accepts a message only after smtp-access and content-filter have checked it.
-# start.sh adds myhostname. See postconf(5) for each parameter.
+# start.sh adds myhostname, and the addresses f2_policy, f2_socketmap and f2_content_filter from the environment. See postconf(5) for each parameter.
 compatibility_level = 3.11
 maillog_file = /dev/stdout
 smtpd_banner = $myhostname ESMTP
@@ -11,7 +11,7 @@ local_recipient_maps =
 alias_maps =
 alias_database =
 relay_recipient_maps =
-relay_domains = socketmap:inet:smtp-access:10032:domains
+relay_domains = socketmap:inet:$f2_socketmap:domains
 # By default, a subdomain of a hosted domain also counts as hosted.
 parent_domain_matches_subdomains =
 smtputf8_enable = no
@@ -26,7 +26,7 @@ allow_min_user = yes
 address_verify_sender =
 
 # --- smtp-access: first the policy, so an absent smtp-access gives 451 and never 550. ---
-smtpd_relay_restrictions = check_policy_service inet:smtp-access:10031, reject_unauth_destination
+smtpd_relay_restrictions = check_policy_service inet:$f2_policy, reject_unauth_destination
 smtpd_policy_service_timeout = 3s
 # With one try, Postfix keeps a broken connection until the session ends. Only the second try opens a new one.
 smtpd_policy_service_try_limit = 2
@@ -34,7 +34,7 @@ smtpd_policy_service_default_action = 451 4.3.0 Service unavailable - try again 
 relay_domains_reject_code = 550
 
 # --- content-filter. Each inner time limit is shorter than the outer one. ---
-smtpd_milters = inet:content-filter:11332
+smtpd_milters = inet:$f2_content_filter
 # Without an answer, the sender gets 421 and connects again. With "tempfail", an open session gets 451 until its end.
 milter_default_action = shutdown
 milter_connect_timeout = 3s
@@ -44,7 +44,7 @@ smtpd_reject_filter_maps = regexp:/etc/postfix/reply-codes
 message_size_limit = 26214400
 
 # --- Next hops ---
-transport_maps = socketmap:inet:smtp-access:10032:nexthops
+transport_maps = socketmap:inet:$f2_socketmap:nexthops
 # Without a next hop, mail waits. By default, Postfix would look for an MX.
 # The second line is for a domain that left the settings while its mail waits. Only a bounce gets another way, see "cleanup-bounce" in master.cf.
 relay_transport = retry:4.3.0 The next hop is not known now

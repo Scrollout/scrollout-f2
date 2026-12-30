@@ -7,8 +7,9 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/Scrollout/scrollout-f2-shared/assert"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
@@ -54,7 +55,7 @@ type valueError struct {
 // writeProblem answers with an error. The detail is for the caller, so it never names an internal cause.
 func (a *API) writeProblem(w http.ResponseWriter, r *http.Request, k kind, detail string, faults ...valueError) {
 	trace, _ := platform.TraceFrom(r.Context())
-	a.writeJSON(w, r, "application/problem+json", k.status, problem{
+	content, err := json.Marshal(problem{
 		Type:     "/problems/" + k.name,
 		Title:    k.title,
 		Status:   k.status,
@@ -62,6 +63,8 @@ func (a *API) writeProblem(w http.ResponseWriter, r *http.Request, k kind, detai
 		Instance: "urn:trace:" + trace.TraceID(),
 		Errors:   faults,
 	})
+	assert.Require(err)
+	a.send(w, r, "application/problem+json", k.status, content)
 }
 
 // writeFault answers an error of the store. Only the log has its cause.
@@ -82,17 +85,24 @@ func (a *API) writeFault(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
+// Fault answers after an unexpected fault.
+func (a *API) Fault(w http.ResponseWriter, r *http.Request) { a.writeProblem(w, r, kindInternal, "") }
+
 func (a *API) writeOK(w http.ResponseWriter, r *http.Request, body any) {
-	a.writeJSON(w, r, "application/json", http.StatusOK, body)
+	a.writeJSON(w, r, http.StatusOK, body)
 }
 
-func (a *API) writeJSON(w http.ResponseWriter, r *http.Request, contentType string, status int, body any) {
+func (a *API) writeJSON(w http.ResponseWriter, r *http.Request, status int, body any) {
 	content, err := json.Marshal(body)
 	if err != nil {
 		a.logger.ErrorContext(r.Context(), "encode the answer", slog.Any("error", err))
-		w.WriteHeader(http.StatusInternalServerError)
+		a.Fault(w, r)
 		return
 	}
+	a.send(w, r, "application/json", status, content)
+}
+
+func (a *API) send(w http.ResponseWriter, r *http.Request, contentType string, status int, content []byte) {
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

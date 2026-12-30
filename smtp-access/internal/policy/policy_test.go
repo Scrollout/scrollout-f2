@@ -12,14 +12,16 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions"
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions/revisionstest"
+	"github.com/Scrollout/scrollout-f2/smtp-access/internal/tcp"
 )
 
 func newPolicy(t *testing.T) (*Policy, *revisionstest.Settings) {
 	t.Helper()
 	settings := &revisionstest.Settings{}
-	return New(slog.New(slog.DiscardHandler), settings), settings
+	return expect.Must(New(slog.New(slog.DiscardHandler), settings)), settings
 }
 
 func ask(t *testing.T, p *Policy, text string) string {
@@ -39,27 +41,20 @@ func recipient(instance, address string) string {
 	return fmt.Sprintf("request=smtpd_access_policy\nprotocol_state=RCPT\nsender=a=b@x\nrecipient=%s\ninstance=%s\nclient_address=192.0.2.1\n\n", address, instance)
 }
 
-func expect(t *testing.T, name, got, want string) {
-	t.Helper()
-	if got != want {
-		t.Errorf("%s: %q, want %q", name, got, want)
-	}
-}
-
 func TestAMessageKeepsItsRevisionAndItsDomain(t *testing.T) {
 	t.Parallel()
 	p, settings := newPolicy(t)
-	expect(t, "no settings yet", ask(t, p, recipient("0", "u@a.example")), tryAgain)
+	expect.Equal(t, "no settings yet", ask(t, p, recipient("0", "u@a.example")), tryAgain)
 	settings.Use(t, 7, "a.example", "b.example")
-	expect(t, "first recipient", ask(t, p, recipient("1", "u@A.Example")), "PREPEND X-F2-Revision: 7")
+	expect.Equal(t, "first recipient", ask(t, p, recipient("1", "u@A.Example")), "PREPEND X-F2-Revision: 7")
 	settings.Use(t, 8, "b.example", "c.example")
-	expect(t, "second recipient, after a change", ask(t, p, recipient("1", "v@a.example")), accept)
-	expect(t, "other domain", ask(t, p, recipient("1", "v@b.example")), otherDomain)
-	expect(t, "domain of a newer revision", ask(t, p, recipient("1", "v@c.example")), notHosted)
-	expect(t, "next message", ask(t, p, recipient("2", "v@a.example")), notHosted)
-	expect(t, "its hosted recipient", ask(t, p, recipient("2", "v@c.example")), "PREPEND X-F2-Revision: 8")
+	expect.Equal(t, "second recipient, after a change", ask(t, p, recipient("1", "v@a.example")), accept)
+	expect.Equal(t, "other domain", ask(t, p, recipient("1", "v@b.example")), otherDomain)
+	expect.Equal(t, "domain of a newer revision", ask(t, p, recipient("1", "v@c.example")), notHosted)
+	expect.Equal(t, "next message", ask(t, p, recipient("2", "v@a.example")), notHosted)
+	expect.Equal(t, "its hosted recipient", ask(t, p, recipient("2", "v@c.example")), "PREPEND X-F2-Revision: 8")
 	settings.Remove(7)
-	expect(t, "the revision failed", ask(t, p, recipient("1", "v@a.example")), tryAgain)
+	expect.Equal(t, "the revision failed", ask(t, p, recipient("1", "v@a.example")), tryAgain)
 }
 
 func TestOtherRequests(t *testing.T) {
@@ -67,19 +62,22 @@ func TestOtherRequests(t *testing.T) {
 	p, settings := newPolicy(t)
 	settings.Use(t, 7, "a.example")
 	const start = "request=smtpd_access_policy\nprotocol_state=RCPT\n"
-	expect(t, "subdomain", ask(t, p, recipient("1", "u@x.a.example")), notHosted)
-	expect(t, "address without a domain", ask(t, p, recipient("1", "postmaster")), notHosted)
-	expect(t, "two @", ask(t, p, recipient("1", `"u@other.example"@a.example`)), notHosted)
-	expect(t, "no instance", ask(t, p, start+"recipient=u@a.example\n\n"), tryAgain)
-	expect(t, "no recipient", ask(t, p, start+"instance=2\n\n"), tryAgain)
-	expect(t, "other kind", ask(t, p, "request=x\nprotocol_state=RCPT\ninstance=2\nrecipient=u@a.example\n\n"), tryAgain)
-	expect(t, "other state", ask(t, p, "request=smtpd_access_policy\nprotocol_state=DATA\ninstance=2\nrecipient=u@a.example\n\n"), accept)
-	expect(t, "end of the connection", ask(t, p, ""), io.EOF.Error())
-	expect(t, "half a line", ask(t, p, "request"), io.ErrUnexpectedEOF.Error())
-	expect(t, "no empty line", ask(t, p, start), io.ErrUnexpectedEOF.Error())
-	expect(t, "broken line", ask(t, p, "a\n\n"), `line "a" has no name`)
-	expect(t, "too large", ask(t, p, start+"x="+strings.Repeat("a", 64<<10)+"\n\n"), "the request is too large")
-	expect(t, "too many lines", ask(t, p, strings.Repeat("a=b\n", 20000)+"\n"), "the request is too large")
+	expect.Equal(t, "subdomain", ask(t, p, recipient("1", "u@x.a.example")), notHosted)
+	expect.Equal(t, "address without a domain", ask(t, p, recipient("1", "postmaster")), notHosted)
+	expect.Equal(t, "two @", ask(t, p, recipient("1", `"u@other.example"@a.example`)), notHosted)
+	expect.Equal(t, "no instance", ask(t, p, start+"recipient=u@a.example\n\n"), tryAgain)
+	expect.Equal(t, "no recipient", ask(t, p, start+"instance=2\n\n"), tryAgain)
+	expect.Equal(t, "other kind", ask(t, p, "request=x\nprotocol_state=RCPT\ninstance=2\nrecipient=u@a.example\n\n"), tryAgain)
+	expect.Equal(t, "other state", ask(t, p, "request=smtpd_access_policy\nprotocol_state=DATA\ninstance=2\nrecipient=u@a.example\n\n"), accept)
+	expect.Equal(t, "end of the connection", ask(t, p, ""), io.EOF.Error())
+	expect.Equal(t, "half a line", ask(t, p, "request"), io.ErrUnexpectedEOF.Error())
+	expect.Equal(t, "no empty line", ask(t, p, start), io.ErrUnexpectedEOF.Error())
+	expect.Equal(t, "broken line", ask(t, p, "a\n\n"), `line "a" has no name`)
+	expect.Equal(t, "too large", ask(t, p, start+"x="+strings.Repeat("a", 64<<10)+"\n\n"), "the request is too large")
+	largest := start + "x=" + strings.Repeat("a", tcp.MaxRequest-len(start)-4) + "\n\n"
+	expect.Equal(t, "largest one", ask(t, p, largest), tryAgain)
+	expect.Equal(t, "one byte more", ask(t, p, "a"+largest), "the request is too large")
+	expect.Equal(t, "too many lines", ask(t, p, strings.Repeat("a=b\n", 20000)+"\n"), "the request is too large")
 }
 
 // Postfix refuses these forms itself, so they must not set the domain of the message.
@@ -87,11 +85,11 @@ func TestARefusedRecipientDoesNotSetTheDomain(t *testing.T) {
 	t.Parallel()
 	for _, address := range []string{"u%x.example@a.example", "x.example!u@a.example", "u@x.example@a.example", "u@c.example"} {
 		p, settings := newPolicy(t)
-		expect(t, address+", no settings yet", ask(t, p, recipient("1", address)), tryAgain)
+		expect.Equal(t, address+", no settings yet", ask(t, p, recipient("1", address)), tryAgain)
 		settings.Use(t, 7, "a.example", "b.example")
-		expect(t, address, ask(t, p, recipient("1", address)), notHosted)
-		expect(t, "the next recipient after "+address, ask(t, p, recipient("1", "u@b.example")), "PREPEND X-F2-Revision: 7")
-		expect(t, address+", after it", ask(t, p, recipient("1", address)), notHosted)
+		expect.Equal(t, address, ask(t, p, recipient("1", address)), notHosted)
+		expect.Equal(t, "the next recipient after "+address, ask(t, p, recipient("1", "u@b.example")), "PREPEND X-F2-Revision: 7")
+		expect.Equal(t, address+", after it", ask(t, p, recipient("1", address)), notHosted)
 	}
 }
 
@@ -99,8 +97,8 @@ func TestARefusedRecipientDoesNotSetTheDomain(t *testing.T) {
 func TestTheLogHasTheTimeOfEachAnswer(t *testing.T) {
 	t.Parallel()
 	var log strings.Builder
-	p := New(slog.New(slog.NewJSONHandler(&log, nil)), &revisionstest.Settings{})
-	expect(t, "answer", ask(t, p, recipient("1", "u@a.example")), tryAgain)
+	p := expect.Must(New(slog.New(slog.NewJSONHandler(&log, nil)), &revisionstest.Settings{}))
+	expect.Equal(t, "answer", ask(t, p, recipient("1", "u@a.example")), tryAgain)
 	var line struct {
 		Domain     string `json:"domain"`
 		DurationMs *int64 `json:"durationMs"`
@@ -151,7 +149,7 @@ func FuzzReadRequest(f *testing.F) {
 		if !strings.HasSuffix(used, "\n") || strings.Contains(strings.TrimSuffix(used, "\n"), "\n\n") {
 			t.Errorf("read %q", used)
 		}
-		values, _ := json.Marshal([]string{got.kind, got.state, got.instance, got.recipient, got.client})
+		values := expect.Must(json.Marshal([]string{got.kind, got.state, got.instance, got.recipient, got.client}))
 		if strings.Contains(string(values), `\n`) && !strings.Contains(used, `\n`) {
 			t.Errorf("a value has a line break: %s", values)
 		}

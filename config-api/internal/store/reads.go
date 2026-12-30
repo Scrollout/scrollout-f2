@@ -7,9 +7,23 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store/queries"
 )
+
+// MaxPageSize is the largest number of changes in one answer.
+const MaxPageSize = 100
+
+//assertions:check
+func isParsed(parameter string, name domain.DomainName) error {
+	return assert.Parameter(parameter, name != domain.DomainName{}, "use domain.ParseDomainName")
+}
+
+//assertions:check
+func isRevision(parameter string, number domain.RevisionNumber) error {
+	return assert.Parameter(parameter, number > 0, "use the number of a revision")
+}
 
 // ListedDomain is a hosted domain with the values in use and its last change, also a failed one.
 type ListedDomain struct {
@@ -50,6 +64,9 @@ func (s *Store) Domains(ctx context.Context) ([]ListedDomain, error) {
 
 // Domain gives the values in use, and the revision that last changed them.
 func (s *Store) Domain(ctx context.Context, name domain.DomainName) (domain.Domain, domain.RevisionNumber, error) {
+	if err := isParsed("name", name); err != nil {
+		return domain.Domain{}, 0, err
+	}
 	var found domain.Domain
 	var tag int64
 	err := s.transaction(ctx, snapshot(), func(ctx context.Context, q *queries.Queries) error {
@@ -71,7 +88,13 @@ func (s *Store) Domain(ctx context.Context, name domain.DomainName) (domain.Doma
 
 // Changes gives the changes of a domain with a lower number than before, newest first.
 func (s *Store) Changes(ctx context.Context, name domain.DomainName, before domain.RevisionNumber, size int32) ([]Change, error) {
-	rows, err := askFor(ctx, s, func(ctx context.Context) ([]queries.ListChangesRow, error) {
+	if err := errors.Join(
+		isParsed("name", name), isRevision("before", before),
+		assert.Parameter("size", size > 0 && size <= MaxPageSize, "set a number from 1 to MaxPageSize"),
+	); err != nil {
+		return nil, err
+	}
+	rows, err := askFor(ctx, s, func(ctx context.Context) ([]queries.ChangeRow, error) {
 		return s.queries.ListChanges(ctx, queries.ListChangesParams{Domain: name.String(), Before: int64(before), PageSize: size})
 	})
 	if err != nil {
@@ -79,7 +102,7 @@ func (s *Store) Changes(ctx context.Context, name domain.DomainName, before doma
 	}
 	changes := make([]Change, 0, len(rows))
 	for _, row := range rows {
-		change, err := toChange(queries.GetChangeRow(row))
+		change, err := toChange(row)
 		if err != nil {
 			return nil, err
 		}
@@ -90,7 +113,10 @@ func (s *Store) Changes(ctx context.Context, name domain.DomainName, before doma
 
 // Change gives one change.
 func (s *Store) Change(ctx context.Context, revision domain.RevisionNumber) (Change, error) {
-	row, err := askFor(ctx, s, func(ctx context.Context) (queries.GetChangeRow, error) {
+	if err := isRevision("revision", revision); err != nil {
+		return Change{}, err
+	}
+	row, err := askFor(ctx, s, func(ctx context.Context) (queries.ChangeRow, error) {
 		return s.queries.GetChange(ctx, int64(revision))
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -102,7 +128,7 @@ func (s *Store) Change(ctx context.Context, revision domain.RevisionNumber) (Cha
 	return toChange(row)
 }
 
-func toChange(row queries.GetChangeRow) (Change, error) {
+func toChange(row queries.ChangeRow) (Change, error) {
 	name, nameErr := domain.ParseDomainName(row.Domain)
 	newValues, valueErr := decodeValues(row.NewValues)
 	result, resultErr := domain.ParseApplyResult(row.Result)

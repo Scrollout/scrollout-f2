@@ -1,8 +1,9 @@
 /** Own messages for what the public collections lack: bounces, invitations, signed mail, mail of shops and companies, and many languages. */
+import { readFileSync } from "node:fs";
 import { manySigns, mostReadings } from "../lib/large-mail.ts";
 import { similarForms } from "../lib/hidden-text.ts";
 import { base64, calendar, cleanLine, clearHeaders, normalParts, partAfterText, partAlone, sameHeaderTwice } from "../lib/mime.ts";
-import type { Message } from "./check.ts";
+import type { Message } from "./mail-path.ts";
 import { languageParts } from "./languages.ts";
 
 const text = (content: string, type = "plain; charset=utf-8"): string => `Content-Type: text/${type}\r\n\r\n${content}`;
@@ -74,7 +75,7 @@ const business: Readonly<Record<string, string>> = {
   "a mail with a picture in the text": multipart("related; type=\"multipart/alternative\"", "----=_NextPart_000_0001_01DC", [multipart("alternative", "----=_NextPart_001_0002_01DC", [text(cleanLine), text(`<html><body><p>${cleanLine}</p><img src="cid:logo@outside.example"></body></html>`, "html; charset=\"us-ascii\"")]), `Content-Type: image/png; name="logo.png"\r\nContent-ID: <logo@outside.example>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==`]),
   "a mail with the file of Outlook": multipart("mixed", "o1", [text(cleanLine), file("application/ms-tnef", "winmail.dat", "x\u009F>\"\u0001\u0002")]),
   "a file with a long name": multipart("mixed", "n1", [text(cleanLine), `Content-Type: application/pdf;\r\n\tname="${longName.replaceAll(/.{60} /gu, "$&\r\n\t")}"\r\nContent-Disposition: attachment;\r\n${(longName.match(/.{1,60}/gu) ?? []).map((piece, index) => `\tfilename*${index}="${piece}"`).join(";\r\n")}\r\n${base64("%PDF-1.4\n%%EOF\n")}`]),
-  "files of a developer": multipart("mixed", "p1", [text(cleanLine), file("text/x-patch", "a.patch", "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"), file("text/x-python", "a.py", "#!/usr/bin/env python\nprint(1)\n"), file("text/x-sql", "a.sql", "-- all names\nSELECT name FROM people;\n  -- the end\n"), file("text/plain", "a.log", "2026-12-28 10:00:00 INFO started\n".repeat(200)), file("application/json", "a.json", "{\"a\": 1}")]),
+  "files of a developer": multipart("mixed", "p1", [text(cleanLine), file("text/x-patch", "a.patch", "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"), file("text/x-python", "a.py", "#!/usr/bin/env python\nprint(1)\n"), file("text/x-sql", "a.sql", readFileSync(new URL("people.sql", import.meta.url), "latin1")), file("text/plain", "a.log", "2026-12-28 10:00:00 INFO started\n".repeat(200)), file("application/json", "a.json", "{\"a\": 1}")]),
   "tables": multipart("mixed", "t1", [text(cleanLine), file("text/csv; charset=utf-8", "people.csv", "name,mail,city\r\nA,a@outside.example,Berlin\r\nB,b@b.example,Paris\r\n"), file("text/csv; charset=windows-1252", "prices.csv", "Name;Preis;Ort\r\nK\u00E4se;4,50 \u0080;K\u00F6ln\r\n"), file("text/csv; charset=utf-16", "table.csv", `\u00FF\u00FE${Buffer.from("a\tb\tc\r\n1\t2\t3\r\n", "utf16le").toString("latin1")}`)]),
   "contacts": multipart("mixed", "k1", [text(cleanLine), file("text/x-vcard; charset=utf-8", "a.vcf", "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:A Person\r\nADR;TYPE=work:;;Main Street 1;Berlin;;10115;Germany\r\nURL:https://www.outside-shop.example.org/\r\nEND:VCARD\r\n")]),
   "a digest of a mailing list": multipart("digest", "g1", [`\r\n${original}\r\n\r\n${cleanLine}`, `\r\n${originalMultipart}\r\n\r\n--inner\r\nContent-Type: text/plain\r\n\r\n${cleanLine}\r\n--inner--`]),
@@ -86,16 +87,16 @@ export function normalMail(recipient: string): Message[] {
   const alone = { ...bounces, ...invitations, ...signed, ...business, ...languageParts(), ...similarForms };
   const messages: Message[] = Object.entries(alone).map(([name, part]) => ({ name: `own/${name}`, text: partAlone(recipient, part), levels: [1, 5, 10] }));
   for (const [name, part] of Object.entries(clearHeaders)) {
-    messages.push({ name: `own/${name}`, text: partAlone(recipient, part(cleanLine)), levels: [1, 5, 10] });
+    void messages.push({ name: `own/${name}`, text: partAlone(recipient, part(cleanLine)), levels: [1, 5, 10] });
   }
   for (const [name, part] of Object.entries(sameHeaderTwice)) {
     // At the other levels, the points of Rspamd for a repeated header reject the message.
-    messages.push({ name: `own/${name}`, text: partAlone(recipient, part(cleanLine)), levels: [10] });
+    void messages.push({ name: `own/${name}`, text: partAlone(recipient, part(cleanLine)), levels: [10] });
   }
   for (const [name, parts] of Object.entries(normalParts)) {
-    messages.push({ name: `own/${name}, after a text`, text: partAfterText(recipient, ...parts), levels: [1, 5, 10] });
+    void messages.push({ name: `own/${name}, after a text`, text: partAfterText(recipient, ...parts), levels: [1, 5, 10] });
   }
-  messages.push(
+  void messages.push(
     { name: "own/a text of 25 MiB with many signs", text: manySigns(recipient), levels: [10] },
     { name: "own/a text of 25 MiB with the most readings", text: mostReadings(recipient), levels: [10] },
   );

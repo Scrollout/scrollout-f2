@@ -54,6 +54,47 @@ csi:
     csi.cert-manager.io/fs-group: {{ .group | quote }}
 {{- end }}
 
+{{/*
+The volume with the certificate of a port with HTTPS behind the admin proxy.
+include "f2.serverCertificate" (dict "context" . "part" "admin-ui" "group" 65532)
+*/}}
+{{- define "f2.serverCertificate" -}}
+name: server-certificate
+csi:
+  driver: csi.cert-manager.io
+  readOnly: true
+  volumeAttributes:
+    csi.cert-manager.io/issuer-name: service-ca
+    csi.cert-manager.io/issuer-kind: Issuer
+    csi.cert-manager.io/dns-names: {{ include "f2.serviceName" . }}
+    csi.cert-manager.io/duration: 24h
+    csi.cert-manager.io/key-usages: digital signature,server auth
+    csi.cert-manager.io/key-algorithm: ECDSA
+    csi.cert-manager.io/key-size: "384"
+    csi.cert-manager.io/key-encoding: PKCS8
+    csi.cert-manager.io/fs-group: {{ .group | quote }}
+{{- end }}
+
+{{/* The name in this certificate: include "f2.serviceName" (dict "context" . "part" "admin-ui") */}}
+{{- define "f2.serviceName" -}}
+{{ .part }}.{{ .context.Release.Namespace }}.svc
+{{- end }}
+
+{{/* The admin proxy speaks HTTPS with this part, and checks the name in its certificate: include "f2.proxyTls" (dict "context" . "part" "admin-ui") */}}
+{{- define "f2.proxyTls" -}}
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  name: {{ .part }}
+  labels: {{- include "f2.labels" .context | nindent 4 }}
+spec:
+  targetRefs: [{ group: "", kind: Service, name: {{ .part }} }]
+  validation:
+    hostname: {{ include "f2.serviceName" . }}
+    # Envoy Gateway reads only the certificate of the CA from this Secret.
+    caCertificateRefs: [{ group: "", kind: Secret, name: service-ca }]
+{{- end }}
+
 {{/* The key that each certificate of F2 has: ECDSA with P-384. A CertificateRequestPolicy with this rule refuses each other key. */}}
 {{- define "f2.certificateKeyRule" -}}
 privateKey: { algorithm: ECDSA, minSize: 384, maxSize: 384 }
@@ -127,8 +168,9 @@ spec:
   responseOverride:
     # Local: the errors of the part itself stay as they are.
     {{- $errors := list
-      (dict "start" 400 "status" 400 "type" "malformed" "title" "The request is not correct" "heading" "The request is not correct" "help" "Go back and try again.")
-      (dict "start" 500 "status" 503 "type" "unavailable" "title" "Try again later" "heading" "This page is not available" "help" "Try again in a moment.") }}
+      (dict "start" 400 "status" 400 "type" "malformed" "title" "The request is not correct")
+      (dict "start" 500 "status" 503 "type" "unavailable" "title" "Try again later") }}
+    {{- $texts := .context.Files.Get "files/error-pages/en.json" | fromJson }}
     {{- range $errors }}
     - source: Local
       match: { statusCodes: [{ type: Range, range: { start: {{ .start }}, end: {{ add .start 99 }} } }] }
@@ -141,7 +183,7 @@ spec:
             {{- include "f2.errorHeaders" $.format | nindent 12 }}
         body:
           type: Inline
-          inline: {{ if eq $.format "page" }}{{ include "f2.errorPage" . | quote }}{{ else }}{{ include "f2.problem" . | quote }}{{ end }}
+          inline: {{ if eq $.format "page" }}{{ include "f2.errorPage" (dict "texts" $texts "type" .type) | quote }}{{ else }}{{ include "f2.problem" . | quote }}{{ end }}
     {{- end }}
 {{- end }}
 
@@ -161,9 +203,17 @@ spec:
 {"type":"/problems/{{ .type }}","title":"{{ .title }}","status":{{ .status }},"instance":"urn:uuid:%{{ .id | default "REQ(X-REQUEST-ID)" }}%"}
 {{- end }}
 
-{{/* The browser gives the colours, because the style sheet can be away too. */}}
+{{/*
+The browser gives the colours, because the style sheet can be away too. All words come from files/error-pages/en.json.
+include "f2.errorPage" (dict "texts" $texts "type" "unavailable")
+*/}}
 {{- define "f2.errorPage" -}}
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>{{ .heading }} (Scrollout F2)</title></head><body><main><h1>{{ .heading }}</h1><p>{{ .help }}</p></main></body></html>
+<!DOCTYPE html><html lang="{{ include "f2.pageText" (list .texts "language") }}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>{{ include "f2.pageText" (list .texts (print .type ".title")) }} ({{ include "f2.pageText" (list .texts "product") }})</title></head><body><main><h1>{{ include "f2.pageText" (list .texts (print .type ".title")) }}</h1><p>{{ include "f2.pageText" (list .texts (print .type ".text")) }}</p></main></body></html>
+{{- end }}
+
+{{/* One text of a page. An absent one stops the installation. */}}
+{{- define "f2.pageText" -}}
+{{ required (print "files/error-pages/en.json does not have the text " (index . 1)) (index (index . 0) (index . 1)) | html }}
 {{- end }}
 
 {{/* Gives one service account the right to use one policy. */}}
@@ -194,6 +244,7 @@ subjects: [{ kind: ServiceAccount, name: {{ .account }}, namespace: {{ .namespac
 - { name: PGDATABASE, value: {{ .database }} }
 - { name: PGUSER, value: {{ .role }} }
 - { name: PGSSLMODE, value: verify-full }
+- { name: PGSSLNEGOTIATION, value: direct }
 - { name: PGSSLROOTCERT, value: /certificates/ca.crt }
 - { name: PGSSLCERT, value: /certificates/tls.crt }
 - { name: PGSSLKEY, value: /certificates/tls.key }

@@ -1,7 +1,7 @@
 /** The messages of the public collections. `run.sh` downloads them. */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Message } from "./check.ts";
+import type { Message } from "./mail-path.ts";
 
 /** One character for each byte, lines with CRLF, and without the line of a mail file. */
 function message(name: string, content: string): Message {
@@ -20,9 +20,9 @@ export function collections(root: string): Message[] {
     const content = readFileSync(path, "latin1");
     if (entry.name.endsWith(".mail")) {
       const parts = content.split(/^(?=From \S+ +\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4}$)/mu).filter((part) => part.trim() !== "");
-      messages.push(...parts.map((part, index) => message(`${name}/${index + 1}`, part)));
+      void messages.push(...parts.map((part, index) => message(`${name}/${index + 1}`, part)));
     } else {
-      messages.push(message(name, content));
+      void messages.push(message(name, content));
     }
   }
   return messages.toSorted((one, other) => (one.name < other.name ? -1 : 1));

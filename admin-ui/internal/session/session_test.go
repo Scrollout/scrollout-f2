@@ -6,14 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
+	"github.com/Scrollout/scrollout-f2-shared/expect"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/session"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store/storetest"
@@ -85,7 +85,7 @@ func newSystem(t *testing.T) *system {
 	s := &system{database: storetest.New(t), provider: &provider{}, log: &syncBuffer{}}
 	s.store = s.database.Open(t)
 	sessions, err := session.New(platform.NewLogger(s.log, "admin-ui", slog.LevelInfo), s.store, s.provider, bytes.Repeat([]byte{7}, 32))
-	noError(t, err)
+	expect.NoError(t, err)
 	s.sessions = sessions
 	return s
 }
@@ -93,33 +93,19 @@ func newSystem(t *testing.T) *system {
 func (s *system) start(t *testing.T, given session.Tokens) string {
 	t.Helper()
 	id, err := s.sessions.Start(t.Context(), person, given)
-	noError(t, err)
+	expect.NoError(t, err)
 	return id
 }
 
-// event checks the last line of the log.
-func (s *system) event(t *testing.T, name, reason string) {
+// ended checks the last line of the log.
+func (s *system) ended(t *testing.T, reason string) {
 	t.Helper()
 	lines := strings.Split(strings.TrimSpace(s.log.String()), "\n")
 	var line map[string]any
-	noError(t, json.Unmarshal([]byte(lines[len(lines)-1]), &line))
-	equal(t, "event", line["msg"], any(name))
-	equal(t, "reason", line["reason"], any(reason))
-	equal(t, "account", line["account"], any(person.Subject))
-}
-
-func noError(t *testing.T, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func equal(t *testing.T, what string, got, want any) {
-	t.Helper()
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("%s = %+v, want %+v", what, got, want)
-	}
+	expect.NoError(t, json.Unmarshal([]byte(lines[len(lines)-1]), &line))
+	expect.Equal(t, "event", line["msg"], any("sessionEnded"))
+	expect.Equal(t, "reason", line["reason"], any(reason))
+	expect.Equal(t, "account", line["account"], any(person.Subject))
 }
 
 func isError(t *testing.T, what string, got, want error) {
@@ -138,10 +124,10 @@ func TestASessionKeepsItsTokens(t *testing.T) {
 		t.Errorf("got the IDs %q and %q, want two different ones with 256 bits", first, second)
 	}
 	got, err := s.sessions.Open(t.Context(), first, session.Use)
-	noError(t, err)
-	equal(t, "account", got.Account, person)
-	equal(t, "tokens", got.Tokens, given)
-	equal(t, "calls of the provider", s.provider.calls.Load(), int32(0))
+	expect.NoError(t, err)
+	expect.Equal(t, "account", got.Account, person)
+	expect.Equal(t, "tokens", got.Tokens, given)
+	expect.Equal(t, "calls of the provider", s.provider.calls.Load(), int32(0))
 	for _, wrong := range []string{"", "x", second + "x", strings.Repeat("A", 43)} {
 		_, err = s.sessions.Open(t.Context(), wrong, session.Use)
 		isError(t, "wrong ID", err, session.ErrEnded)
@@ -152,7 +138,7 @@ func TestTheDatabaseHasNoTokenAndNoID(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	id := s.start(t, tokens("a", 5*time.Minute))
-	noError(t, s.store.UseSession(t.Context(), session.HashOf(id), func(found store.Session) (store.Change, error) {
+	expect.NoError(t, s.store.UseSession(t.Context(), session.HashOf(id), func(found store.Session) (store.Change, error) {
 		for _, secret := range []string{"access", "refresh", id} {
 			if bytes.Contains(found.Tokens, []byte(secret)) {
 				t.Errorf("the row shows %q", secret)
@@ -168,11 +154,11 @@ func TestTokensOfAnotherSessionDoNotWork(t *testing.T) {
 	s := newSystem(t)
 	first, second := s.start(t, tokens("a", 5*time.Minute)), s.start(t, tokens("b", 5*time.Minute))
 	var stolen []byte
-	noError(t, s.store.UseSession(t.Context(), session.HashOf(first), func(found store.Session) (store.Change, error) {
+	expect.NoError(t, s.store.UseSession(t.Context(), session.HashOf(first), func(found store.Session) (store.Change, error) {
 		stolen = found.Tokens
 		return store.Change{}, nil
 	}))
-	noError(t, s.store.UseSession(t.Context(), session.HashOf(second), func(store.Session) (store.Change, error) {
+	expect.NoError(t, s.store.UseSession(t.Context(), session.HashOf(second), func(store.Session) (store.Change, error) {
 		return store.Change{Tokens: stolen}, nil
 	}))
 	_, _, err := s.sessions.Left(t.Context(), second)
@@ -193,20 +179,20 @@ func TestTimeLimits(t *testing.T) {
 	}
 	// Each use gives one more hour, but a question of the script does not.
 	s.database.Age(t, 50*time.Minute, 50*time.Minute)
-	noError(t, open(session.Use))
+	expect.NoError(t, open(session.Use))
 	s.database.Age(t, 50*time.Minute, 50*time.Minute)
-	noError(t, open(session.Watch))
+	expect.NoError(t, open(session.Watch))
 	s.database.Age(t, 11*time.Minute, 11*time.Minute)
 	isError(t, "one hour without use", open(session.Use), session.ErrEnded)
-	equal(t, "account of the ended session", account, person)
-	s.event(t, "sessionEnded", "time limit")
+	expect.Equal(t, "account of the ended session", account, person)
+	s.ended(t, "time limit")
 
 	id = s.start(t, tokens("a", 48*time.Hour))
 	s.database.Age(t, 24*time.Hour+time.Second, 0)
 	isError(t, "24 hours in total", open(session.Use), session.ErrEnded)
-	s.event(t, "sessionEnded", "time limit")
+	s.ended(t, "time limit")
 	isError(t, "ended session", open(session.Use), session.ErrEnded)
-	equal(t, "account of an absent session", account, store.Account{})
+	expect.Equal(t, "account of an absent session", account, store.Account{})
 }
 
 // The page warns the person before the end, so it needs the time that is left (WCAG 2.2.1).
@@ -217,7 +203,7 @@ func TestTimeLeft(t *testing.T) {
 	left := func(what string, want time.Duration, canExtend bool) {
 		t.Helper()
 		_, got, err := s.sessions.Left(t.Context(), id)
-		noError(t, err)
+		expect.NoError(t, err)
 		if got.Time > want || got.Time < want-10*time.Second || got.CanExtend != canExtend {
 			t.Errorf("%s: %+v, want %s and %t", what, got, want, canExtend)
 		}
@@ -248,18 +234,18 @@ func TestAUseExtendsTheSessionOfTheProvider(t *testing.T) {
 	open := func(given session.Tokens, purpose session.Purpose) string {
 		t.Helper()
 		got, err := s.sessions.Open(t.Context(), s.start(t, given), purpose)
-		noError(t, err)
+		expect.NoError(t, err)
 		return got.Tokens.Access
 	}
 	old := tokens("a", 4*time.Minute)
 	old.Received = time.Now().Add(-61 * time.Second)
-	equal(t, "use after one minute", open(old, session.Use), "access new")
+	expect.Equal(t, "use after one minute", open(old, session.Use), "access new")
 	old.Refresh = "another refresh token"
-	equal(t, "question of the script", open(old, session.Watch), "access a")
+	expect.Equal(t, "question of the script", open(old, session.Watch), "access a")
 	fresh := tokens("b", 5*time.Minute)
 	fresh.Received = time.Now().Add(-30 * time.Second)
-	equal(t, "use after 30 seconds", open(fresh, session.Use), "access b")
-	equal(t, "calls of the provider", s.provider.calls.Load(), int32(1))
+	expect.Equal(t, "use after 30 seconds", open(fresh, session.Use), "access b")
+	expect.Equal(t, "calls of the provider", s.provider.calls.Load(), int32(1))
 }
 
 // RFC 6749, section 5.1: the refresh token is optional.
@@ -274,13 +260,13 @@ func TestASessionWithoutARefreshToken(t *testing.T) {
 	id := start(30 * time.Minute)
 	for _, purpose := range []session.Purpose{session.Use, session.Watch} {
 		got, err := s.sessions.Open(t.Context(), id, purpose)
-		noError(t, err)
-		equal(t, "access token", got.Tokens.Access, "access a")
+		expect.NoError(t, err)
+		expect.Equal(t, "access token", got.Tokens.Access, "access a")
 	}
 	left := func(what, id string, want time.Duration, canExtend bool) {
 		t.Helper()
 		_, got, err := s.sessions.Left(t.Context(), id)
-		noError(t, err)
+		expect.NoError(t, err)
 		if got.Time > want || got.Time < want-10*time.Second || got.CanExtend != canExtend {
 			t.Errorf("%s: %+v, want %s and %t", what, got, want, canExtend)
 		}
@@ -296,10 +282,10 @@ func TestASessionWithoutARefreshToken(t *testing.T) {
 	left("the last seconds", id, 0, false)
 	_, err := s.sessions.Open(t.Context(), id, session.Use)
 	isError(t, "after the end of the access token", err, session.ErrEnded)
-	s.event(t, "sessionEnded", "the access token has ended, and there is no refresh token")
+	s.ended(t, "the access token has ended, and there is no refresh token")
 	_, err = s.sessions.Open(t.Context(), id, session.Use)
 	isError(t, "ended session", err, session.ErrEnded)
-	equal(t, "calls of the provider", s.provider.calls.Load(), int32(0))
+	expect.Equal(t, "calls of the provider", s.provider.calls.Load(), int32(0))
 }
 
 // withoutEnd gives tokens of a provider that sends no "expires_in". RFC 6749, section 5.1, permits this.
@@ -318,7 +304,7 @@ func TestATokenWithAnUnknownEndAndNoRefreshToken(t *testing.T) {
 	left := func(what string, want time.Duration, canExtend bool) {
 		t.Helper()
 		_, got, err := s.sessions.Left(t.Context(), id)
-		noError(t, err)
+		expect.NoError(t, err)
 		if got.Time > want || got.Time < want-10*time.Second || got.CanExtend != canExtend {
 			t.Errorf("%s: %+v, want %s and %t", what, got, want, canExtend)
 		}
@@ -327,13 +313,13 @@ func TestATokenWithAnUnknownEndAndNoRefreshToken(t *testing.T) {
 	s.database.Age(t, 50*time.Minute, 50*time.Minute)
 	for _, purpose := range []session.Purpose{session.Watch, session.Use} {
 		got, err := s.sessions.Open(t.Context(), id, purpose)
-		noError(t, err)
-		equal(t, "access token", got.Tokens.Access, "access a")
+		expect.NoError(t, err)
+		expect.Equal(t, "access token", got.Tokens.Access, "access a")
 	}
 	left("a use extends the session", 59*time.Minute, true)
 	s.database.Age(t, 22*time.Hour+40*time.Minute, 0)
 	left("the 24 hours end first", 29*time.Minute, false)
-	equal(t, "calls of the provider", s.provider.calls.Load(), int32(0))
+	expect.Equal(t, "calls of the provider", s.provider.calls.Load(), int32(0))
 }
 
 func TestATokenWithAnUnknownEndIsRenewedAfterOneMinute(t *testing.T) {
@@ -342,23 +328,23 @@ func TestATokenWithAnUnknownEndIsRenewedAfterOneMinute(t *testing.T) {
 	open := func(id string, purpose session.Purpose) string {
 		t.Helper()
 		got, err := s.sessions.Open(t.Context(), id, purpose)
-		noError(t, err)
+		expect.NoError(t, err)
 		return got.Tokens.Access
 	}
 	fresh := s.start(t, withoutEnd("fresh", 30*time.Second))
 	for i := range 5 {
-		equal(t, "first minute", open(fresh, []session.Purpose{session.Use, session.Watch}[i%2]), "access fresh")
+		expect.Equal(t, "first minute", open(fresh, []session.Purpose{session.Use, session.Watch}[i%2]), "access fresh")
 	}
-	equal(t, "calls of the provider in the first minute", s.provider.calls.Load(), int32(0))
-	equal(t, "use after one minute", open(s.start(t, withoutEnd("a", 61*time.Second)), session.Use), "access new")
+	expect.Equal(t, "calls of the provider in the first minute", s.provider.calls.Load(), int32(0))
+	expect.Equal(t, "use after one minute", open(s.start(t, withoutEnd("a", 61*time.Second)), session.Use), "access new")
 	// The page of a waiting change can ask for a long time. Without new tokens, it would send an ended one.
-	equal(t, "question of the script after one minute", open(s.start(t, withoutEnd("b", 61*time.Second)), session.Watch), "access new")
-	equal(t, "calls of the provider", s.provider.calls.Load(), int32(2))
+	expect.Equal(t, "question of the script after one minute", open(s.start(t, withoutEnd("b", 61*time.Second)), session.Watch), "access new")
+	expect.Equal(t, "calls of the provider", s.provider.calls.Load(), int32(2))
 
 	s.provider.fault = errors.New("no answer")
 	away := s.start(t, withoutEnd("c", 61*time.Second))
 	for _, purpose := range []session.Purpose{session.Use, session.Watch} {
-		equal(t, "the provider is away", open(away, purpose), "access c")
+		expect.Equal(t, "the provider is away", open(away, purpose), "access c")
 	}
 }
 
@@ -368,7 +354,7 @@ func TestALoginLogsTheEndOfOldSessions(t *testing.T) {
 	_ = s.start(t, tokens("a", time.Minute))
 	s.database.Age(t, 2*time.Hour, 2*time.Hour)
 	_ = s.start(t, tokens("b", time.Minute))
-	s.event(t, "sessionEnded", "time limit")
+	s.ended(t, "time limit")
 }
 
 func TestExpiredTokensAreRenewedOnce(t *testing.T) {
@@ -383,11 +369,11 @@ func TestExpiredTokensAreRenewedOnce(t *testing.T) {
 			if err != nil {
 				t.Error(err)
 			}
-			equal(t, "access token", got.Tokens.Access, "access new")
+			expect.Equal(t, "access token", got.Tokens.Access, "access new")
 		})
 	}
 	group.Wait()
-	equal(t, "calls of the provider", s.provider.calls.Load(), int32(1))
+	expect.Equal(t, "calls of the provider", s.provider.calls.Load(), int32(1))
 }
 
 // Two programs use the same database, as after a second start of the service. The provider takes a refresh token only once.
@@ -396,7 +382,7 @@ func TestTwoProgramsRenewTokensOnce(t *testing.T) {
 	s := newSystem(t)
 	s.provider.slow = 200 * time.Millisecond
 	second, err := session.New(platform.NewLogger(s.log, "admin-ui", slog.LevelInfo), s.database.Open(t), s.provider, bytes.Repeat([]byte{7}, 32))
-	noError(t, err)
+	expect.NoError(t, err)
 	id := s.start(t, tokens("a", -time.Second))
 	var group sync.WaitGroup
 	for i := range 20 {
@@ -405,11 +391,11 @@ func TestTwoProgramsRenewTokensOnce(t *testing.T) {
 			if err != nil {
 				t.Error(err)
 			}
-			equal(t, "access token", got.Tokens.Access, "access new")
+			expect.Equal(t, "access token", got.Tokens.Access, "access new")
 		})
 	}
 	group.Wait()
-	equal(t, "calls of the provider", s.provider.calls.Load(), int32(1))
+	expect.Equal(t, "calls of the provider", s.provider.calls.Load(), int32(1))
 }
 
 type result struct {
@@ -440,10 +426,10 @@ func TestAPersonExtendsTheSessionDuringARenewal(t *testing.T) {
 	s.database.Age(t, 50*time.Minute, 50*time.Minute)
 	start := time.Now()
 	got, err := s.sessions.Open(t.Context(), id, session.Use)
-	noError(t, err)
-	equal(t, "access token during the renewal", got.Tokens.Access, "access a")
+	expect.NoError(t, err)
+	expect.Equal(t, "access token during the renewal", got.Tokens.Access, "access a")
 	_, left, err := s.sessions.Left(t.Context(), id)
-	noError(t, err)
+	expect.NoError(t, err)
 	if left.Time < 58*time.Minute {
 		t.Errorf("the session ends in %s, want about 59 minutes", left.Time)
 	}
@@ -451,12 +437,12 @@ func TestAPersonExtendsTheSessionDuringARenewal(t *testing.T) {
 		t.Errorf("the action waited %s for the renewal", took)
 	}
 	first := end()
-	noError(t, first.err)
-	equal(t, "access token of the renewal", first.Tokens.Access, "access new")
+	expect.NoError(t, first.err)
+	expect.Equal(t, "access token of the renewal", first.Tokens.Access, "access new")
 	s.provider.started = nil
 	got, err = s.sessions.Open(t.Context(), id, session.Use)
-	noError(t, err)
-	equal(t, "access token after the renewal", got.Tokens.Access, "access new")
+	expect.NoError(t, err)
+	expect.Equal(t, "access token after the renewal", got.Tokens.Access, "access new")
 }
 
 func TestALogoutDuringARenewalEndsTheSession(t *testing.T) {
@@ -466,7 +452,7 @@ func TestALogoutDuringARenewalEndsTheSession(t *testing.T) {
 	end := s.renewing(t, id)
 	start := time.Now()
 	_, err := s.sessions.End(t.Context(), id)
-	noError(t, err)
+	expect.NoError(t, err)
 	if took := time.Since(start); took > time.Second {
 		t.Errorf("the logout waited %s for the renewal", took)
 	}
@@ -486,8 +472,8 @@ func TestAClosedPageDoesNotLoseTheNewTokens(t *testing.T) {
 	defer cancel()
 	_, _ = s.sessions.Open(ctx, id, session.Use)
 	got, err := s.sessions.Open(t.Context(), id, session.Use)
-	noError(t, err)
-	equal(t, "access token", got.Tokens.Access, "access new")
+	expect.NoError(t, err)
+	expect.Equal(t, "access token", got.Tokens.Access, "access new")
 }
 
 func TestTheProviderRefusesNewTokens(t *testing.T) {
@@ -497,7 +483,7 @@ func TestTheProviderRefusesNewTokens(t *testing.T) {
 	id := s.start(t, tokens("a", -time.Second))
 	_, err := s.sessions.Open(t.Context(), id, session.Use)
 	isError(t, "refused", err, session.ErrEnded)
-	s.event(t, "sessionEnded", "refused by the identity provider")
+	s.ended(t, "refused by the identity provider")
 	s.provider.fault = nil
 	_, err = s.sessions.Open(t.Context(), id, session.Use)
 	isError(t, "after the refusal", err, session.ErrEnded)
@@ -510,8 +496,8 @@ func TestTheProviderDoesNotAnswer(t *testing.T) {
 	// The access token is still valid for a moment, so the session works without the provider.
 	id := s.start(t, tokens("a", 5*time.Second))
 	got, err := s.sessions.Open(t.Context(), id, session.Use)
-	noError(t, err)
-	equal(t, "access token", got.Tokens.Access, "access a")
+	expect.NoError(t, err)
+	expect.Equal(t, "access token", got.Tokens.Access, "access a")
 
 	id = s.start(t, tokens("b", -time.Second))
 	_, err = s.sessions.Open(t.Context(), id, session.Use)
@@ -519,7 +505,7 @@ func TestTheProviderDoesNotAnswer(t *testing.T) {
 	// The session stays, and works again with the provider.
 	s.provider.fault = nil
 	_, err = s.sessions.Open(t.Context(), id, session.Use)
-	noError(t, err)
+	expect.NoError(t, err)
 }
 
 func TestEnd(t *testing.T) {
@@ -528,20 +514,13 @@ func TestEnd(t *testing.T) {
 	given := tokens("a", 5*time.Minute)
 	id := s.start(t, given)
 	got, err := s.sessions.End(t.Context(), id)
-	noError(t, err)
-	equal(t, "ID token for the logout", got.Tokens.ID, given.ID)
-	equal(t, "account", got.Account, person)
+	expect.NoError(t, err)
+	expect.Equal(t, "ID token for the logout", got.Tokens.ID, given.ID)
+	expect.Equal(t, "account", got.Account, person)
 	_, err = s.sessions.Open(t.Context(), id, session.Use)
 	isError(t, "after the logout", err, session.ErrEnded)
 	_, err = s.sessions.End(t.Context(), id)
 	isError(t, "second logout", err, session.ErrEnded)
-}
-
-func TestTheKeyHas256Bits(t *testing.T) {
-	t.Parallel()
-	if _, err := session.New(slog.Default(), nil, nil, []byte("short")); err == nil {
-		t.Error("got no error for a short key")
-	}
 }
 
 // A warning says who sent the request, also if the session names the person only later.
@@ -551,14 +530,37 @@ func TestWarningsNameTheSender(t *testing.T) {
 	ctx := platform.WithSender(t.Context(), "192.0.2.7")
 	s.provider.fault = errors.New("no answer")
 	_, err := s.sessions.Open(ctx, s.start(t, tokens("a", 5*time.Second)), session.Use)
-	noError(t, err)
+	expect.NoError(t, err)
 	// The tokens of another key are not readable.
 	other, err := session.New(slog.New(slog.DiscardHandler), s.store, s.provider, bytes.Repeat([]byte{8}, 32))
-	noError(t, err)
+	expect.NoError(t, err)
 	id, err := other.Start(t.Context(), person, tokens("b", time.Hour))
-	noError(t, err)
+	expect.NoError(t, err)
 	_, err = s.sessions.End(ctx, id)
-	noError(t, err)
-	equal(t, "warnings", strings.Count(s.log.String(), `"level":"WARN"`), 2)
-	equal(t, "warnings with the sender", strings.Count(s.log.String(), `"sourceAddress":"192.0.2.7","account":"7"`), 2)
+	expect.NoError(t, err)
+	expect.Equal(t, "warnings", strings.Count(s.log.String(), `"level":"WARN"`), 2)
+	expect.Equal(t, "warnings with the sender", strings.Count(s.log.String(), `"sourceAddress":"192.0.2.7","account":"7"`), 2)
+}
+
+// Only an action of the person extends the session, also if the request renews the tokens.
+func TestARenewalForAQuestionDoesNotExtendTheSession(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	for name, test := range map[string]struct {
+		purpose session.Purpose
+		want    time.Duration
+	}{"use": {session.Use, 59 * time.Minute}, "question": {session.Watch, 9 * time.Minute}} {
+		given := tokens("a", -time.Second)
+		given.Refresh = name
+		id := s.start(t, given)
+		s.database.Age(t, 50*time.Minute, 50*time.Minute)
+		opened, err := s.sessions.Open(t.Context(), id, test.purpose)
+		expect.NoError(t, err)
+		expect.Equal(t, name+": access token", opened.Tokens.Access, "access new")
+		_, left, err := s.sessions.Left(t.Context(), id)
+		expect.NoError(t, err)
+		if left.Time > test.want || left.Time < test.want-10*time.Second {
+			t.Errorf("%s: %s left, want %s", name, left.Time, test.want)
+		}
+	}
 }

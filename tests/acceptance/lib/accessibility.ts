@@ -40,10 +40,10 @@ export async function faultsOf(page: Page): Promise<string[]> {
     await show(page, look);
     const found = await scan(page);
     if (width === 320 && (await scrollsSideways(page))) {
-      found.push("the page scrolls sideways");
+      void found.push("the page scrolls sideways");
     }
     // oxlint-enable no-await-in-loop
-    faults.push(...found.map((fault) => `${colorScheme}, ${width} pixels: ${fault}`));
+    void faults.push(...found.map((fault) => `${colorScheme}, ${width} pixels: ${fault}`));
   }
   await show(page, looks[0]);
   return faults;

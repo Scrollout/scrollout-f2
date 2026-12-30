@@ -1,0 +1,48 @@
+name: Mutation check of the conditions in the Go code
+
+on:
+  pull_request:
+  schedule:
+    - cron: "41 2 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutation-check:
+    name: Change each condition of ${{ matrix.module }} and run its tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      # The result of each module is of interest, also if another one fails.
+      fail-fast: false
+      matrix:
+        module: [config-api, smtp-access, admin-ui, log-filter]
+    steps:
+      # The comparison with the target of the pull request needs all commits.
+      - name: Check out the gateway repository with its history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # The nightly run has no target, so it changes all conditions.
+      - name: Change the new conditions of a pull request, or all of them each night
+        # This shell also reports a failure of "make" in front of the pipe.
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          MODULE: ${{ matrix.module }}
+        run: |
+          mkdir -p .cache/go
+          make "mutation-check-${MODULE}" 2>&1 | tee "${RUNNER_TEMP}/mutations.log"
+
+      - name: Show the conditions that no test checks on the summary page of the run
+        if: ${{ !cancelled() }}
+        env:
+          MODULE: ${{ matrix.module }}
+        run: tools/mutation-summary.sh "${MODULE}" "${RUNNER_TEMP}/mutations.log" "${MODULE}" >>"${GITHUB_STEP_SUMMARY}"

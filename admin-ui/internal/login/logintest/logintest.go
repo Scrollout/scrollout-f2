@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
@@ -19,6 +20,9 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
+
+	"github.com/Scrollout/scrollout-f2-shared/assert"
+	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
 
 // Client ID and secret of the admin UI. The secret has characters that need an escape in HTTP Basic.
@@ -109,6 +113,7 @@ func New(t *testing.T) *Provider {
 
 // Claim changes a claim of all later ID tokens. A nil value removes it.
 func (p *Provider) Claim(name string, value any) {
+	assert.Require(assert.Text("name", name))
 	p.mutex.Lock()
 	defer p.mutex.Unlock()
 	p.claims[name] = value
@@ -116,6 +121,7 @@ func (p *Provider) Claim(name string, value any) {
 
 // Header gives a header of the last request for a path.
 func (p *Provider) Header(path, name string) string {
+	assert.Require(errors.Join(assert.Text("path", path), assert.Text("name", name)))
 	found, _ := p.headers.Load(path)
 	header, _ := found.(http.Header)
 	return header.Get(name)
@@ -127,6 +133,9 @@ func (p *Provider) Calls() int { return int(p.calls.Load()) }
 // Approve plays the person who logs in: it gives the query of the answer for a login that the admin UI started.
 func (p *Provider) Approve(t *testing.T, address string) url.Values {
 	t.Helper()
+	if err := assert.Text("address", address); err != nil {
+		t.Fatal(err)
+	}
 	parsed, err := url.Parse(address)
 	if err != nil {
 		t.Fatal(err)
@@ -236,6 +245,5 @@ func refuse(w http.ResponseWriter, status int, code string) {
 func write(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	// The caller sees a broken answer as a fault.
-	_ = json.NewEncoder(w).Encode(body)
+	_, _ = w.Write(expect.Must(json.Marshal(body)))
 }

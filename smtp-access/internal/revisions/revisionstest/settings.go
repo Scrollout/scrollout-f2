@@ -32,7 +32,7 @@ func (s *Settings) Use(t *testing.T, number revisions.Number, domains ...string)
 	s.current, s.all[number] = revision, revision
 }
 
-// Remove forgets a revision that is not in use.
+// Remove forgets a revision that is not in use. An absent number changes nothing.
 func (s *Settings) Remove(number revisions.Number) { delete(s.all, number) }
 
 // Current gives the last used revision, or nil.

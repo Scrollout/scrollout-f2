@@ -3,9 +3,10 @@
 # With packages, it runs only their tests. TEST selects tests by their names.
 set -euo pipefail
 
-step() { echo "== $(basename "$PWD"): $*"; }
+step() { echo "== $(basename "${PWD}"): $*"; }
 
-if [[ -z "$(find . -name '*.go' -print -quit)" ]]; then
+first=$(find . -name '*.go' -print -quit)
+if [[ -z ${first} ]]; then
   step "no Go code yet"
   exit 0
 fi
@@ -26,10 +27,16 @@ golangci-lint run --allow-parallel-runners ./...
 step "each ignored value has _ ="
 go vet -vettool=/cache/bin/ignoredvalues ./...
 
-if compgen -G "db/queries/*.sql" >/dev/null; then
-  step "sqlc: the Go code matches the .sql files"
-  /cache/bin/sqlc diff
-fi
+step "assertions: the average for each function, and each one"
+/cache/bin/assertions ../tools/assertions.tsv .
+
+step "each .sql file has a Go function"
+for file in internal/store/queries/*.sql; do
+  if [[ -e "${file}" ]] && ! grep -qx "//go:embed $(basename "${file}")" internal/store/queries/*.go; then
+    echo "${file}: no Go function uses this query" >&2
+    exit 1
+  fi
+done
 
 step "govulncheck"
 /cache/bin/govulncheck ./...
@@ -41,18 +48,20 @@ go test -race -count=1 ./...
 fuzz() {
   local output
   output=$(go test -run '^$' -fuzz "^$2\$" -fuzztime 5s -parallel 4 "$1" 2>&1) || {
-    printf '%s\n' "$output"
+    printf '%s\n' "${output}"
     return 1
   }
   step "fuzz $2: ${output##*fuzz: }"
 }
 
 runs=()
-for package in $packages; do
-  targets=$(go test -list '^Fuzz' "$package" | grep '^Fuzz' || true)
-  for target in $targets; do
-    fuzz "$package" "$target" &
+for package in ${packages}; do
+  list=$(go test -list '^Fuzz' "${package}")
+  # The last line of the list is the result of the package, not a test.
+  targets=$(sed -n '/^Fuzz/p' <<<"${list}")
+  for target in ${targets}; do
+    fuzz "${package}" "${target}" &
     runs+=($!)
   done
 done
-for run in "${runs[@]}"; do wait "$run"; done
+for run in "${runs[@]}"; do wait "${run}"; done

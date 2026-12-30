@@ -5,20 +5,130 @@
     "correctness": "error",
     "suspicious": "error",
     "perf": "error",
-    "pedantic": "error"
+    "pedantic": "error",
+    "style": "error"
   },
   "rules": {
     // Constitution of the project: at most 10 for each function. The default is 20.
     "complexity": ["error", { "max": 10 }],
     // The default forbids "return await", and "require-await" then refuses the same function.
     "typescript/return-await": ["error", "always"],
+    // It also refuses "void await call()", the only way to discard this result. tools/ignored-values checks "void" too.
+    "typescript/no-meaningless-void-operator": "off",
     // Playwright gives each test a changeable object, e.g. `page`. No test can meet this rule.
-    "typescript/prefer-readonly-parameter-types": "off"
+    "typescript/prefer-readonly-parameter-types": "off",
+
+    // Category "restriction". Oxlint advises against the whole category, because it forbids normal parts of the language.
+    // These rules of it find faults.
+    "default-case": "error",
+    "no-alert": "error",
+    "no-bitwise": "error",
+    "no-div-regex": "error",
+    "no-empty": "error",
+    "no-empty-function": "error",
+    "no-eq-null": "error",
+    "no-implicit-globals": "error",
+    "no-param-reassign": "error",
+    "no-proto": "error",
+    "no-regex-spaces": "error",
+    "no-sequences": "error",
+    "no-use-before-define": ["error", { "functions": false, "variables": false }],
+    "no-var": "error",
+    "unicode-bom": "error",
+    "import/no-amd": "error",
+    "import/no-commonjs": "error",
+    "import/no-cycle": "error",
+    "import/no-dynamic-require": "error",
+    "import/no-webpack-loader-syntax": "error",
+    "import/unambiguous": "error",
+    "node/handle-callback-err": "error",
+    "node/no-new-require": "error",
+    "node/no-path-concat": "error",
+    "oxc/bad-bitwise-operator": "error",
+    "oxc/no-barrel-file": "error",
+    "oxc/no-const-enum": "error",
+    "promise/catch-or-return": "error",
+    "promise/spec-only": "error",
+    "typescript/explicit-module-boundary-types": "error",
+    "typescript/no-dynamic-delete": "error",
+    "typescript/no-empty-object-type": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-import-type-side-effects": "error",
+    "typescript/no-namespace": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-require-imports": "error",
+    "typescript/no-var-requires": "error",
+    "typescript/non-nullable-type-assertion-style": "error",
+    "typescript/prefer-literal-enum-member": "error",
+    "typescript/promise-function-async": "error",
+    "typescript/use-unknown-in-catch-callback-variable": "error",
+    "unicorn/no-abusive-eslint-disable": "error",
+    "unicorn/no-anonymous-default-export": "error",
+    "unicorn/no-array-for-each": "error",
+    "unicorn/no-array-reduce": "error",
+    "unicorn/no-document-cookie": "error",
+    "unicorn/no-length-as-slice-end": "error",
+    "unicorn/no-magic-array-flat-depth": "error",
+    "unicorn/prefer-modern-math-apis": "error",
+    "unicorn/prefer-module": "error",
+    "unicorn/prefer-node-protocol": "error",
+    "unicorn/prefer-number-properties": "error",
+
+    // Category "nursery": new rules. "no-undef" is off, because the TypeScript compiler does this check.
+    "no-unreachable-loop": "error",
+    "no-useless-assignment": "error",
+    "import/export": "error",
+    "import/named": "error",
+    "promise/no-return-in-finally": "error",
+    "typescript/no-unnecessary-condition": "error",
+    "typescript/prefer-optional-chain": "error",
+    "unicorn/no-useless-iterator-to-array": "error",
+
+    // Category "style". A new rule of a later version is on. Each rule that is off has its reason here.
+    // Order and layout.
+    "arrow-body-style": "off", // Here, a comment can stand between the arrow and the value.
+    "capitalized-comments": "off", // A comment can start with a name, e.g. of a function.
+    "import/exports-last": "off",
+    "import/group-exports": "off",
+    "func-style": "off", // One form for all functions.
+    "one-var": "off", // One "const" for all variables of a function.
+    "sort-imports": "off",
+    "sort-keys": "off",
+    "init-declarations": "off", // A variable can get its value in a later step, and the compiler checks this.
+    "prefer-destructuring": "off",
+    "prefer-named-capture-group": "off", // Each pattern here has one or two groups.
+    "unicorn/prefer-string-raw": "off",
+    "import/consistent-type-specifier-style": "off",
+    // Parts of the language that are normal here.
+    "import/no-named-export": "off",
+    "import/prefer-default-export": "off", // The opposite of the rule above.
+    "import/no-nodejs-modules": "off", // The tests run in Node.
+    "no-continue": "off",
+    "no-ternary": "off",
+    "node/no-sync": "off", // The tests read their files before they start.
+    "promise/prefer-await-to-callbacks": "off", // One function wraps "execFile" of Node.
+    "promise/prefer-await-to-then": "off", // One test needs "finally" without a wait.
+    "unicorn/no-await-expression-member": "off",
+    "unicorn/no-null": "off", // The browser gives "null".
+    "unicorn/prefer-dom-node-text-content": "off", // The tests need the visible text only.
+    "unicorn/text-encoding-identifier-case": "off", // In a mail, the name is "utf-8".
+    // Numbers and names in tests.
+    "id-length": "off",
+    "no-magic-numbers": "off",
+    // Size. "max-lines-per-function" and "complexity" have the limits.
+    "max-params": "off",
+    "max-statements": "off",
+    "unicorn/max-nested-calls": "off"
   },
+  "overrides": [
+    // JavaScript has no word for it.
+    { "files": ["**/*.js"], "rules": { "typescript/prefer-readonly": "off" } }
+  ],
   "options": {
     "typeAware": true,
     "denyWarnings": true,
     "reportUnusedDisableDirectives": "error"
   },
-  "ignorePatterns": ["**/node_modules/**", ".cache/**"]
+  // The examples have the faults that the check must find.
+  "ignorePatterns": ["**/node_modules/**", ".cache/**", "tools/ignored-values/testdata/**"]
 }

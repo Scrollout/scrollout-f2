@@ -6,14 +6,16 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
 
 func testGateway() Gateway {
-	return Gateway{
-		Names:     []string{"mx.gateway.example"},
-		Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.10"), netip.MustParseAddr("2001:db8::10")},
-		Networks:  []netip.Prefix{netip.MustParsePrefix("10.42.0.0/16"), netip.MustParsePrefix("10.43.0.0/16")},
-	}
+	return expect.Must(NewGateway(
+		[]string{"mx.gateway.example"},
+		[]netip.Addr{netip.MustParseAddr("192.0.2.10"), netip.MustParseAddr("2001:db8::10")},
+		[]netip.Prefix{netip.MustParsePrefix("10.42.0.0/16"), netip.MustParsePrefix("10.43.0.0/16")},
+	))
 }
 
 func TestParseDomainName(t *testing.T) {
@@ -30,6 +32,7 @@ func TestParseDomainName(t *testing.T) {
 		{"A.Example.", "a.example", nil},
 		{"xn--mller-kva.example", "xn--mller-kva.example", nil},
 		{"1.2.example", "1.2.example", nil},
+		{"azAZ09.example", "azaz09.example", nil},
 		{label63 + ".example", label63 + ".example", nil},
 		{longest, longest, nil},
 		{"", "", FaultRequired},
@@ -265,11 +268,11 @@ func TestSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := base.With(b).Domains(); !slices.Equal(got, []Domain{a, b, c}) {
+	if got := expect.Must(base.With(b)).Domains(); !slices.Equal(got, []Domain{a, b, c}) {
 		t.Errorf("added: %v", got)
 	}
 	changed := testDomain(t, "a.example", "h2", 10)
-	if got := base.With(changed).Domains(); !slices.Equal(got, []Domain{changed, c}) {
+	if got := expect.Must(base.With(changed)).Domains(); !slices.Equal(got, []Domain{changed, c}) {
 		t.Errorf("changed: %v", got)
 	}
 	if got := base.Domains(); !slices.Equal(got, []Domain{a, c}) {

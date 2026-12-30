@@ -1,5 +1,6 @@
 import { expect } from "@playwright/test";
 import { receivedMails, type NextHop } from "./mail.ts";
+import { retryWaits } from "./retry-waits.ts";
 import { kubectl } from "./system.ts";
 
 /** One message in the queue of Postfix. Format: postqueue(1), option `-j`. */
@@ -51,12 +52,12 @@ export async function waitForDelay(id: string): Promise<string> {
  */
 export async function flushQueue(): Promise<void> {
   const ids = (await allMail()).filter((mail) => mail.queue_name === "deferred").map((mail) => mail.queue_id);
-  await inMailServer(["sh", "-c", 'for id in "$@"; do postqueue -i "$id"; done', "sh", ...ids]);
+  void await inMailServer(["sh", "-c", 'for id in "$@"; do postqueue -i "$id"; done', "sh", ...ids]);
 }
 
 /** Lets the time in the queue end for one message, as after 5 days. */
 export async function expireMail(id: string): Promise<void> {
-  await inMailServer(["postsuper", "-e", id]);
+  void await inMailServer(["postsuper", "-e", id]);
   await flushQueue();
 }
 
@@ -66,6 +67,6 @@ export async function expectAfterRetry(server: NextHop, text: string, count = 1)
     .poll(async () => {
       await flushQueue();
       return (await receivedMails(server, text)).length;
-    }, { message: `${server} receives the waiting mail`, intervals: [2000], timeout: 90_000 })
+    }, { message: `${server} receives the waiting mail`, intervals: retryWaits(2000, 8000), timeout: 90_000 })
     .toBeGreaterThanOrEqual(count);
 }

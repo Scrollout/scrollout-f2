@@ -14,10 +14,12 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
-	"github.com/sony/gobreaker/v2"
 	"golang.org/x/sync/singleflight"
 
-	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
+	"github.com/Scrollout/scrollout-f2-shared/assert"
+	"github.com/Scrollout/scrollout-f2-shared/identity"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
+	"github.com/Scrollout/scrollout-f2-shared/wait"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
@@ -60,12 +62,18 @@ type Tokens struct {
 }
 
 // NewTokens does not call the provider yet, so the service can start before it. Load does this.
-func NewTokens(rules TokenRules) *Tokens {
+func NewTokens(rules TokenRules) (*Tokens, error) {
+	if err := errors.Join(
+		assert.WebAddress("Issuer", rules.Issuer), assert.Text("Audience", rules.Audience),
+		assert.Text("RoleClaim", rules.RoleClaim), assert.Text("Role", rules.Role),
+	); err != nil {
+		return nil, err
+	}
 	seen := &answers{}
 	client := func() *http.Client {
-		return &http.Client{Transport: &providerWatch{next: newBreaker(), seen: seen}, Timeout: 5 * time.Second}
+		return &http.Client{Transport: &providerWatch{next: identity.NewTransport(), seen: seen}, Timeout: 5 * time.Second}
 	}
-	return &Tokens{rules: rules, forRequest: client(), atStart: client(), seen: seen}
+	return &Tokens{rules: rules, forRequest: client(), atStart: client(), seen: seen}, nil
 }
 
 // answers counts the calls to the provider that failed, and those with a complete answer.
@@ -89,56 +97,31 @@ func (p *providerWatch) RoundTrip(r *http.Request) (*http.Response, error) {
 	return response, err
 }
 
-// breaker stops the calls for a moment after five failures in a row. So a request does not wait for a provider that is away.
-type breaker struct {
-	circuit *gobreaker.CircuitBreaker[*http.Response]
-}
-
-var errServerFault = errors.New("fault of the server")
-
-func newBreaker() *breaker {
-	return &breaker{gobreaker.NewCircuitBreaker[*http.Response](gobreaker.Settings{
-		Name:        "identity provider",
-		Timeout:     5 * time.Second,
-		ReadyToTrip: func(counts gobreaker.Counts) bool { return counts.ConsecutiveFailures >= 5 },
-		IsExcluded:  func(err error) bool { return errors.Is(err, context.Canceled) },
-	})}
-}
-
-func (b *breaker) RoundTrip(r *http.Request) (*http.Response, error) {
-	response, err := b.circuit.Execute(func() (*http.Response, error) {
-		response, err := http.DefaultTransport.RoundTrip(platform.PassTrace(r))
-		if err == nil && response.StatusCode >= http.StatusInternalServerError {
-			err = errServerFault
-		}
-		return response, err
-	})
-	if errors.Is(err, errServerFault) {
-		// The library reads the status itself.
-		return response, nil
-	}
-	return response, err
-}
-
 // Load gets the keys at the start of the service. So a session that is already open can go on if the provider then goes away.
 // It ends only with the service, because the service stops when one of its tasks ends.
 func (t *Tokens) Load(ctx context.Context, logger *slog.Logger) error {
-	backoff := platform.Backoff{First: time.Second, Max: 5 * time.Second}
-	for isFirst := true; ; isFirst = false {
-		_, err := t.keys(ctx, t.atStart)
-		if err == nil {
-			break
-		}
-		if isFirst && ctx.Err() == nil {
-			logger.WarnContext(ctx, "the keys of the identity provider are absent, so each token gets 503", slog.Any("error", err))
-		}
-		if platform.Wait(ctx, backoff.Next()) != nil {
-			return nil
-		}
+	if err := assert.Present("logger", logger); err != nil {
+		return err
 	}
-	logger.InfoContext(ctx, "keys of the identity provider loaded")
+	backoff := wait.Backoff{First: time.Second, Max: 5 * time.Second}
+	for isFirst := true; ctx.Err() == nil && !t.hasKeys(ctx, logger, isFirst); isFirst = false {
+		// Both results lead to the condition of the loop.
+		_ = wait.For(ctx, backoff.Next())
+	}
+	if t.verifier.Load() != nil {
+		logger.InfoContext(ctx, "keys of the identity provider loaded")
+	}
 	<-ctx.Done()
 	return nil
+}
+
+// hasKeys tries once to get the keys. Only the first failure is in the log.
+func (t *Tokens) hasKeys(ctx context.Context, logger *slog.Logger, isFirst bool) bool {
+	_, err := t.keys(ctx, t.atStart)
+	if err != nil && isFirst && ctx.Err() == nil {
+		logger.WarnContext(ctx, "the keys of the identity provider are absent, so each token gets 503", slog.Any("error", err))
+	}
+	return err == nil
 }
 
 // keys gives the verifier with the keys. Without one, all requests wait for the same attempt to load them.
@@ -177,7 +160,7 @@ func (t *Tokens) load(ctx context.Context, client *http.Client) error {
 		return fmt.Errorf("read the settings of the provider: %w", err)
 	}
 	// The library keeps this context for each later load of the keys. So it is new, without the trace of this request.
-	keys := oidc.NewRemoteKeySet(oidc.ClientContext(context.Background(), client), published.Keys)
+	keys := oidc.NewRemoteKeySet(oidc.ClientContext(context.Background(), client), published.Keys) //nolint:contextcheck // See above.
 	// The library loads the keys only to check a signature. This one is always wrong.
 	unsigned := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256"}`)) + ".e30.AA"
 	before := t.seen.complete.Load()
@@ -218,9 +201,12 @@ func (t *Tokens) check(ctx context.Context, header string) (caller, error) {
 	return t.read(token)
 }
 
+// isText has the rule of the store for the person of a change. With another rule, a login could succeed, and each save would fail.
+func isText(value string) bool { return assert.Text("claim", value) == nil }
+
 func (t *Tokens) read(token *oidc.IDToken) (caller, error) {
 	// RFC 9068, section 2.2. The library does not check this claim, and the record of a change needs the person.
-	if token.Subject == "" {
+	if !isText(token.Subject) {
 		return caller{}, errNoPerson
 	}
 	var claims struct {
@@ -235,7 +221,7 @@ func (t *Tokens) read(token *oidc.IDToken) (caller, error) {
 	roles, err := readRoles(all[t.rules.RoleClaim])
 	name := token.Subject
 	for _, candidate := range []string{claims.UserName, claims.Name} {
-		if candidate != "" {
+		if isText(candidate) {
 			name = candidate
 		}
 	}

@@ -1,5 +1,5 @@
 // Package apiclient calls the settings API with the access token of the administrator.
-// It is the only way of the admin UI to the settings (FR-017).
+// It is the only way of the admin UI to the settings (FR-017). The API checks the domain and its values, so this package sends any text.
 package apiclient
 
 import (
@@ -11,13 +11,15 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/sony/gobreaker/v2"
 
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
+	"github.com/Scrollout/scrollout-f2-shared/assert"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
 
 const (
@@ -25,6 +27,9 @@ const (
 	// Far above the largest list, but it protects the memory of this service.
 	maxAnswer = 16 << 20
 )
+
+// One entity tag (RFC 9110, section 8.8.3). The browser sends it back in a form, so it can have any text.
+var entityTag = regexp.MustCompile(`^(W/)?"[\x21\x23-\x7e]*"$`)
 
 // Client makes each call once. After a failure, the person decides about a second try.
 type Client struct {
@@ -40,7 +45,10 @@ type apiAnswer struct {
 }
 
 // New prepares the calls to this address, e.g. https://api.f2.test
-func New(address string) *Client {
+func New(address string) (*Client, error) {
+	if err := assert.WebAddress("address", address); err != nil {
+		return nil, err
+	}
 	return &Client{
 		address: strings.TrimSuffix(address, "/"),
 		http: &http.Client{
@@ -55,7 +63,7 @@ func New(address string) *Client {
 			IsSuccessful: isHealthy,
 			IsExcluded:   func(err error) bool { return errors.Is(err, context.Canceled) },
 		}),
-	}
+	}, nil
 }
 
 // isHealthy says if the API works. An answer such as 422 is about the request, not about the API.
@@ -95,6 +103,9 @@ func (c *Client) GetDomain(ctx context.Context, token, domain string) (Domain, e
 
 // GetChange gives the record of one change with its result.
 func (c *Client) GetChange(ctx context.Context, token string, revision int64) (Change, error) {
+	if err := assert.Parameter("revision", revision > 0, "use the number of a revision"); err != nil {
+		return Change{}, err
+	}
 	var change Change
 	_, err := c.read(ctx, token, "/changes/"+strconv.FormatInt(revision, 10), &change)
 	return change, err
@@ -130,11 +141,14 @@ func (c *Client) AddDomain(ctx context.Context, token, domain string, values Dom
 
 // ChangeDomain stores new values, if the domain still has the version of this ETag.
 func (c *Client) ChangeDomain(ctx context.Context, token, domain, etag string, values DomainValues) (Change, error) {
+	if err := assert.Parameter("etag", entityTag.MatchString(etag), "use the ETag of the domain"); err != nil {
+		return Change{}, err
+	}
 	return c.put(ctx, token, domain, "If-Match", etag, values)
 }
 
 func (c *Client) read(ctx context.Context, token, path string, target any) (*apiAnswer, error) {
-	return c.call(ctx, http.MethodGet, path, http.Header{"Authorization": {"Bearer " + token}}, nil, target)
+	return c.call(ctx, token, http.MethodGet, path, http.Header{}, nil, target)
 }
 
 func (c *Client) put(ctx context.Context, token, domain, condition, tag string, values DomainValues) (Change, error) {
@@ -142,10 +156,10 @@ func (c *Client) put(ctx context.Context, token, domain, condition, tag string, 
 	if err != nil {
 		return Change{}, fmt.Errorf("encode the values: %w", err)
 	}
-	header := http.Header{"Authorization": {"Bearer " + token}, "Content-Type": {"application/json"}}
+	header := http.Header{"Content-Type": {"application/json"}}
 	header.Set(condition, tag)
 	var change Change
-	_, err = c.call(ctx, http.MethodPut, "/domains/"+pathPart(domain), header, body, &change)
+	_, err = c.call(ctx, token, http.MethodPut, "/domains/"+pathPart(domain), header, body, &change)
 	return change, err
 }
 
@@ -159,24 +173,24 @@ func pathPart(domain string) string {
 	return url.PathEscape(domain)
 }
 
-// call gives a *Problem for each error answer of the API.
-func (c *Client) call(ctx context.Context, method, path string, header http.Header, body []byte, target any) (*apiAnswer, error) {
+// call gives a *Problem for each error answer of the API. Each method of Client comes through here, so it checks the token for all.
+func (c *Client) call(ctx context.Context, token, method, path string, header http.Header, body []byte, target any) (*apiAnswer, error) {
+	if err := assert.Text("token", token); err != nil {
+		return nil, err
+	}
+	header.Set("Authorization", "Bearer "+token)
 	got, err := c.breaker.Execute(func() (*apiAnswer, error) {
 		request, err := http.NewRequestWithContext(ctx, method, c.address+path, bytes.NewReader(body))
 		if err != nil {
 			return nil, err
 		}
 		request.Header = header
-		trace, found := platform.TraceFrom(ctx)
-		if !found {
-			trace = platform.NewTrace()
-		}
-		trace.SetHeader(request.Header)
-		response, err := c.http.Do(request)
+		response, err := c.http.Do(platform.PassTrace(request))
 		if err != nil {
 			return nil, err
 		}
-		return readAnswer(response)
+		got, err := readAnswer(response)
+		return got, errors.Join(err, response.Body.Close())
 	})
 	if err != nil {
 		return nil, fmt.Errorf("settings API, %s: %w", method, err)
@@ -187,8 +201,7 @@ func (c *Client) call(ctx context.Context, method, path string, header http.Head
 	return got, nil
 }
 
-func readAnswer(response *http.Response) (got *apiAnswer, err error) {
-	defer func() { err = errors.Join(err, response.Body.Close()) }()
+func readAnswer(response *http.Response) (*apiAnswer, error) {
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxAnswer+1))
 	if err != nil {
 		return nil, err

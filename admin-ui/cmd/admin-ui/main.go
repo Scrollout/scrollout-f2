@@ -8,27 +8,45 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
 
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
+	"github.com/Scrollout/scrollout-f2-shared/platform"
+	"github.com/Scrollout/scrollout-f2-shared/postgres"
+	"github.com/Scrollout/scrollout-f2/admin-ui/db"
 )
 
 func main() {
-	service, err := readService(os.Args[1:])
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	code := program{os.LookupEnv, os.Stdout, os.Stderr}.start(ctx, os.Args[1:])
+	stop()
+	os.Exit(code)
+}
+
+// program has all that comes from outside. So a test can start the service in its own process.
+type program struct {
+	lookup              func(name string) (string, bool)
+	output, errorOutput io.Writer
+}
+
+// start gives the exit code.
+func (p program) start(ctx context.Context, arguments []string) int {
+	service, err := readService(arguments)
 	if err != nil {
 		// A person reads this, not a program.
-		_, _ = fmt.Fprintln(os.Stderr, "admin-ui:", err)
-		os.Exit(1)
+		_, _ = fmt.Fprintln(p.errorOutput, "admin-ui:", err)
+		return 1
 	}
-	config := platform.NewConfig(os.LookupEnv)
-	logger := platform.NewLogger(os.Stdout, service, config.LogLevel())
-	if err := run(service, config, logger); err != nil {
+	config := platform.NewConfig(p.lookup)
+	logger := platform.NewLogger(p.output, service, config.LogLevel())
+	if err := run(ctx, service, config, logger); err != nil {
 		logger.Error("the service ends with an error", slog.Any("error", err))
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 // The names of the two services in the log.
@@ -48,15 +66,12 @@ func readService(arguments []string) (string, error) {
 	}
 }
 
-func run(service string, config *platform.Config, logger *slog.Logger) error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-	defer stop()
-
+func run(ctx context.Context, service string, config *platform.Config, logger *slog.Logger) error {
 	if service == migrationService {
 		if err := config.Err(); err != nil {
 			return err
 		}
-		return migrate(ctx, logger)
+		return postgres.Migrate(ctx, logger, "", db.Files())
 	}
 	return serve(ctx, config, logger)
 }

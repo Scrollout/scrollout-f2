@@ -9,8 +9,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2/admin-ui/internal/apiclient"
-	"github.com/Scrollout/scrollout-f2/admin-ui/internal/platform"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/events"
+	"github.com/Scrollout/scrollout-f2/admin-ui/internal/store"
 )
 
 const (
@@ -108,8 +110,11 @@ func (p *Pages) changeForm(v visit) {
 	p.showForm(v, http.StatusOK, form)
 }
 
-// noteFailed adds the note about the last change of the domain, if it failed.
+// noteFailed adds the note about the last change of the domain, if it failed. A new domain has no settings in use, so no note.
 func (f *formView) noteFailed(last apiclient.Change) {
+	if f.IsNew {
+		return
+	}
 	if last.Result == apiclient.Failed {
 		f.LastFailed = changeAddress(last.Domain, last.Revision)
 	}
@@ -151,6 +156,7 @@ func (p *Pages) change(v visit) {
 // keepForm answers a save if the settings API gives no role. It shows only values that the person entered.
 func (p *Pages) keepForm(v visit, err error) {
 	if form, valid := p.readForm(v); valid {
+		form.noteFailed(p.lastChange(v, form, err))
 		p.notSaved(v, form, err)
 	}
 }
@@ -196,17 +202,17 @@ func (p *Pages) afterSave(v visit, form formView, change apiclient.Change, err e
 	if err == nil {
 		// The settings API gets the call from the admin UI, so only this log line has the address of the person. The revision
 		// joins both. A second save that stores nothing gets no line.
-		platform.LogEvent(v.r, p.logger, slog.LevelInfo, platform.EventChangeStored,
+		events.LogEvent(v.r, p.logger, slog.LevelInfo, events.EventChangeStored,
 			slog.String("revision", strconv.FormatInt(change.Revision, 10)), slog.String("account", v.account.Subject))
 		toChange(v, change)
 		return
 	}
+	last := p.lastChange(v, form, err)
+	form.noteFailed(last)
 	kind := problemType(err)
-	if kind == apiclient.TypeDomainChanged || kind == apiclient.TypeDomainExists {
-		if own, found := p.ownChange(v, form); found {
-			toChange(v, own)
-			return
-		}
+	if (kind == apiclient.TypeDomainChanged || kind == apiclient.TypeDomainExists) && form.isStoredBy(v.account, last) {
+		toChange(v, last)
+		return
 	}
 	switch kind {
 	case apiclient.TypeInvalidValues:
@@ -219,40 +225,65 @@ func (p *Pages) afterSave(v visit, form formView, change apiclient.Change, err e
 		}}
 		p.showForm(v, http.StatusConflict, form)
 	case apiclient.TypeDomainChanged:
-		p.showConflict(v, form)
+		p.showConflict(v, form, last)
 	default:
 		p.notSaved(v, form, err)
 	}
 }
 
-// ownChange finds the last change of the domain, if the same person made it with the same values, e.g. with the first click
-// of a double click.
-func (p *Pages) ownChange(v visit, form formView) (apiclient.Change, bool) {
+// lastChange is for the answer to a save that failed. It is empty for a new domain, unless this name exists already. It is also
+// empty without an answer, because the entered values are more important than a note about this change.
+func (p *Pages) lastChange(v visit, form formView, failure error) apiclient.Change {
+	if form.IsNew && problemType(failure) != apiclient.TypeDomainExists {
+		return apiclient.Change{}
+	}
 	last, err := p.api.LastChange(v.r.Context(), v.token, form.Domain)
 	if err != nil {
 		p.logger.WarnContext(v.r.Context(), "the last change is not known", slog.Any("error", err))
-		return apiclient.Change{}, false
+		return apiclient.Change{}
 	}
-	entered := form.values()
-	return last, last.Actor == apiclient.Actor{Issuer: v.account.Issuer, Subject: v.account.Subject} &&
+	return last
+}
+
+// isStoredBy says if the same person made this change with the entered values, e.g. with the first click of a double click.
+func (f *formView) isStoredBy(account store.Account, last apiclient.Change) bool {
+	// A change without an author has empty names too, so an empty account would match it.
+	assert.Require(assert.Text("Subject", account.Subject))
+	entered := f.values()
+	return last.Actor == apiclient.Actor{Issuer: account.Issuer, Subject: account.Subject} &&
 		last.NewValues.SpamLevel == entered.SpamLevel && storedForm(last.NewValues.NextHop) == storedForm(entered.NextHop)
 }
 
-// storedForm writes a next hop as the settings API stores it, but always with its port. It checks nothing.
+// storedForm writes a next hop as the settings API stores it, but always with its port. It checks nothing:
+// the API refuses a text that is no next hop.
 func storedForm(nextHop string) string {
 	host, port, err := net.SplitHostPort(nextHop)
 	if err != nil {
 		// A name without a port, or an IPv6 address, whose brackets are optional.
 		host, port = strings.Trim(nextHop, "[]"), "25"
 	}
+	if strings.ContainsAny(host, "[]") {
+		return nextHop
+	}
+	host = strings.ToLower(strings.TrimRight(host, "."))
 	if address, err := netip.ParseAddr(host); err == nil {
 		host = address.Unmap().String()
 	}
-	return net.JoinHostPort(strings.ToLower(strings.TrimSuffix(host, ".")), strings.TrimLeft(port, "0"))
+	return net.JoinHostPort(host, strings.TrimLeft(port, "0"))
+}
+
+// conflictText names the cause of the other version. A version is the number of a change (contract of the settings API). If the
+// form shows a change that failed later, its values went back, and no other person changed them.
+func (f *formView) conflictText(last apiclient.Change) textKey {
+	if last.Result == apiclient.Failed && f.ETag == `"`+strconv.FormatInt(last.Revision, 10)+`"` {
+		return textKey("error.domainChangedBack")
+	}
+	return textKey("error.domainChanged")
 }
 
 // showConflict shows the values in use next to the entered ones. The next save is based on the version in use (FR-022).
-func (p *Pages) showConflict(v visit, form formView) {
+func (p *Pages) showConflict(v visit, form formView, last apiclient.Change) {
+	text := form.conflictText(last)
 	current, err := p.api.GetDomain(v.r.Context(), v.token, form.Domain)
 	if err != nil {
 		// The form keeps the old version, so the next save finds the conflict again.
@@ -260,7 +291,7 @@ func (p *Pages) showConflict(v visit, form formView) {
 		return
 	}
 	form.ETag, form.Current = current.ETag, &current.DomainValues
-	form.Summary = &summary{Text: textKey("error.domainChanged")}
+	form.Summary = &summary{Text: text}
 	p.showForm(v, http.StatusConflict, form)
 }
 

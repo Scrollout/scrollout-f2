@@ -5,12 +5,13 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"mime"
 	"net/http"
 	"regexp"
 
+	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
-	"github.com/Scrollout/scrollout-f2/config-api/internal/platform"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
 
@@ -51,13 +52,13 @@ func (a *API) putDomain(w http.ResponseWriter, r *http.Request) {
 	}
 	a.logger.InfoContext(r.Context(), "changeStored",
 		slog.String("revision", change.Revision.String()), slog.String("account", who.actor.Subject),
-		slog.String("sourceAddress", platform.SourceAddress(r)))
+		slog.String("sourceAddress", platform.ForwardedAddress(r)))
 	w.Header().Set("Location", "/changes/"+change.Revision.String())
-	a.writeJSON(w, r, "application/json", http.StatusAccepted, toChangeBody(change))
+	a.writeJSON(w, r, http.StatusAccepted, toChangeBody(change))
 }
 
-// noRevision is a tag that no domain has.
-const noRevision domain.RevisionNumber = -1
+// noRevision is a tag that no domain has: its time is thousands of years away.
+const noRevision domain.RevisionNumber = math.MaxInt64
 
 // readPrecondition gives 0 for a new domain, or the revision that the caller has seen.
 func readPrecondition(header http.Header) (domain.RevisionNumber, *refusal) {
@@ -79,7 +80,7 @@ func readPrecondition(header http.Header) (domain.RevisionNumber, *refusal) {
 	revision, err := domain.ParseRevisionNumber(parts[2])
 	if err != nil || parts[1] != "" {
 		// A tag that this API never gave: the precondition is false, not wrong.
-		return noRevision, nil //nolint:nilerr // see above
+		return noRevision, nil
 	}
 	return revision, nil
 }

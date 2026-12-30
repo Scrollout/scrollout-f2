@@ -2,11 +2,13 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/domain"
 	"github.com/Scrollout/scrollout-f2/config-api/internal/store"
 )
@@ -22,9 +24,14 @@ type API struct {
 	gateway domain.Gateway
 }
 
-// New prepares the API. Only the published revisions work without tokens.
-func New(logger *slog.Logger, settings *store.Store, tokens *Tokens, gateway domain.Gateway) *API {
-	return &API{logger: logger, store: settings, tokens: tokens, gateway: gateway}
+// New prepares the API. Only Write needs the gateway.
+func New(logger *slog.Logger, settings *store.Store, tokens *Tokens, gateway domain.Gateway) (*API, error) {
+	if err := errors.Join(
+		assert.Present("logger", logger), assert.Present("settings", settings), assert.Present("tokens", tokens),
+	); err != nil {
+		return nil, err
+	}
+	return &API{logger: logger, store: settings, tokens: tokens, gateway: gateway}, nil
 }
 
 // routes are the functions for each method and path.
@@ -58,7 +65,13 @@ func newMux(parts ...routes) *http.ServeMux {
 func (a *API) Read() http.Handler { return a.settings(a.reads()) }
 
 // Write has all methods that store something.
-func (a *API) Write() http.Handler { return a.settings(a.writes()) }
+func (a *API) Write() (http.Handler, error) {
+	// Without the gateway, a next hop could send the mail in a circle.
+	if err := assert.Parameter("gateway", !a.gateway.IsEmpty(), "use domain.NewGateway"); err != nil {
+		return nil, err
+	}
+	return a.settings(a.writes()), nil
+}
 
 // settings answers one part of the settings API. The other part runs in another process, but a client sees one API.
 func (a *API) settings(own routes) http.Handler {

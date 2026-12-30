@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 
+	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/revisions"
 	"github.com/Scrollout/scrollout-f2/smtp-access/internal/tcp"
 )
@@ -22,10 +22,18 @@ type Maps struct {
 }
 
 // New takes the function that gives the revision in use, or nil.
-func New(current func() *revisions.Revision) *Maps { return &Maps{current} }
+func New(current func() *revisions.Revision) (*Maps, error) {
+	if err := assert.Present("current", current); err != nil {
+		return nil, err
+	}
+	return &Maps{current}, nil
+}
 
 // Answer is a tcp.Answer.
 func (m *Maps) Answer(_ context.Context, reader *bufio.Reader) ([]byte, error) {
+	if err := assert.Present("reader", reader); err != nil {
+		return nil, err
+	}
 	text, err := readNetstring(reader)
 	if err != nil {
 		return nil, err
@@ -48,13 +56,12 @@ func (m *Maps) find(name, key string) string {
 		return notFound
 	case "nexthops":
 		// Postfix also asks for "*". It has no @, so it is not found.
-		_, domainName, found := cutLast(key)
+		_, domainName, found := strings.CutLast(key, "@")
 		domain, hosted := revision.Domain(domainName)
 		if !found || !hosted {
 			return notFound
 		}
-		// The brackets stop a lookup of MX records.
-		return "OK relay:[" + domain.NextHopHost + "]:" + strconv.Itoa(domain.NextHopPort)
+		return "OK relay:" + domain.NextHop.String()
 	case "bounces":
 		return wayOfBounce(revision, key)
 	default:
@@ -66,19 +73,11 @@ func (m *Maps) find(name, key string) string {
 // for outside servers. Each other message waits without a next hop.
 func wayOfBounce(revision *revisions.Revision, header string) string {
 	address, isRecipient := strings.CutPrefix(header, "to:")
-	_, domainName, found := cutLast(strings.TrimSpace(address))
+	_, domainName, found := strings.CutLast(strings.TrimSpace(address), "@")
 	if _, hosted := revision.Domain(domainName); !isRecipient || !found || hosted {
 		return notFound
 	}
 	return "OK FILTER smtp:"
-}
-
-func cutLast(address string) (user, domain string, found bool) {
-	at := strings.LastIndexByte(address, '@')
-	if at < 0 {
-		return address, "", false
-	}
-	return address[:at], address[at+1:], true
 }
 
 // readNetstring reads "<length>:<text>,".

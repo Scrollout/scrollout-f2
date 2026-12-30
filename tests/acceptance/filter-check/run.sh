@@ -14,15 +14,16 @@ mkdir -p "${cache}/files" "${cache}/certificates" "${cache}/output"
 rm -f "${cache}/output/summary.md"
 
 export NODE_IMAGE F2_STEP=${1:-1} F2_TEST=${TEST:-} F2_CERTIFICATES="${cache}/certificates" F2_COLLECTIONS="${cache}/collections"
-F2_USER="$(id -u):$(id -g)"
-export F2_USER F2_OUTPUT="${cache}/output"
+user=$(id -u)
+group=$(id -g)
+export F2_USER="${user}:${group}" F2_OUTPUT="${cache}/output"
 F2_FILTER_MEMORY=$(sed -n 's/.*limits: { memory: \([0-9]*\)\([GM]\)i }.*/\1\2/p' "${root}/deploy/chart/templates/content-filter.yaml")
 export F2_FILTER_MEMORY
 compose=(docker compose --file "${folder}/compose.yaml")
 
 # Downloads each file that is absent or has a wrong checksum, and unpacks all of them.
 get_collections() {
-  docker run --rm --user "$(id -u):$(id -g)" --volume "${cache}:/cache" --volume "${folder}/collections.txt:/collections.txt:ro" \
+  docker run --rm --user "${F2_USER}" --volume "${cache}:/cache" --volume "${folder}/collections.txt:/collections.txt:ro" \
     --workdir /cache/files "${busybox}" sh -euc '
       rm -rf /cache/collections
       mkdir -p /cache/collections
@@ -40,7 +41,7 @@ get_collections() {
 
 make_certificate() {
   if [[ ! -s ${cache}/certificates/tls.crt ]]; then
-    docker run --rm --user "$(id -u):$(id -g)" --volume "${cache}/certificates:/work" --workdir /work "${NODE_IMAGE:?}" \
+    docker run --rm --user "${F2_USER}" --volume "${cache}/certificates:/work" --workdir /work "${NODE_IMAGE:?}" \
       openssl req -x509 -newkey rsa:2048 -nodes -keyout tls.key -out tls.crt -days 3650 -subj /CN=mail.f2.test 2>/dev/null
     chmod 644 "${cache}/certificates/tls.key"
   fi

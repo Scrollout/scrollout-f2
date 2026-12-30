@@ -58,19 +58,28 @@ spec:
           args: [{{ $process }}]
           env:
             {{- include "f2.databaseEnvironment" (dict "context" $ "role" $name "database" "settings") | nindent 12 }}
+            - { name: F2_HEALTH_PORT, value: "8082" }
             {{- if eq $process "worker" }}
+            # The port of smtp-access for its state.
+            - { name: F2_STATE_PORT, value: "8081" }
             - { name: F2_NAMESPACE, value: {{ $.Release.Namespace }} }
             - { name: F2_MAIL_SERVERS, value: smtp-access }
             {{- else }}
+            - { name: F2_SETTINGS_PORT, value: "8443" }
+            - { name: F2_CERTIFICATE_FILE, value: /server-certificate/tls.crt }
+            - { name: F2_KEY_FILE, value: /server-certificate/tls.key }
             - { name: F2_ISSUER, value: {{ include "f2.issuer" $ | quote }} }
             - { name: F2_AUDIENCE, value: {{ $.Values.identityProvider.audience | quote }} }
             - { name: F2_ROLE_CLAIM, value: {{ $.Values.identityProvider.roleClaim | quote }} }
             - { name: F2_ADMINISTRATOR_ROLE, value: {{ $.Values.identityProvider.administratorRole | quote }} }
             - { name: SSL_CERT_DIR, value: /trust }
             {{- end }}
+            {{- if eq $process "read" }}
+            - { name: F2_PUBLISHED_PORT, value: "8081" }
+            {{- end }}
             {{- if eq $process "write" }}
             # A next hop with one of these values would send mail in a circle.
-            - { name: F2_GATEWAY_NAMES, value: {{ $.Values.hosts | values | sortAlpha | join "," | quote }} }
+            - { name: F2_GATEWAY_NAMES, value: {{ $.Values.hosts | values | compact | sortAlpha | join "," | quote }} }
             - { name: F2_GATEWAY_ADDRESSES, value: {{ $.Values.addresses | values | sortAlpha | join "," | quote }} }
             - { name: F2_CLUSTER_NETWORKS, value: {{ $.Values.networks | values | sortAlpha | join "," | quote }} }
             {{- end }}
@@ -82,11 +91,13 @@ spec:
           volumeMounts:
             - { name: database-certificate, mountPath: /certificates, readOnly: true }
             {{- if ne $process "worker" }}
+            - { name: server-certificate, mountPath: /server-certificate, readOnly: true }
             - { name: trusted-certificates, mountPath: /trust, readOnly: true }
             {{- end }}
       volumes:
         - {{- include "f2.databaseCertificate" (dict "role" $name "group" 65532) | nindent 10 }}
         {{- if ne $process "worker" }}
+        - {{- include "f2.serverCertificate" (dict "context" $ "part" $name "group" 65532) | nindent 10 }}
         - {{- include "f2.trustedCertificates" $ | nindent 10 }}
         {{- end }}
 {{- end }}
@@ -98,7 +109,7 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 spec:
   selector: { app: config-read }
-  ports: [{ name: http-settings, port: 8080 }, { name: http-published, port: 8081 }]
+  ports: [{ name: https-settings, port: 8443 }, { name: http-published, port: 8081 }]
 ---
 apiVersion: v1
 kind: Service
@@ -107,10 +118,14 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 spec:
   selector: { app: config-write }
-  ports: [{ name: http-settings, port: 8080 }]
+  ports: [{ name: https-settings, port: 8443 }]
+{{- range $part := list "config-read" "config-write" }}
 ---
-{{- $reads := dict "service" "config-read" "port" 8080 "methods" (list "GET" "HEAD" "OPTIONS") }}
-{{- $changes := dict "service" "config-write" "port" 8080 }}
+{{ include "f2.proxyTls" (dict "context" $ "part" $part) }}
+{{- end }}
+---
+{{- $reads := dict "service" "config-read" "port" 8443 "methods" (list "GET" "HEAD" "OPTIONS") }}
+{{- $changes := dict "service" "config-write" "port" 8443 }}
 {{- $wrongPaths := dict "answer" "wrong-path" "path" (include "f2.wrongPath" .) }}
 {{ include "f2.adminRoute" (dict "context" . "name" "settings-api" "host" .Values.hosts.api "rules" (list $wrongPaths $reads $changes)) }}
 ---
