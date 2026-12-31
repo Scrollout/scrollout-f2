@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -151,16 +152,14 @@ func TestARevisionWithWrongContentIsRefusedAndAlsoTheNextOnes(t *testing.T) {
 			from.content[2] = test.content
 			s := start(t, t.TempDir(), from)
 			s.round(t)
-			s.expect(t, name, 1, []Number{2, 3, 4}, nil)
-			if reasons := s.State().Refused; reasons[0].Reason != test.reason || reasons[1].Reason != BaseRefused || reasons[2].Reason != BaseRefused {
-				t.Errorf("%s: %v", name, reasons)
-			}
-			if want := []Number{1, 2, 2, 2, 3, 4}; !slices.Equal(from.fetched, want) {
-				t.Errorf("%s: fetched %v, want %v", name, from.fetched, want)
-			}
+			want := State{1, []RefusedRevision{{2, test.reason}, {3, BaseRefused}, {4, BaseRefused}}, []Number{}}
+			expect.Equal(t, name, s.State(), want)
 			s = s.restart(t)
+			expect.Equal(t, name+", after a restart", s.State(), want)
 			s.round(t)
-			s.expect(t, name+", after a restart", 1, []Number{2, 3, 4}, nil)
+			expect.Equal(t, name+", after the next round", s.State(), want)
+			// Three tries for the wrong content, and none after the restart.
+			expect.Equal(t, name+": fetched", from.fetched, []Number{1, 2, 2, 2, 3, 4})
 		}
 	})
 }
@@ -425,7 +424,7 @@ func TestOldRevisionsStayWhileAMessageCanUseThem(t *testing.T) {
 		s.round(t)
 		s.source.list = List{NewestApplied: 3, Revisions: []Number{3}}
 		s.round(t)
-		time.Sleep(MessageTime)
+		time.Sleep(10 * time.Minute)
 		s.round(t)
 		if s.Get(1) == nil || s.Get(2) == nil {
 			t.Error("a message has lost its revision")
@@ -543,6 +542,9 @@ func TestARevisionInUseAfterAStartStaysAfterAPowerFailure(t *testing.T) {
 		return nil
 	})
 	_ = s.Round(t.Context())
+	if err := onAPipe(t, "a").syncFolder("a"); !errors.Is(err, syscall.EINVAL) {
+		t.Fatalf("the step \"sync\" does not sync: %v", err)
+	}
 	if files := s.filesOnDisk(t); !stopped || files != "1 2" {
 		t.Fatalf("stopped %t, files %q", stopped, files)
 	}

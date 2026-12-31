@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Scrollout/scrollout-f2-shared/expect"
@@ -51,13 +52,29 @@ func TestAnAnswerHasALimit(t *testing.T) {
 	}
 }
 
-// The client follows no redirect, so it is not a good answer.
+// The client follows no redirect, because the token must not go to another address.
 func TestARedirectIsAProblem(t *testing.T) {
 	t.Parallel()
-	for status, isGood := range map[int]bool{200: true, 299: true, 300: false, 302: false} {
+	for status, isGood := range map[int]bool{200: true, 299: true, 300: false} {
 		_, err := readAnswer(&http.Response{StatusCode: status, Body: http.NoBody})
 		expect.Equal(t, fmt.Sprintf("status %d is good", status), err == nil, isGood)
 	}
+	var calls atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = calls.Add(1)
+		_, _ = io.WriteString(w, `{"domains":[]}`)
+	}))
+	defer other.Close()
+	for _, status := range []int{301, 302, 303, 307, 308} {
+		server := httptest.NewServer(http.RedirectHandler(other.URL, status))
+		_, err := expect.Must(New(server.URL)).ListDomains(t.Context(), token)
+		server.Close()
+		problem, isProblem := errors.AsType[*Problem](err)
+		if !isProblem || problem.Status != status {
+			t.Errorf("status %d: got the error %v, want a problem with this status", status, err)
+		}
+	}
+	expect.Equal(t, "calls of the other address", calls.Load(), int32(0))
 }
 
 func TestOnlyACompleteProblemHasItsType(t *testing.T) {

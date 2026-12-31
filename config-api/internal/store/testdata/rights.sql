@@ -1,32 +1,34 @@
 -- Each attempt runs alone after state.sql. A number is the error code that PostgreSQL must give (42501: no right).
 -- "SELECT *" needs the right for each column, and nothing reads the columns.
+-- An allowed read must see each row of state.sql, because a table without a matching rule shows none.
+-- A complete row in count() needs the right for each column too.
 
 -- attempt: config-read | allowed | reads revision
-SELECT * FROM revision; -- noqa: AM04
+DO $$ BEGIN ASSERT (SELECT count(r) = 5 FROM revision AS r); END $$;
 
 -- attempt: config-read | allowed | reads change_record
-SELECT * FROM change_record; -- noqa: AM04
+DO $$ BEGIN ASSERT (SELECT count(r) = 5 FROM change_record AS r); END $$;
 
 -- attempt: config-read | allowed | reads publication
-SELECT * FROM publication; -- noqa: AM04
+DO $$ BEGIN ASSERT (SELECT count(r) = 4 FROM publication AS r); END $$;
 
 -- attempt: config-read | allowed | reads refusal
-SELECT * FROM refusal; -- noqa: AM04
+DO $$ BEGIN ASSERT (SELECT count(r) = 2 FROM refusal AS r); END $$;
 
 -- attempt: config-read | allowed | reads apply_result
-SELECT * FROM apply_result; -- noqa: AM04
+DO $$ BEGIN ASSERT (SELECT count(r) = 2 FROM apply_result AS r); END $$;
 
 -- attempt: config-read | allowed | reads current_publication
-SELECT * FROM current_publication; -- noqa: AM04
+DO $$ BEGIN ASSERT (SELECT count(r) = 1 FROM current_publication AS r); END $$;
 
 -- attempt: config-write | allowed | reads revisions
-SELECT number, base_number, content FROM revision;
+DO $$ BEGIN ASSERT (SELECT count((number, base_number, content)) = 5 FROM revision); END $$;
 
 -- attempt: config-write | allowed | reads the columns for the tag
-SELECT revision_number, domain, changed_at FROM change_record;
+DO $$ BEGIN ASSERT (SELECT count((revision_number, domain, changed_at)) = 5 FROM change_record); END $$;
 
 -- attempt: config-write | allowed | reads results
-SELECT revision_number, result FROM apply_result;
+DO $$ BEGIN ASSERT (SELECT count((revision_number, result)) = 2 FROM apply_result); END $$;
 
 -- attempt: config-write | allowed | adds a revision with its change record
 INSERT INTO revision (number, base_number, content) VALUES (600, 500, '[]');
@@ -34,19 +36,19 @@ INSERT INTO change_record (revision_number, actor_issuer, actor_subject, actor_n
 VALUES (600, 'i', 's', 'n', 'b.example', 'add', '{}') RETURNING changed_at;
 
 -- attempt: config-worker | allowed | reads the numbers of revisions
-SELECT number, base_number FROM revision;
+DO $$ BEGIN ASSERT (SELECT count((number, base_number)) = 5 FROM revision); END $$;
 
 -- attempt: config-worker | allowed | reads publication
-SELECT * FROM publication; -- noqa: AM04
+DO $$ BEGIN ASSERT (SELECT count(r) = 4 FROM publication AS r); END $$;
 
 -- attempt: config-worker | allowed | reads refusal
-SELECT * FROM refusal; -- noqa: AM04
+DO $$ BEGIN ASSERT (SELECT count(r) = 2 FROM refusal AS r); END $$;
 
 -- attempt: config-worker | allowed | reads apply_result
-SELECT * FROM apply_result; -- noqa: AM04
+DO $$ BEGIN ASSERT (SELECT count(r) = 2 FROM apply_result AS r); END $$;
 
 -- attempt: config-worker | allowed | reads current_publication
-SELECT * FROM current_publication; -- noqa: AM04
+DO $$ BEGIN ASSERT (SELECT count(r) = 1 FROM current_publication AS r); END $$;
 
 -- attempt: config-worker | allowed | publishes and raises the number
 INSERT INTO publication (revision_number) VALUES (500);

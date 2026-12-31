@@ -16,9 +16,11 @@ func TestARoundWithAStateThatCannotBeStopsBeforeItWrites(t *testing.T) {
 		"has its own number":         func(r *Revisions) { r.loaded[r.active] = &Revision{Number: 99} },
 		"in use is not refused":      func(r *Revisions) { r.refused[r.active] = InvalidContent },
 	} {
-		s := start(t, t.TempDir(), newSource(2))
+		s := start(t, t.TempDir(), newSource(3))
 		s.round(t)
 		before := string(s.saved)
+		// A round with a good state removes 2.
+		s.source.list.Refused = []Number{2}
 		damage(s.Revisions)
 		if err := s.Round(t.Context()); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s: got %v", name, err)
@@ -26,6 +28,7 @@ func TestARoundWithAStateThatCannotBeStopsBeforeItWrites(t *testing.T) {
 		if string(s.saved) != before {
 			t.Errorf("%s: current.json is new: %s", name, s.saved)
 		}
+		expect.Equal(t, name+": files", s.filesOnDisk(t), "1 2 3")
 	}
 }
 

@@ -1,6 +1,7 @@
 package levels_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/levels"
@@ -9,23 +10,16 @@ import (
 
 func TestAHigherLevelLetsMoreMailPass(t *testing.T) {
 	t.Parallel()
-	last, count := levels.Score(0), 0
+	limits := map[int]levels.Score{1: 5, 5: 7, 10: 9.5}
 	for number := range 12 {
 		level, known := levels.Parse(number)
-		if !known {
-			if level != (levels.Level{}) {
-				t.Errorf("the unknown level %d gives %v", number, level)
-			}
-			continue
+		limit, wanted := limits[number]
+		expect.Equal(t, fmt.Sprintf("level %d is known", number), known, wanted)
+		if known {
+			expect.Equal(t, fmt.Sprintf("limit of level %d", number), level.RejectLimit(), limit)
+		} else {
+			expect.Equal(t, fmt.Sprintf("unknown level %d", number), level, levels.Level{})
 		}
-		count++
-		if limit := level.RejectLimit(); limit <= last {
-			t.Errorf("level %d has the limit %v, not more than %v", number, limit, last)
-		}
-		last = level.RejectLimit()
-	}
-	if count != 3 {
-		t.Errorf("%d levels, want 3", count)
 	}
 }
 

@@ -6,9 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store/queries"
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store/storetest"
+	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
 
 //go:embed testdata/state.sql
@@ -16,9 +20,6 @@ var state string
 
 //go:embed testdata/rights.sql
 var attempts string
-
-//go:embed testdata/next_transaction.sql
-var nextTransaction string
 
 func errorCode(err error) string {
 	if err == nil {
@@ -74,10 +75,24 @@ func TestTheMigrationsOpenTheDatabaseForTheService(t *testing.T) {
 func TestTheHashEndsWithTheTransaction(t *testing.T) {
 	t.Parallel()
 	database := storetest.New(t)
-	if err := database.Run(t.Context(), storetest.Migration, state); err != nil {
-		t.Fatal(err)
-	}
-	if err := database.Run(t.Context(), storetest.Service, nextTransaction); err != nil {
-		t.Error(err)
-	}
+	_ = addSession(t, database.Open(t), "a", "1")
+	config, err := pgxpool.ParseConfig(database.Address(storetest.Service, database.Name()))
+	expect.NoError(t, err)
+	config.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(t.Context(), config)
+	expect.NoError(t, err)
+	defer pool.Close()
+	sender, err := queries.New(pool)
+	expect.NoError(t, err)
+	expect.NoError(t, pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		q := sender.WithTx(tx)
+		expect.NoError(t, q.StateHash(t.Context(), hash("a")))
+		_, err := q.ReadSession(t.Context(), hash("a"))
+		return err
+	}))
+	// This transaction states no hash.
+	isError(t, "the next transaction", pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		_, err := sender.WithTx(tx).ReadSession(t.Context(), hash("a"))
+		return err
+	}), pgx.ErrNoRows)
 }

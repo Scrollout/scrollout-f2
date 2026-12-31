@@ -350,6 +350,20 @@ func TestDomainStaysOnePartOfThePath(t *testing.T) {
 	if err != nil || strings.Contains(part, "/") || got != entered {
 		t.Errorf("got the path part %q, want %q in one part", part, entered)
 	}
+	// These texts have another meaning in a path. "-" is no domain name either, so the API gives the same answer.
+	for _, entered := range []string{"", ".", ".."} {
+		path := ""
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			path = r.URL.EscapedPath()
+			w.WriteHeader(http.StatusUnprocessableEntity)
+		}))
+		_, err = expect.Must(New(server.URL)).AddDomain(t.Context(), token, entered, DomainValues{NextHop: "mail.a.example", SpamLevel: 5})
+		server.Close()
+		if err == nil {
+			t.Errorf("%q: got no error for the answer 422", entered)
+		}
+		expect.Equal(t, fmt.Sprintf("path for %q", entered), path, "/domains/-")
+	}
 }
 
 // The contract says: "A client shows an unknown value as text".

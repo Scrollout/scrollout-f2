@@ -39,8 +39,9 @@ type provider struct {
 	server *httptest.Server
 	key    *rsa.PrivateKey
 	away   atomic.Bool
-	// silent lets each request wait until the caller gives up, as a frozen server does.
+	// silent lets each request wait until the caller gives up, as a frozen server does, or until the test closes speak.
 	silent atomic.Bool
+	speak  chan struct{}
 	calls  atomic.Int32
 	// The headers of the last request for each path.
 	headers sync.Map
@@ -50,13 +51,16 @@ func newProvider(t *testing.T) *provider {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	expect.NoError(t, err)
-	p := &provider{key: key}
+	p := &provider{key: key, speak: make(chan struct{})}
 	mux := http.NewServeMux()
 	write := func(w http.ResponseWriter, r *http.Request, body any) {
 		_ = p.calls.Add(1)
 		if p.silent.Load() {
-			<-r.Context().Done()
-			return
+			select {
+			case <-r.Context().Done():
+				return
+			case <-p.speak:
+			}
 		}
 		if p.away.Load() {
 			w.WriteHeader(http.StatusBadGateway)
@@ -188,6 +192,17 @@ func (a answer) count(t *testing.T, field string) int {
 		t.Errorf("%s is not a list: %v", field, a.body)
 	}
 	return len(list)
+}
+
+// revisions gives the revision of each change in a list.
+func (a answer) revisions() []any {
+	list, _ := a.body["changes"].([]any)
+	found := make([]any, 0, len(list))
+	for _, item := range list {
+		change, _ := item.(map[string]any)
+		found = append(found, change["revision"])
+	}
+	return found
 }
 
 // send fails the test if the answer does not match the contract.

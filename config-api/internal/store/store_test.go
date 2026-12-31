@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
 	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store"
@@ -103,21 +104,30 @@ func (s system) hop(t *testing.T, change store.Change) string {
 func TestSaveStoresTheCompleteRecord(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
-	added := s.save(t, "a.example", "h1.example", 0)
-	changed := s.save(t, "a.example", "[2001:db8::1]:26", added.Revision)
+	add := request(t, "a.example", "h1.example", 0)
+	added, err := s.writer.Save(t.Context(), add)
+	expect.NoError(t, err)
+	change := request(t, "a.example", "[2001:db8::1]:26", added.Revision)
+	change.Domain.SpamLevel = expect.Must(domain.ParseSpamLevel(10))
+	changed, err := s.writer.Save(t.Context(), change)
+	expect.NoError(t, err)
 	if changed.Revision <= added.Revision {
 		t.Errorf("%d comes after %d", changed.Revision, added.Revision)
 	}
 	expect.Equal(t, "old values of a new domain", added.Old, (*store.Values)(nil))
+	// The clock of the database can differ a little from the one of the test.
+	if age := time.Since(changed.ChangedAt); age.Abs() > time.Minute || !changed.ChangedAt.After(added.ChangedAt) {
+		t.Errorf("the changes have the times %s and %s", added.ChangedAt, changed.ChangedAt)
+	}
 
 	want := store.Change{
 		Revision:  changed.Revision,
 		ChangedAt: changed.ChangedAt,
 		Actor:     store.Actor{Issuer: "https://login.example", Subject: "7", Name: "A Person"},
-		Domain:    added.Domain,
+		Domain:    add.Domain.Name,
 		Action:    store.ActionChange,
-		Old:       &added.New,
-		New:       changed.New,
+		Old:       &store.Values{NextHop: add.Domain.NextHop, SpamLevel: add.Domain.SpamLevel},
+		New:       store.Values{NextHop: change.Domain.NextHop, SpamLevel: change.Domain.SpamLevel},
 		Result:    domain.Waiting,
 	}
 	expect.Equal(t, "answer to the save", changed, want)

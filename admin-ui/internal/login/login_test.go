@@ -194,6 +194,7 @@ func TestLogin(t *testing.T) {
 	expect.Equal(t, "address of the provider", target[:len(s.provider.Issuer)+6], s.provider.Issuer+"/auth?")
 	expect.Equal(t, "redirect", parsed.Query().Get("redirect_uri"), address+"/login/callback")
 	expect.Equal(t, "scope", parsed.Query().Get("scope"), "openid profile")
+	s.hasRandomValues(t)
 
 	id := s.logIn(t).Value
 	opened, err := s.sessions.Open(t.Context(), id, session.Use)
@@ -206,6 +207,25 @@ func TestLogin(t *testing.T) {
 		t.Errorf("the tokens are %s old", age)
 	}
 	s.event(t, "login", map[string]string{"result": "success", "account": "7", "sourceAddress": "192.0.2.7"})
+}
+
+// Nobody can guess a value that protects a login (RFC 6749, section 10.12, and RFC 7636, section 7.1).
+func (s *system) hasRandomValues(t *testing.T) {
+	t.Helper()
+	values := map[string][]string{}
+	for range 8 {
+		target, browser := s.start(t)
+		query := expect.Must(url.Parse(target)).Query()
+		expect.Equal(t, "address after the login", redirect(t, s.callback(s.provider.Approve(t, target), browser)), "/domains")
+		for name, value := range map[string]string{"state": query.Get("state"), "nonce": query.Get("nonce"), "verifier": s.provider.Verifier()} {
+			values[name] = append(values[name], value)
+		}
+	}
+	for name, list := range values {
+		if err := logintest.CheckRandom(list...); err != nil {
+			t.Errorf("%s: %v: %q", name, err, list)
+		}
+	}
 }
 
 // RFC 6749, section 5.1, only recommends "expires_in". An unknown end is not an ended token.

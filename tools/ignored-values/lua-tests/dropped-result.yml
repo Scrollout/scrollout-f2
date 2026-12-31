@@ -7,6 +7,8 @@ valid:
   - local first, last = a:find('x')
   - local main, _ = part:get_type()
   - local has_run, _ = pcall(f)
+  - local first, last = string.find(a, 'x')
+  - local is_read, task = rspamd_task.load_from_string(a, b)
   # Brackets take one result.
   - local text = (a:gsub('x', 'y'))
   # The expression has one value.
@@ -28,6 +30,9 @@ valid:
   - |
     local two = function() return 1, 2 end
     local a, b = two()
+  - |
+    local function four() return 1, 2, 3, 4 end
+    local a, b, c, _ = four()
   - local rules, is_loaded, fault = rules_of_test.load(1)
   # The inner function has its own results.
   - |
@@ -42,8 +47,10 @@ invalid:
   - values[1] = tostring(a):gsub('x', 'y')
   - text = string.gsub(a, 'x', 'y')
   - local first = a:find('x')
+  - local first = string.find(a, 'x')
   - local main = part:get_type()
   - local has_run = pcall(f)
+  - local is_read = rspamd_task.load_from_string(a, b)
   - |
     local function two() return 1, 2 end
     local a = two()
@@ -63,5 +70,22 @@ invalid:
     local two
     two = function() return 1, 2 end
     local a = two()
+  - |
+    local three = function() return 1, 2, 3 end
+    local a, b = three()
+  - |
+    local three
+    three = function() return 1, 2, 3 end
+    local a, b = three()
+  - |
+    local function four() return 1, 2, 3, 4 end
+    local a, b, c = four()
+  - |
+    local four = function() return 1, 2, 3, 4 end
+    local a, b, c = four()
+  - |
+    local four
+    four = function() return 1, 2, 3, 4 end
+    local a, b, c = four()
   - local rules = rules_of_test.load(1)
   - local rules, is_loaded = rules_of_test.load(1)

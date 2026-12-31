@@ -160,12 +160,22 @@ check_log_format() {
 }
 
 # The installation waits for this number, see install.sh. Only the DaemonSet has it: in its pods, each new release would restart them.
+# Without a cluster, helm always gives the number 1. So a copy of the chart sets another one at the start of each template.
 check_release_id() {
   local proxy text found
+  cp -R "${chart}" "${work}/release-chart"
+  sed --in-place '1i {{- with set .Release "Revision" 7 }}{{ end }}' "${work}/release-chart/templates/"*.yaml
+  chart="${work}/release-chart"
+  render "${work}/release"
+  chart="${root}/deploy/chart"
+  if [[ ${rendered} == no ]]; then
+    fail "release ID: $(<"${work}/error")"
+    return
+  fi
   for proxy in admin mail; do
-    text=$(document "$1" EnvoyProxy "${proxy}")
+    text=$(document "${work}/release" EnvoyProxy "${proxy}")
     found=$(count 'f2-release' <<<"${text}")
-    if [[ ${found} != 1 ]] || ! grep -qE '^ {12}metadata: \{ annotations: \{ f2-release: "1" \} \}$' <<<"${text}"; then
+    if [[ ${found} != 1 ]] || ! grep -qE '^ {12}metadata: \{ annotations: \{ f2-release: "7" \} \}$' <<<"${text}"; then
       fail "proxy ${proxy}: its DaemonSet does not have the release ID, or its pods have it"
     fi
   done
@@ -173,14 +183,12 @@ check_release_id() {
 
 # A proxy connects only to its own parts, to Envoy Gateway for its configuration, and to the cluster DNS for the address of Envoy Gateway.
 # targets <file> <policy>: each target of the outgoing rules with its ports, e.g. "mta-in:25".
+# Kubernetes allows each address for a rule without a target. A target that is not one part of F2 or of the cluster is "other".
 targets() {
-  document "$1" NetworkPolicy "$2" | awk '
-    /^  egress:$/ { on = 1; next }
-    on && /^    - to:/ { if (target) print target; target = "" }
-    on && /ipBlock/ { target = target "ipBlock" }
-    on && match($0, /(app|k8s-app|control-plane): "?[a-z-]+/) { name = substr($0, RSTART, RLENGTH); sub(/.*[ "]/, "", name); target = target name }
-    on { rest = $0; while (match(rest, /port: [0-9]+/)) { target = target ":" substr(rest, RSTART + 6, RLENGTH - 6); rest = substr(rest, RSTART + RLENGTH) } }
-    END { if (target) print target }' | sort | tr '\n' ' '
+  document "$1" NetworkPolicy "$2" | yq '.spec.egress[]
+    | ((.to // []) | map(.podSelector.matchLabels.app // .podSelector.matchLabels.k8s-app // .podSelector.matchLabels.control-plane // "other") | join("+"))
+      + ((.ports // []) | map(":" + ([.port, .endPort] | map(select(.)) | join("-"))) | join(""))' |
+    sed 's/^\(:.*\)\?$/each-address\1/' | sort | tr '\n' ' '
 }
 check_proxy_targets() {
   local policy wanted text found
@@ -197,12 +205,15 @@ POLICIES
 
 # Kubernetes adds a new pod to the targets of a proxy a moment after its start. A part that is ready earlier gets no connection.
 check_wait_behind_proxy() {
-  local part probes
+  local part probes wait
   for part in admin-ui config-read config-write keycloak mta-in; do
     probes=$(document "$1" Deployment "${part}")
     probes+=$(document "$1" StatefulSet "${part}")
+    # On one line: the wait of another probe does not count.
+    wait=$'readinessProbe: \\{[^\n]* initialDelaySeconds: 3[ ,]'
     # Keycloak needs many seconds for its start, so its other probes wait for the first one.
-    [[ ${probes} == *"initialDelaySeconds: 3"* || ${probes} == *"startupProbe:"* ]] || fail "${part}: it is ready before its proxy can reach it"
+    if [[ ${part} == keycloak ]]; then wait='startupProbe:'; fi
+    [[ ${probes} =~ ${wait} ]] || fail "${part}: it is ready before its proxy can reach it"
   done
 }
 
@@ -246,7 +257,6 @@ check_keycloak() {
   certificate=$(document "${work}/keycloak" Certificate admin-hosts)
   [[ ${certificate} == *'"login.f2.test"'* ]] || fail "Keycloak: its name is not in the certificate"
   check_log_format "${work}/keycloak"
-  check_release_id "${work}/keycloak"
   check_proxy_targets "${work}/keycloak"
   check_wait_behind_proxy "${work}/keycloak"
   check_database_tls "${work}/keycloak"
@@ -292,5 +302,6 @@ check_volumes
 refuses "${work}/no-server" "no server for the database: the chart does not refuse it" "no server for the database" \
   'Set postgresql.server' --set postgresql.server=
 check_keycloak
+check_release_id
 
 exit "${failed}"

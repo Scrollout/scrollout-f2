@@ -1,6 +1,7 @@
 package logintest_test
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"net/http"
@@ -58,6 +59,31 @@ func TestTheProviderAcceptsOnlyItsClient(t *testing.T) {
 			form.Set("client_secret", test.post[1])
 		}
 		expect.Equal(t, test.name, ask(t, p, form, test.basic...), test.status)
+	}
+}
+
+func TestAValueWithAFixedPartIsNotRandom(t *testing.T) {
+	t.Parallel()
+	random := func(length int) string {
+		bits := make([]byte, 32)
+		_, _ = rand.Read(bits)
+		return base64.RawURLEncoding.EncodeToString(bits)[:length]
+	}
+	for name, test := range map[string]struct {
+		value    func() string
+		isRandom bool
+	}{
+		"256 bits":     {func() string { return random(43) }, true},
+		"more":         {func() string { return "fixed" + random(43) }, true},
+		"too short":    {func() string { return random(42) }, false},
+		"a fixed part": {func() string { return "f" + random(42) }, false},
+		"fixed":        {func() string { return strings.Repeat("f", 43) }, false},
+	} {
+		var values []string
+		for range 8 {
+			values = append(values, test.value())
+		}
+		expect.Equal(t, name, logintest.CheckRandom(values...) == nil, test.isRandom)
 	}
 }
 

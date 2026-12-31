@@ -45,7 +45,7 @@ local function reject() return false end
 expect('no fault', is_rejected({ inject_part = count_calls }), false)
 expect('the message has another reading', calls > 0, true)
 expect('Rspamd does not take a reading', is_rejected({ inject_part = reject }), true)
-expect('a fault in both checks', is_rejected({ get_parts = give_fault }), true)
+expect('a fault in the check of the readings', is_rejected({ inject_part = give_fault }), true)
 expect('a fault in the check of the parts', is_rejected({ inject_part = count_calls, get_content = give_fault }), true)
 
 local _, is_loaded, _ = rules_of_test.load(1)

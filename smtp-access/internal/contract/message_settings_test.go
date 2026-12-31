@@ -36,16 +36,19 @@ func TestMessageSettings(t *testing.T) {
 	for name, test := range map[string]struct {
 		body   string
 		status int
+		// A part of the answer.
+		want string
 		// The contract permits this request.
 		isValid bool
 	}{
-		"example of the contract": {string(example), http.StatusOK, true},
-		"no field":                {`{}`, http.StatusNotFound, true},
-		"unknown revision":        {`{"revision":"2","recipients":["u@b.example"]}`, http.StatusNotFound, true},
-		"two domains":             {`{"revision":"1","recipients":["u@b.example","u@level-10.example"]}`, http.StatusConflict, true},
-		"revision is a number":    {`{"revision":1,"recipients":["u@b.example"]}`, http.StatusBadRequest, false},
-		"recipients are a text":   {`{"revision":"1","recipients":"u@b.example"}`, http.StatusBadRequest, false},
-		"no JSON":                 {`x`, http.StatusBadRequest, false},
+		"example of the contract": {string(example), http.StatusOK, `"reject":9.499999}`, true},
+		"no field":                {`{}`, http.StatusNotFound, `#not-found"`, true},
+		"unknown revision":        {`{"revision":"2","recipients":["u@b.example"]}`, http.StatusNotFound, `#not-found"`, true},
+		"other spam level":        {`{"revision":"1","recipients":["u@b.example"]}`, http.StatusOK, `"reject":6.999999}`, true},
+		"two domains":             {`{"revision":"1","recipients":["u@b.example","u@level-10.example"]}`, http.StatusConflict, `#domains-not-in-revision"`, true},
+		"revision is a number":    {`{"revision":1,"recipients":["u@b.example"]}`, http.StatusBadRequest, `#malformed"`, false},
+		"recipients are a text":   {`{"revision":"1","recipients":"u@b.example"}`, http.StatusBadRequest, `#malformed"`, false},
+		"no JSON":                 {`x`, http.StatusBadRequest, `#malformed"`, false},
 	} {
 		_ = t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -58,8 +61,8 @@ func TestMessageSettings(t *testing.T) {
 			}
 			answer := httptest.NewRecorder()
 			handler.ServeHTTP(answer, askSettings(t, test.body))
-			if answer.Code != test.status {
-				t.Errorf("status %d, want %d", answer.Code, test.status)
+			if answer.Code != test.status || !strings.Contains(answer.Body.String(), test.want) {
+				t.Errorf("got %d %s, want %d and %s", answer.Code, answer.Body, test.status, test.want)
 			}
 			checkAnswer(t.Context(), t, call, answer)
 		})

@@ -3,6 +3,7 @@ package session_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login/logintest"
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/session"
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store/storetest"
@@ -51,14 +53,15 @@ func (p *provider) Refresh(ctx context.Context, _ store.Account, old session.Tok
 		case <-ctx.Done():
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		return session.Tokens{}, err
-	}
 	if p.fault != nil {
 		return session.Tokens{}, p.fault
 	}
 	if _, again := p.used.LoadOrStore(old.Refresh, true); again {
 		return session.Tokens{}, session.ErrRefused
+	}
+	// The old token is used now, also if nobody waits for the answer any more.
+	if err := ctx.Err(); err != nil {
+		return session.Tokens{}, err
 	}
 	return tokens("new", 5*time.Minute), nil
 }
@@ -122,9 +125,11 @@ func TestASessionKeepsItsTokens(t *testing.T) {
 	s := newSystem(t)
 	given := tokens("a", 5*time.Minute)
 	first, second := s.start(t, given), s.start(t, tokens("b", 5*time.Minute))
-	if first == second || len(first) != 43 {
-		t.Errorf("got the IDs %q and %q, want two different ones with 256 bits", first, second)
+	ids := []string{first, second}
+	for range 6 {
+		ids = append(ids, s.start(t, tokens("c", 5*time.Minute)))
 	}
+	expect.NoError(t, logintest.CheckRandom(ids...))
 	got, err := s.sessions.Open(t.Context(), first, session.Use)
 	expect.NoError(t, err)
 	expect.Equal(t, "account", got.Account, person())
@@ -140,7 +145,9 @@ func TestTheDatabaseHasNoTokenAndNoID(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	id := s.start(t, tokens("a", 5*time.Minute))
-	expect.NoError(t, s.store.UseSession(t.Context(), session.HashOf(id), func(found store.Session) (store.Change, error) {
+	// The key of the row is the SHA-256 of the ID, so a reader of the database cannot use the session.
+	expect.NoError(t, s.store.UseSession(t.Context(), sha256.Sum256([]byte(id)), func(found store.Session) (store.Change, error) {
+		expect.Equal(t, "account", found.Account, person())
 		for _, secret := range []string{"access", "refresh", id} {
 			if bytes.Contains(found.Tokens, []byte(secret)) {
 				t.Errorf("the row shows %q", secret)
@@ -406,12 +413,12 @@ type result struct {
 }
 
 // renewing opens a session, and returns while the provider still works on the new tokens. The function ends this work.
-func (s *system) renewing(t *testing.T, id string) func() result {
+func (s *system) renewing(ctx context.Context, t *testing.T, id string) func() result {
 	t.Helper()
 	s.provider.started, s.provider.end = make(chan struct{}), make(chan struct{})
 	done := make(chan result, 1)
 	go func() {
-		opened, err := s.sessions.Open(t.Context(), id, session.Use)
+		opened, err := s.sessions.Open(ctx, id, session.Use)
 		done <- result{opened, err}
 	}()
 	<-s.provider.started
@@ -424,7 +431,7 @@ func TestAPersonExtendsTheSessionDuringARenewal(t *testing.T) {
 	old := tokens("a", 4*time.Minute)
 	old.Received = time.Now().Add(-61 * time.Second)
 	id := s.start(t, old)
-	end := s.renewing(t, id)
+	end := s.renewing(t.Context(), t, id)
 	s.database.Age(t, 50*time.Minute, 50*time.Minute)
 	start := time.Now()
 	got, err := s.sessions.Open(t.Context(), id, session.Use)
@@ -451,7 +458,7 @@ func TestALogoutDuringARenewalEndsTheSession(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	id := s.start(t, tokens("a", -time.Second))
-	end := s.renewing(t, id)
+	end := s.renewing(t.Context(), t, id)
 	start := time.Now()
 	_, err := s.sessions.End(t.Context(), id)
 	expect.NoError(t, err)
@@ -468,11 +475,12 @@ func TestALogoutDuringARenewalEndsTheSession(t *testing.T) {
 func TestAClosedPageDoesNotLoseTheNewTokens(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
-	s.provider.slow = 100 * time.Millisecond
 	id := s.start(t, tokens("a", -time.Second))
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-	_, _ = s.sessions.Open(ctx, id, session.Use)
+	ctx, closePage := context.WithCancel(t.Context())
+	end := s.renewing(ctx, t, id)
+	closePage()
+	_ = end()
+	s.provider.started = nil
 	got, err := s.sessions.Open(t.Context(), id, session.Use)
 	expect.NoError(t, err)
 	expect.Equal(t, "access token", got.Tokens.Access, "access new")
