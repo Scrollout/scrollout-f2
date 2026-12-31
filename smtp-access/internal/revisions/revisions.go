@@ -129,8 +129,9 @@ func (r *Revisions) Get(number Number) *Revision {
 
 // Run fetches and applies revisions until the context ends.
 func (r *Revisions) Run(ctx context.Context) error {
-	backoff := wait.Backoff{First: 250 * time.Millisecond, Max: time.Second}
 	const interval = 500 * time.Millisecond
+	// Not longer than the normal time: a disk that takes no change must not delay the result of a change.
+	backoff := wait.Backoff{First: 250 * time.Millisecond, Max: interval}
 	for {
 		pause := interval
 		// Each round is one trace, also in the log of config-read.
@@ -169,8 +170,8 @@ func (r *Revisions) Round(ctx context.Context) error {
 		return errors.Join(err, fault)
 	}
 	// First the number, then the removal: a stop between both must not leave a number without its file.
-	saved := r.saveState(ctx)
-	return errors.Join(err, r.clean(saved))
+	fault := r.saveState(ctx)
+	return errors.Join(err, fault, r.clean(fault == nil))
 }
 
 // checkState tests what each complete round leaves. A fault means a mistake of the program, so nothing goes to the disk.
@@ -364,13 +365,14 @@ func (r *Revisions) refuse(ctx context.Context, number Number, reason Reason, ca
 }
 
 // clean removes refused revisions as soon as current.json does not need them, and old ones when no message can use them.
+// Without settings in use, there is no number to save, so saved is true.
 func (r *Revisions) clean(saved bool) error {
 	var faults error
 	for _, number := range slices.Sorted(maps.Keys(r.files)) {
 		if number == r.active || !r.marked[number] && !r.isTooOld(number) {
 			continue
 		}
-		if r.marked[number] && !saved && !r.incomplete {
+		if r.marked[number] && !saved {
 			continue
 		}
 		if err := r.folder.removeRevision(number); err != nil {
@@ -399,26 +401,27 @@ func (r *Revisions) isTooOld(number Number) bool {
 	return time.Since(since) > MessageTime
 }
 
-// saveState keeps the number in use and the refusals for the next start. It reports if current.json has them.
-// Without settings in use, it keeps the last number: the next start must not use older ones.
-func (r *Revisions) saveState(ctx context.Context) bool {
+// saveState keeps the number in use and the refusals for the next start. After an error, current.json can have older ones.
+// Without settings in use, it keeps the last number: the next start must not use older ones. This is no error.
+func (r *Revisions) saveState(ctx context.Context) error {
 	if r.incomplete {
-		return false
+		return nil
 	}
 	content, err := json.Marshal(savedState{Current: r.active, Refused: r.refused, Marked: slices.Sorted(maps.Keys(r.marked))})
 	if err == nil {
-		if bytes.Equal(content, r.saved) {
-			return true
+		// A failed write can leave the new content in the file, so only a good one ends the series.
+		if !r.saveFails && bytes.Equal(content, r.saved) {
+			return nil
 		}
 		err = r.folder.write(stateFile, content)
 	}
 	if err == nil {
 		r.saved, r.saveFails = content, false
-		return true
+		return nil
 	}
 	if !r.saveFails {
 		r.logger.ErrorContext(ctx, "current.json is not written. Each round tries it again.", slog.Any("error", err))
 	}
 	r.saveFails = true
-	return false
+	return fmt.Errorf("write current.json: %w", err)
 }
