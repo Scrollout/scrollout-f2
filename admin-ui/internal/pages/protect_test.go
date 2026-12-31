@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/account"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
 
@@ -38,8 +38,8 @@ func TestOnlyTheAdminUIChangesSomething(t *testing.T) {
 			var log bytes.Buffer
 			called := false
 			handler := protect(platform.NewLogger(&log, "admin-ui", slog.LevelInfo),
-				func(*http.Request) store.Account { return store.Account{Subject: "7"} },
-				func(w http.ResponseWriter, _ *http.Request, _ store.Account) { w.WriteHeader(http.StatusForbidden) },
+				func(*http.Request) account.Account { return account.Account{Subject: "7"} },
+				func(w http.ResponseWriter, _ *http.Request, _ account.Account) { w.WriteHeader(http.StatusForbidden) },
 				http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
 			r := httptest.NewRequestWithContext(t.Context(), test.method, own+"/domains/new", http.NoBody)
 			r.Header.Set("X-Forwarded-For", "192.0.2.7")

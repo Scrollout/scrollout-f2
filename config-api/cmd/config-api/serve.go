@@ -14,8 +14,9 @@ import (
 
 	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/api"
 	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/apply"
-	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
-	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/database"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/login"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/settings"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
 
@@ -25,11 +26,11 @@ func serveWorker(ctx context.Context, config *platform.Config, logger *slog.Logg
 	if err := config.Err(); err != nil {
 		return err
 	}
-	settings, err := store.Open(ctx, "")
+	opened, err := database.Open(ctx, "")
 	if err != nil {
 		return err
 	}
-	defer settings.Close()
+	defer opened.Close()
 	kubernetes, err := account()
 	if err != nil {
 		return fmt.Errorf("account of this pod: %w", err)
@@ -42,7 +43,11 @@ func serveWorker(ctx context.Context, config *platform.Config, logger *slog.Logg
 	if err != nil {
 		return err
 	}
-	worker, err := apply.NewWorker(logger, settings, client)
+	publications, err := apply.NewStore(opened)
+	if err != nil {
+		return err
+	}
+	worker, err := apply.NewWorker(logger, publications, client)
 	if err != nil {
 		return err
 	}
@@ -60,11 +65,11 @@ func serveWorker(ctx context.Context, config *platform.Config, logger *slog.Logg
 type apiSettings struct {
 	healthAddress, settingsAddress string
 	certificateFile, keyFile       string
-	rules                          api.TokenRules
+	rules                          login.TokenRules
 	// Only for read.
 	publishedAddress string
 	// Only for write.
-	gateway domain.Gateway
+	gateway settings.Gateway
 }
 
 func readAPISettings(process processType, config *platform.Config) (apiSettings, error) {
@@ -73,7 +78,7 @@ func readAPISettings(process processType, config *platform.Config) (apiSettings,
 		settingsAddress: config.Port("F2_SETTINGS_PORT"),
 		certificateFile: config.Required("F2_CERTIFICATE_FILE"),
 		keyFile:         config.Required("F2_KEY_FILE"),
-		rules: api.TokenRules{
+		rules: login.TokenRules{
 			Issuer:    config.Required("F2_ISSUER"),
 			Audience:  config.Required("F2_AUDIENCE"),
 			RoleClaim: config.Required("F2_ROLE_CLAIM"),
@@ -95,16 +100,16 @@ func serveAPI(ctx context.Context, process processType, config *platform.Config,
 	if err != nil {
 		return err
 	}
-	settings, err := store.Open(ctx, "")
+	opened, err := database.Open(ctx, "")
 	if err != nil {
 		return err
 	}
-	defer settings.Close()
-	tokens, err := api.NewTokens(found.rules)
+	defer opened.Close()
+	tokens, err := login.NewTokens(found.rules)
 	if err != nil {
 		return err
 	}
-	handlers, err := api.New(logger, settings, tokens, found.gateway)
+	handlers, err := api.New(logger, opened, tokens, found.gateway)
 	if err != nil {
 		return err
 	}
@@ -131,7 +136,7 @@ func serveAPI(ctx context.Context, process processType, config *platform.Config,
 
 // The admin proxy is outside the mesh, so its port has an own certificate.
 func addHandlers(service *platform.Service, certificate *platform.Certificate, process processType, handlers *api.API, found apiSettings) error {
-	settings := platform.Port{
+	port := platform.Port{
 		Address: found.settingsAddress, Certificate: certificate, Sender: platform.ForwardedAddress, Handler: handlers.Read(), Fail: handlers.Fault,
 	}
 	if process == writeProcess {
@@ -139,18 +144,18 @@ func addHandlers(service *platform.Service, certificate *platform.Certificate, p
 		if err != nil {
 			return err
 		}
-		settings.Handler = write
-		return service.Serve(settings)
+		port.Handler = write
+		return service.Serve(port)
 	}
 	return errors.Join(
-		service.Serve(settings),
+		service.Serve(port),
 		service.Serve(platform.Port{
 			Address: found.publishedAddress, Sender: platform.ConnectionAddress, Handler: handlers.Published(), Fail: handlers.Fault,
 		}))
 }
 
 // readGateway reads the names, addresses and networks that no next hop may have. Each one is a list with commas.
-func readGateway(config *platform.Config) (domain.Gateway, error) {
+func readGateway(config *platform.Config) (settings.Gateway, error) {
 	// An empty entry is a host that this site does not have, e.g. the login host if it uses its own identity provider.
 	names := slices.DeleteFunc(strings.Split(config.Required("F2_GATEWAY_NAMES"), ","), func(name string) bool { return name == "" })
 	var faults error
@@ -171,7 +176,7 @@ func readGateway(config *platform.Config) (domain.Gateway, error) {
 		networks = append(networks, network)
 	}
 	if faults != nil {
-		return domain.Gateway{}, faults
+		return settings.Gateway{}, faults
 	}
-	return domain.NewGateway(names, addresses, networks)
+	return settings.NewGateway(names, addresses, networks)
 }

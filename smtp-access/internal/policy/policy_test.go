@@ -19,10 +19,9 @@ import (
 
 // Postfix acts on this text, so it is written out here.
 const (
-	noObjection  = "DUNNO"
-	secondDomain = "451 4.3.0 Multiple destination domains per transaction are not supported"
-	relayDenied  = "550 5.7.1 Relay access denied"
-	unavailable  = "451 4.3.0 Service unavailable - try again later"
+	noObjection = "DUNNO"
+	relayDenied = "550 5.7.1 Relay access denied"
+	unavailable = "451 4.3.0 Service unavailable - try again later"
 )
 
 func newPolicy(t *testing.T) (*Policy, *revisionstest.Settings) {
@@ -56,6 +55,7 @@ func TestAMessageKeepsItsRevisionAndItsDomain(t *testing.T) {
 	expect.Equal(t, "first recipient", ask(t, p, recipient("1", "u@A.Example")), "PREPEND X-F2-Revision: 7")
 	settings.Use(t, 8, "b.example", "c.example")
 	expect.Equal(t, "second recipient, after a change", ask(t, p, recipient("1", "v@a.example")), noObjection)
+	const secondDomain = "451 4.3.0 Multiple destination domains per transaction are not supported"
 	expect.Equal(t, "other domain", ask(t, p, recipient("1", "v@b.example")), secondDomain)
 	expect.Equal(t, "domain of a newer revision", ask(t, p, recipient("1", "v@c.example")), relayDenied)
 	expect.Equal(t, "next message", ask(t, p, recipient("2", "v@a.example")), relayDenied)

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/settings"
 )
 
 func FuzzReadState(f *testing.F) {
@@ -25,7 +25,7 @@ func FuzzReadState(f *testing.F) {
 				t.Errorf("%q: the refusal %d %q is accepted", text, number, reason)
 			}
 		}
-		if state.Current < 0 || slices.ContainsFunc(state.Removed, func(number domain.RevisionNumber) bool { return number < 1 }) {
+		if state.Current < 0 || slices.ContainsFunc(state.Removed, func(number settings.RevisionNumber) bool { return number < 1 }) {
 			t.Errorf("%q gives %+v", text, state)
 		}
 	})

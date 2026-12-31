@@ -1,3 +1,4 @@
+// Package api joins the paths of all features to the settings API and to the published revisions.
 package api
 
 import (
@@ -8,45 +9,63 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
-	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/answers"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/apply"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/changes"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/database"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/login"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/settings"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 )
 
-// API answers with the data of one store.
+// API has the paths of all features.
 type API struct {
-	logger  *slog.Logger
-	store   *store.Store
-	tokens  *Tokens
-	gateway domain.Gateway
+	answers *answers.Answers
+	login   *login.API
+	changes *changes.API
+	apply   *apply.API
+	gateway settings.Gateway
 }
 
 // New prepares the API. Only Write needs the gateway.
-func New(logger *slog.Logger, settings *store.Store, tokens *Tokens, gateway domain.Gateway) (*API, error) {
+func New(logger *slog.Logger, opened *database.Database, tokens *login.Tokens, gateway settings.Gateway) (*API, error) {
 	if err := errors.Join(
-		assert.Present("logger", logger), assert.Present("settings", settings), assert.Present("tokens", tokens),
+		assert.Present("logger", logger), assert.Present("opened", opened), assert.Present("tokens", tokens),
 	); err != nil {
 		return nil, err
 	}
-	return &API{logger: logger, store: settings, tokens: tokens, gateway: gateway}, nil
+	written, err := answers.New(logger)
+	if err != nil {
+		return nil, err
+	}
+	loginAPI, err := login.NewAPI(logger, written, tokens)
+	if err != nil {
+		return nil, err
+	}
+	changeStore, err := changes.NewStore(opened)
+	if err != nil {
+		return nil, err
+	}
+	changeAPI, err := changes.NewAPI(logger, written, changeStore, gateway)
+	if err != nil {
+		return nil, err
+	}
+	publicationStore, err := apply.NewStore(opened)
+	if err != nil {
+		return nil, err
+	}
+	publicationAPI, err := apply.NewAPI(written, publicationStore)
+	if err != nil {
+		return nil, err
+	}
+	return &API{answers: written, login: loginAPI, changes: changeAPI, apply: publicationAPI, gateway: gateway}, nil
 }
+
+// Fault answers after an unexpected fault.
+func (a *API) Fault(w http.ResponseWriter, r *http.Request) { a.answers.Fault(w, r) }
 
 // routes are the functions for each method and path.
-type routes map[string]http.HandlerFunc
-
-func (a *API) reads() routes {
-	return routes{
-		"GET /users/me":           a.getCurrentUser,
-		"GET /domains":            a.listDomains,
-		"GET /domains/{domain}":   a.getDomain,
-		"GET /changes":            a.listChanges,
-		"GET /changes/{revision}": a.getChange,
-	}
-}
-
-func (a *API) writes() routes {
-	return routes{"PUT /domains/{domain}": a.putDomain}
-}
+type routes = map[string]http.HandlerFunc
 
 func newMux(parts ...routes) *http.ServeMux {
 	mux := http.NewServeMux()
@@ -59,28 +78,25 @@ func newMux(parts ...routes) *http.ServeMux {
 }
 
 // Read has all methods that change nothing.
-func (a *API) Read() http.Handler { return a.settings(a.reads()) }
+func (a *API) Read() http.Handler { return a.settings(a.login.Reads(), a.changes.Reads()) }
 
 // Write has all methods that store something.
 func (a *API) Write() (http.Handler, error) {
 	// Without the gateway, a next hop could send the mail in a circle.
-	if err := assert.Parameter("gateway", !a.gateway.IsEmpty(), "use domain.NewGateway"); err != nil {
+	if err := assert.Parameter("gateway", !a.gateway.IsEmpty(), "use settings.NewGateway"); err != nil {
 		return nil, err
 	}
-	return a.settings(a.writes()), nil
+	return a.settings(a.changes.Writes()), nil
 }
 
 // settings answers one part of the settings API. The other part runs in another process, but a client sees one API.
-func (a *API) settings(own routes) http.Handler {
-	return a.authenticate(a.route(newMux(own), newMux(a.reads(), a.writes())))
+func (a *API) settings(own ...routes) http.Handler {
+	return a.login.Authenticate(a.route(newMux(own...), newMux(a.login.Reads(), a.changes.Reads(), a.changes.Writes())))
 }
 
 // Published is for smtp-access. The mesh and the network policies allow only this caller.
 func (a *API) Published() http.Handler {
-	mux := newMux(routes{
-		"GET /publishedRevisions":            a.getPublishedRevisions,
-		"GET /publishedRevisions/{revision}": a.getPublishedRevision,
-	})
+	mux := newMux(a.apply.Reads())
 	return a.route(mux, mux)
 }
 
@@ -108,10 +124,10 @@ func (a *API) route(mux, complete *http.ServeMux) http.Handler {
 		}
 		if methods := methodsOf(complete, r); methods != nil {
 			w.Header().Set("Allow", strings.Join(methods, ", "))
-			a.writeProblem(w, r, kindMethodNotAllowed, "")
+			a.answers.WriteProblem(w, r, answers.KindMethodNotAllowed, "")
 			return
 		}
-		a.writeProblem(w, r, kindNotFound, "")
+		a.answers.WriteProblem(w, r, answers.KindNotFound, "")
 	})
 }
 

@@ -10,21 +10,28 @@ import (
 
 	"k8s.io/client-go/rest"
 
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/answers"
 	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/apply"
-	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/database"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/settings"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
 
 func TestWrongParametersAreRefused(t *testing.T) {
 	t.Parallel()
 	logger := slog.New(slog.DiscardHandler)
-	settings := expect.Must(store.Open(t.Context(), "postgres://a.example/settings"))
-	defer settings.Close()
+	// The database opens no connection before its first question. So an answer of the network shows a value that nobody refused.
+	opened := expect.Must(database.Open(t.Context(), "postgres://127.0.0.1:1/settings"))
+	defer opened.Close()
+	store := expect.Must(apply.NewStore(opened))
+	answer := func(wrong apply.Answer) func() error {
+		return func() error { _, err := store.StoreAnswer(t.Context(), wrong); return err }
+	}
 	pods := func(namespace, set, port string) func() error {
 		return func() error { _, err := apply.NewPods(&rest.Config{}, namespace, set, port); return err }
 	}
-	worker := func(logger *slog.Logger, settings *store.Store, servers apply.MailServers) func() error {
-		return func() error { _, err := apply.NewWorker(logger, settings, servers); return err }
+	worker := func(logger *slog.Logger, store *apply.Store, servers apply.MailServers) func() error {
+		return func() error { _, err := apply.NewWorker(logger, store, servers); return err }
 	}
 	client := func(finder apply.Finder) func() error {
 		return func() error { _, err := apply.NewClient(finder); return err }
@@ -40,9 +47,17 @@ func TestWrongParametersAreRefused(t *testing.T) {
 		{Function: "NewPods", Parameter: "port", Call: pods("f2", "smtp-access", "65536")},
 		{Function: "NewClient", Parameter: "finder", Call: client(nil)},
 		{Function: "NewClient", Parameter: "finder", Call: client((*apply.Pods)(nil))},
-		{Function: "NewWorker", Parameter: "logger", Call: worker(nil, settings, &servers{})},
-		{Function: "NewWorker", Parameter: "settings", Call: worker(logger, nil, &servers{})},
-		{Function: "NewWorker", Parameter: "servers", Call: worker(logger, settings, nil)},
+		{Function: "NewWorker", Parameter: "logger", Call: worker(nil, store, &servers{})},
+		{Function: "NewWorker", Parameter: "store", Call: worker(logger, nil, &servers{})},
+		{Function: "NewWorker", Parameter: "servers", Call: worker(logger, store, nil)},
+		{Function: "NewStore", Parameter: "opened", Call: func() error { _, err := apply.NewStore(nil); return err }},
+		{Function: "NewAPI", Parameter: "written", Call: func() error { _, err := apply.NewAPI(nil, store); return err }},
+		{Function: "NewAPI", Parameter: "store", Call: func() error { _, err := apply.NewAPI(expect.Must(answers.New(logger)), nil); return err }},
+		{Function: "PublishedRevision", Parameter: "number", Call: func() error { _, err := store.PublishedRevision(t.Context(), 0); return err }},
+		{Function: "StoreAnswer", Parameter: "Used", Call: answer(apply.Answer{Used: -1})},
+		{Function: "StoreAnswer", Parameter: "Refused", Call: answer(apply.Answer{Refused: map[settings.RevisionNumber]string{0: "invalidContent"}})},
+		{Function: "StoreAnswer", Parameter: "Refused", Call: answer(apply.Answer{Refused: map[settings.RevisionNumber]string{1: ""}})},
+		{Function: "StoreAnswer", Parameter: "Removed", Call: answer(apply.Answer{Removed: []settings.RevisionNumber{1, 0}})},
 	})
 }
 

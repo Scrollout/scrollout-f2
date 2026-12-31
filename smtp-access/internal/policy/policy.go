@@ -19,12 +19,10 @@ type Settings interface {
 	Get(number revisions.Number) *revisions.Revision
 }
 
-// The answers of contracts/smtp-access.md.
+// The answers of contracts/smtp-access.md that several functions give.
 const (
-	accept      = "DUNNO"
-	otherDomain = "451 4.3.0 Multiple destination domains per transaction are not supported"
-	notHosted   = "550 5.7.1 Relay access denied"
-	tryAgain    = "451 4.3.0 Service unavailable - try again later"
+	accept   = "DUNNO"
+	tryAgain = "451 4.3.0 Service unavailable - try again later"
 )
 
 // Policy keeps the revision and the domain of each message.
@@ -87,7 +85,12 @@ func (p *Policy) decideRecipient(asked request) string {
 		return tryAgain
 	}
 	_, hosted := revision.Domain(domain)
-	const addRevision = "PREPEND X-F2-Revision: "
+	// More answers of contracts/smtp-access.md.
+	const (
+		addRevision = "PREPEND X-F2-Revision: "
+		otherDomain = "451 4.3.0 Multiple destination domains per transaction are not supported"
+		notHosted   = "550 5.7.1 Relay access denied"
+	)
 	switch {
 	case !hosted || hasRoute(asked.recipient):
 		// This recipient does not set the domain of the message.

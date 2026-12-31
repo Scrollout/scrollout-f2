@@ -11,9 +11,9 @@ import (
 
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/apiclient"
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login/database"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login/session"
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/pages"
-	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/session"
-	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
 
@@ -57,7 +57,7 @@ func serve(ctx context.Context, config *platform.Config, logger *slog.Logger) er
 	if err != nil {
 		return err
 	}
-	data, err := store.Open(ctx, "")
+	data, err := database.Open(ctx, "")
 	if err != nil {
 		return err
 	}
@@ -82,7 +82,7 @@ func serve(ctx context.Context, config *platform.Config, logger *slog.Logger) er
 	return service.Run(ctx)
 }
 
-func newPages(found uiSettings, data *store.Store, logger *slog.Logger) (*pages.Pages, error) {
+func newPages(found uiSettings, data *database.Store, logger *slog.Logger) (*pages.Pages, error) {
 	provider, err := login.NewProvider(found.provider)
 	if err != nil {
 		return nil, err

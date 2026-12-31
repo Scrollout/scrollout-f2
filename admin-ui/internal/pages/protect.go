@@ -5,14 +5,14 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/account"
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/events"
-	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
 )
 
 // protect sets the security headers of each answer, and rejects each change that does not come from the admin UI (FR-007).
 // `reject` sends the page with the status 403.
-func protect(logger *slog.Logger, accountOf func(*http.Request) store.Account,
-	reject func(http.ResponseWriter, *http.Request, store.Account), next http.Handler) http.Handler {
+func protect(logger *slog.Logger, accountOf func(*http.Request) account.Account,
+	reject func(http.ResponseWriter, *http.Request, account.Account), next http.Handler) http.Handler {
 	origins := http.NewCrossOriginProtection()
 	// contentPolicy keeps all on this host. The browser also checks each redirect after a form. So the login and the logout answer
 	// with a page that goes on to the identity provider, whose hosts F2 does not know.
@@ -25,10 +25,10 @@ func protect(logger *slog.Logger, accountOf func(*http.Request) store.Account,
 		header.Set("Content-Security-Policy", contentPolicy)
 		header.Set("Cache-Control", "no-store")
 		if err := checkOrigin(origins, r); err != nil {
-			account := accountOf(r)
+			person := accountOf(r)
 			events.LogEvent(r, logger, slog.LevelWarn, events.EventRequestRejected,
-				slog.String("reason", "wrong origin"), slog.String("account", account.Subject))
-			reject(w, r, account)
+				slog.String("reason", "wrong origin"), slog.String("account", person.Subject))
+			reject(w, r, person)
 			return
 		}
 		next.ServeHTTP(w, r)

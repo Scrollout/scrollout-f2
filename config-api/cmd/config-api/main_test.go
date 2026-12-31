@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/settings"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
@@ -45,17 +45,17 @@ func TestAWrongArgumentGetsPlainText(t *testing.T) {
 // A site with its own identity provider has no login host, so the chart gives an empty name for it.
 func TestAnAbsentHostIsNoNameOfTheGateway(t *testing.T) {
 	t.Parallel()
-	settings := map[string]string{
+	given := map[string]string{
 		"F2_GATEWAY_NAMES": ",admin.gateway.example,mx.gateway.example", "F2_GATEWAY_ADDRESSES": "192.0.2.10", "F2_CLUSTER_NETWORKS": "10.42.0.0/16",
 	}
 	gateway, err := readGateway(platform.NewConfig(func(name string) (string, bool) {
-		value, found := settings[name]
+		value, found := given[name]
 		return value, found
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = domain.ParseNextHop("mx.gateway.example", gateway); err == nil {
+	if _, err = settings.ParseNextHop("mx.gateway.example", gateway); err == nil {
 		t.Error("the gateway is its own next hop")
 	}
 }

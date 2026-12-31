@@ -31,12 +31,13 @@ step "assertions: the average for each function, and each one"
 /cache/bin/assertions ../tools/assertions.tsv .
 
 step "each .sql file has a Go function"
-for file in internal/store/queries/*.sql; do
-  if [[ -e "${file}" ]] && ! grep -qx "//go:embed $(basename "${file}")" internal/store/queries/*.go; then
+queries=$(find . -path './internal/*/queries/*.sql')
+while read -r file; do
+  if [[ -n ${file} ]] && ! grep -qx "//go:embed $(basename "${file}")" "$(dirname "${file}")"/*.go; then
     echo "${file}: no Go function uses this query" >&2
     exit 1
   fi
-done
+done <<<"${queries}"
 
 step "govulncheck"
 /cache/bin/govulncheck ./...

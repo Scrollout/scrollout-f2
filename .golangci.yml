@@ -139,16 +139,80 @@ linters:
               desc: a program does not import another program
             - pkg: github.com/Scrollout/scrollout-f2-gateway/admin-ui
               desc: a program does not import another program
-        # Only the store knows the database. The migration is in the shared module.
+        # The groups in internal/ follow the features. A feature does not import another one: the last package of each program joins them.
+        # A test can use another feature to make its data.
+        config-api-login:
+          files: ["**/config-api/internal/login/**", "!$test"]
+          deny:
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/config-api/internal/changes
+              desc: a feature does not import another feature
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/config-api/internal/apply
+              desc: a feature does not import another feature
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/config-api/internal/api
+              desc: a feature does not import another feature
+        config-api-changes:
+          files: ["**/config-api/internal/changes/**", "!$test"]
+          deny:
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/config-api/internal/login
+              desc: a feature does not import another feature
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/config-api/internal/apply
+              desc: a feature does not import another feature
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/config-api/internal/api
+              desc: a feature does not import another feature
+        config-api-apply:
+          files: ["**/config-api/internal/apply/**", "!$test"]
+          deny:
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/config-api/internal/login
+              desc: a feature does not import another feature
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/config-api/internal/changes
+              desc: a feature does not import another feature
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/config-api/internal/api
+              desc: a feature does not import another feature
+        config-api-shared:
+          files: ["**/config-api/internal/actor/**", "**/config-api/internal/answers/**", "**/config-api/internal/database/**", "**/config-api/internal/settings/**", "!$test"]
+          deny:
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/config-api/internal/login
+              desc: the code for several features does not import a feature
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/config-api/internal/changes
+              desc: the code for several features does not import a feature
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/config-api/internal/apply
+              desc: the code for several features does not import a feature
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/config-api/internal/api
+              desc: the code for several features does not import a feature
+        admin-ui-login:
+          files: ["**/admin-ui/internal/login/**", "!$test"]
+          deny:
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/changes
+              desc: a feature does not import another feature
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/pages
+              desc: a feature does not import another feature
+        admin-ui-changes:
+          files: ["**/admin-ui/internal/changes/**", "!$test"]
+          deny:
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login
+              desc: a feature does not import another feature
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/pages
+              desc: a feature does not import another feature
+        admin-ui-shared:
+          files: ["**/admin-ui/internal/account/**", "**/admin-ui/internal/apiclient/**", "**/admin-ui/internal/events/**", "**/admin-ui/internal/page/**", "!$test"]
+          deny:
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login
+              desc: the code for several features does not import a feature
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/changes
+              desc: the code for several features does not import a feature
+            - pkg: github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/pages
+              desc: the code for several features does not import a feature
+        # Only these packages know the database. The migration is in the shared module.
         database:
           files:
             - $all
-            - "!**/internal/store/**"
+            - "!**/database/**"
+            - "!**/queries/**"
           deny:
             - pkg: database/sql
-              desc: use internal/store
+              desc: use the package database
             - pkg: github.com/jackc/pgx
-              desc: use internal/store
+              desc: use the package database
             - pkg: github.com/pressly/goose
               desc: use Migrate of the shared package postgres
 
@@ -158,7 +222,7 @@ linters:
         # Only the shared package postgres sends a query. The checker sqltext checks that SQL text is only in .sql files.
         - pattern: \.(Exec|ExecContext|ExecParams|ExecPrepared|Query|QueryContext|QueryRow|QueryRowContext|Prepare|PrepareContext|Queue|SendBatch|CopyFrom|CopyTo)$
           pkg: ^(database/sql|github\.com/jackc/pgx/v5(/.*)?)$
-          msg: write the query in internal/store/queries/*.sql
+          msg: write the query in an .sql file of a folder queries
 
   exclusions:
     # The rules have no exception for generated code.

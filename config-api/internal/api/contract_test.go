@@ -27,9 +27,11 @@ import (
 	"github.com/go-jose/go-jose/v4"
 
 	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/api"
-	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
-	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store"
-	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store/storetest"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/apply"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/changes"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/database/databasetest"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/login"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/settings"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
@@ -111,29 +113,29 @@ func sign(t *testing.T, algorithm jose.SignatureAlgorithm, key any, claims map[s
 	return token
 }
 
-// claims are those of an administrator, with some changes. A nil value removes a claim.
-func (p *provider) claims(changes map[string]any) map[string]any {
+// claims are those of an administrator, with some other values. A nil value removes a claim.
+func (p *provider) claims(other map[string]any) map[string]any {
 	claims := map[string]any{
 		"iss": p.server.URL, "sub": "7", "aud": "config-api", "azp": "admin-ui", "name": "A Person",
 		"iat": time.Now().Unix(), "exp": time.Now().Add(time.Minute).Unix(), "roles": []string{"Administrator"},
 	}
-	maps.Copy(claims, changes)
+	maps.Copy(claims, other)
 	maps.DeleteFunc(claims, func(_ string, value any) bool { return value == nil })
 	return claims
 }
 
-func (p *provider) token(t *testing.T, changes map[string]any) string {
+func (p *provider) token(t *testing.T, other map[string]any) string {
 	t.Helper()
-	return sign(t, jose.RS256, p.key, p.claims(changes))
+	return sign(t, jose.RS256, p.key, p.claims(other))
 }
 
 // system runs all handlers of config-api and checks each answer against its contract.
 type system struct {
 	provider  *provider
-	tokens    *api.Tokens
-	database  *storetest.Database
-	worker    *store.Store
-	writer    *store.Store
+	tokens    *login.Tokens
+	database  *databasetest.Database
+	worker    *apply.Store
+	writer    *changes.Store
 	log       *bytes.Buffer
 	settings  contract
 	published contract
@@ -158,16 +160,17 @@ func loadRouter(t *testing.T, file string) routers.Router {
 
 func newSystem(t *testing.T) *system {
 	t.Helper()
-	s := &system{provider: newProvider(t), database: storetest.New(t), log: &bytes.Buffer{}}
+	s := &system{provider: newProvider(t), database: databasetest.New(t), log: &bytes.Buffer{}}
 	t.Cleanup(func() { expect.KnownSenders(t, s.log.String()) })
-	s.worker = s.database.Open(t, storetest.Worker)
+	s.worker = expect.Must(apply.NewStore(s.database.Open(t, databasetest.Worker)))
 	logger := platform.NewLogger(s.log, "test", slog.LevelInfo)
-	tokens := expect.Must(api.NewTokens(api.TokenRules{Issuer: s.provider.server.URL, Audience: "config-api", RoleClaim: "roles", Role: "Administrator"}))
+	tokens := expect.Must(login.NewTokens(login.TokenRules{Issuer: s.provider.server.URL, Audience: "config-api", RoleClaim: "roles", Role: "Administrator"}))
 	s.tokens = tokens
-	gateway := expect.Must(domain.NewGateway([]string{"mx.gateway.example"}, []netip.Addr{netip.MustParseAddr("192.0.2.10")}, []netip.Prefix{netip.MustParsePrefix("10.42.0.0/16")}))
-	reader := expect.Must(api.New(logger, s.database.Open(t, storetest.Reader), tokens, gateway))
-	s.writer = s.database.Open(t, storetest.Writer)
-	writer := expect.Must(api.New(logger, s.writer, tokens, gateway))
+	gateway := expect.Must(settings.NewGateway([]string{"mx.gateway.example"}, []netip.Addr{netip.MustParseAddr("192.0.2.10")}, []netip.Prefix{netip.MustParsePrefix("10.42.0.0/16")}))
+	reader := expect.Must(api.New(logger, s.database.Open(t, databasetest.Reader), tokens, gateway))
+	writing := s.database.Open(t, databasetest.Writer)
+	s.writer = expect.Must(changes.NewStore(writing))
+	writer := expect.Must(api.New(logger, writing, tokens, gateway))
 	s.settings = contract{loadRouter(t, "settings-api.openapi.yaml"), expect.Must(platform.Observe(logger, platform.ForwardedAddress, reader.Read(), reader.Fault)), expect.Must(platform.Observe(logger, platform.ForwardedAddress, expect.Must(writer.Write()), writer.Fault))}
 	s.published = contract{router: loadRouter(t, "published-revisions.openapi.yaml"), read: expect.Must(platform.Observe(logger, platform.ConnectionAddress, reader.Published(), reader.Fault))}
 	return s
