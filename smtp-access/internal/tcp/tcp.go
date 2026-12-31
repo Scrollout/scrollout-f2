@@ -18,11 +18,6 @@ import (
 	"github.com/Scrollout/scrollout-f2-shared/wait"
 )
 
-const (
-	// Postfix keeps a connection open for 300 s without a request, and closes it itself.
-	idleTime = 10 * time.Minute
-)
-
 // MaxRequest is the largest request of Postfix that this service accepts.
 const MaxRequest = 64 << 10
 
@@ -110,6 +105,8 @@ func (s *Server) next(ctx, request context.Context, connection net.Conn, reader 
 			err = fmt.Errorf("internal error: %v", fault)
 		}
 	}()
+	// Postfix keeps a connection open for 300 s without a request, and closes it itself.
+	const idleTime = 10 * time.Minute
 	err = connection.SetReadDeadline(time.Now().Add(idleTime))
 	if err != nil {
 		return err

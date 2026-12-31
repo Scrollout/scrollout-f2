@@ -20,9 +20,6 @@ func changeAddress(domain string, revision apiclient.Revision) string {
 	return domainAddress(domain) + "/changes/" + revision.String()
 }
 
-// confirmationTime is how long the result page waits before it says that a confirmation is missing (FR-030).
-const confirmationTime = time.Minute
-
 // newOutcome is the result with its notes. The list shows only the word. The function needs the newest changes of the domain only
 // for a failed change.
 func newOutcome(change apiclient.Change, newest []apiclient.Change) resultView {
@@ -30,6 +27,8 @@ func newOutcome(change apiclient.Change, newest []apiclient.Change) resultView {
 	outcome.Previous = change.Result == apiclient.Failed && !slices.ContainsFunc(newest, func(other apiclient.Change) bool {
 		return other.Revision > change.Revision && other.Result == apiclient.Applied
 	})
+	// The result page waits this long before it says that a confirmation is missing (FR-030).
+	const confirmationTime = time.Minute
 	outcome.Late = change.Result == apiclient.Waiting && time.Since(change.ChangedAt) > confirmationTime
 	return outcome
 }

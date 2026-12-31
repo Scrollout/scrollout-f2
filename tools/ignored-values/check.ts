@@ -1,5 +1,5 @@
 // Finds each call whose result nobody uses, in TypeScript and JavaScript: node check.ts <folder with a tsconfig.json> ...
-// "void" before the call, and an assignment, are the ways to discard a result. Go has the same check: ../ignoredvalues.
+// "void" before the call, and an assignment, are the ways to discard a result. Go has the same check: checks/ignoredvalues of scrollout-f2-shared.
 // Oxlint does this only for promises. It also reports each unused operator, e.g. "isOn && call()".
 
 import { relative, resolve } from "node:path";

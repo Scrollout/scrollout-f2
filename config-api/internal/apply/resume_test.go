@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -50,8 +51,9 @@ func TestRunContinuesAfterASilentConnection(t *testing.T) {
 	becomesApplied("a.example")
 	proxy.Silence()
 	becomesApplied("b.example")
-	if !strings.Contains(log.String(), "the round failed and starts again") {
-		t.Error("the log does not name the failed round")
+	// smtp-access logs its rounds with the same field.
+	if !regexp.MustCompile(`the round failed and starts again.* waitMs=\d+`).MatchString(log.String()) {
+		t.Errorf("the log does not name the failed round with its wait: %s", log)
 	}
 }
 

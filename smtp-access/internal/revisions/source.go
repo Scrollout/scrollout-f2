@@ -17,11 +17,6 @@ import (
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
 
-const (
-	// Far above the largest set of settings, but it protects the memory of this server.
-	maxAnswer = 64 << 20
-)
-
 // List says which revisions this server may use.
 type List struct {
 	// 0 before the first applied revision.
@@ -133,6 +128,8 @@ func readAnswer(response *http.Response, conditional bool) (*answer, error) {
 	if response.StatusCode != http.StatusOK && (!conditional || response.StatusCode != http.StatusNotModified) {
 		return nil, fmt.Errorf("answer %d", response.StatusCode)
 	}
+	// Far above the largest set of settings, but it protects the memory of this server.
+	const maxAnswer = 64 << 20
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxAnswer+1))
 	if err != nil {
 		return nil, err

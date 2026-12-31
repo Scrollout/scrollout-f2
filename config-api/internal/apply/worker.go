@@ -65,7 +65,7 @@ func (w *Worker) Run(ctx context.Context) error {
 				return ctx.Err()
 			}
 			pause = backoff.Next()
-			w.logger.WarnContext(round, "the round failed and starts again", slog.Any("error", err), slog.Duration("wait", pause))
+			w.logger.WarnContext(round, "the round failed and starts again", slog.Any("error", err), slog.Int64("waitMs", pause.Milliseconds()))
 		} else {
 			backoff.Reset()
 		}
