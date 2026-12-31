@@ -72,6 +72,7 @@ test: | .cache/go
 	@tools/test-go.sh $(GO_MODULES)
 
 # All checks run at the same time. The output of each one stays together.
+# The part in "== <part>: <step>" is the name of the target without "check-" or "check-go-". tools/check-summary.sh needs it.
 check: | .cache/go .cache/npm
 	@$(MAKE) --no-print-directory --jobs=4 --keep-going --output-sync=target check-all
 	@echo "All checks passed."
@@ -89,18 +90,18 @@ check-tools:
 # The rules are in .sqlfluff. It reads the syntax of PostgreSQL 18, but no text between $$, see there.
 # "== " starts a step in the log, so the name of a file must not have it.
 check-sql:
-	@echo "== SQLFluff"
+	@echo "== sql: SQLFluff"
 	@$(FIND) -name '*.sql' -print0 | xargs -0 docker run --rm -v $(CURDIR):/sql:ro $(SQLFLUFF_IMAGE) lint --disable-progress-bar --nocolor | sed 's/^== //'
 
 # All tracked and new files of each language, except the .sql files.
 check-sql-text: check-tools
-	@echo "== SQL text is only in .sql files"
+	@echo "== sql-text: SQL text is only in .sql files"
 	@git ls-files --cached --others --exclude-standard | grep -v '\.sql$$' | while read -r file; do if [ -f "$$file" ]; then echo "$$file"; fi; done | \
 		docker run --rm -i $(USER_ARGS) -v $(CURDIR):/src:ro -w /src $(GO_IMAGE) .cache/go/bin/sqltext
 
 # This repository is public. The arguments are the public repositories, so a link to each other one is a fault.
 check-private-links: check-tools
-	@echo "== each link is public"
+	@echo "== private-links: each link is public"
 	@git ls-files --cached --others --exclude-standard | while read -r file; do if [ -f "$$file" ]; then echo "$$file"; fi; done | \
 		docker run --rm -i $(USER_ARGS) -v $(CURDIR):/src:ro -w /src $(GO_IMAGE) \
 		.cache/go/bin/privatelinks Scrollout/scrollout-f2-gateway Scrollout/scrollout-f2-shared
@@ -113,29 +114,30 @@ check-node:
 
 # The second run checks the scripts inside the YAML files.
 check-shell:
-	@echo "== ShellCheck"
+	@echo "== shell: ShellCheck of the .sh files"
 	@$(FIND) -name '*.sh' -print0 | xargs -0 docker run --rm -v $(CURDIR):/mnt:ro $(SHELLCHECK_IMAGE) --enable=all
+	@echo "== shell: ShellCheck of the scripts in the YAML files"
 	@mkdir -p .cache
 	@docker run --rm $(USER_ARGS) -e HOME=/tmp -v $(CURDIR):/src -w /src --entrypoint bash $(INSTALLER_IMAGE) tools/shell-in-yaml.sh .cache/shell-in-yaml
 	@cd .cache/shell-in-yaml && find . -name '*.sh' -print0 | xargs -0 docker run --rm -v $(CURDIR)/.cache/shell-in-yaml:/mnt:ro $(SHELLCHECK_IMAGE) --enable=all
 
 check-docker:
-	@echo "== hadolint"
+	@echo "== docker: hadolint"
 	@$(FIND) -name '*Dockerfile' -print0 | xargs -0 docker run --rm -v $(CURDIR):/src:ro -w /src $(HADOLINT_IMAGE) hadolint --failure-threshold style
 
 # Rspamd uses LuaJIT, and gives its settings to a file through the global name "rspamd_config".
 check-lua:
-	@echo "== Luacheck"
+	@echo "== lua: Luacheck"
 	@$(FIND) -name '*.lua' -print0 | xargs -0 docker run --rm -v $(CURDIR):/src:ro -w /src $(LUACHECK_IMAGE) --std luajit --globals rspamd_config --max-cyclomatic-complexity 10 --
 	@docker run --rm $(USER_ARGS) -e HOME=/tmp -v $(CURDIR):/src -w /src $(GO_IMAGE) tools/check-lua-types.sh
 	@for test in faulty random; do \
-		echo "== Rspamd: the own rules with $$test input"; \
+		echo "== lua: the own rules of Rspamd with $$test input"; \
 		docker run --rm --network none -v $(CURDIR)/content-filter:/src:ro -e F2_RULES=/src/local.d -e F2_SEED -e F2_COUNT --entrypoint rspamadm \
 			$$(sed -n 's/^FROM \(rspamd\/rspamd:.*\)$$/\1/p' content-filter/Dockerfile) lua /src/tests/$$test.lua; \
 	done
 
 check-helm:
-	@echo "== helm lint"
+	@echo "== helm: lint"
 	@if [[ -f deploy/chart/Chart.yaml ]]; then \
 		docker run --rm $(USER_ARGS) -v $(CURDIR):/src:ro -w /src $(HELM_IMAGE) lint --strict --values deploy/local/values.yaml --set images.keycloak=x,images.config-api=x,images.smtp-access=x,images.mta-in=x,images.content-filter=x,images.admin-ui=x deploy/chart; \
 	else echo "no chart yet"; fi

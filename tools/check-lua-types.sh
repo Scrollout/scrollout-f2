@@ -7,6 +7,8 @@ version=3.19.4
 checksum=a43117ea088ff99c5b312e57c2d491d5fe4d31c9014550778d95aee1e356a558
 folder=/src/.cache/luals/${version}
 
+echo "== lua: types"
+
 if [[ ! -x ${folder}/bin/lua-language-server ]]; then
   archive=$(mktemp)
   curl --fail --silent --show-error --location --output "${archive}" \
@@ -16,7 +18,6 @@ if [[ ! -x ${folder}/bin/lua-language-server ]]; then
   tar --extract --gzip --file "${archive}" --directory "${folder}"
 fi
 
-echo "== Lua: types"
 # The program also reads each file below its folder, so it gets a copy without .cache and node_modules.
 work=$(mktemp -d)
 find . \( -name node_modules -o -name .cache \) -prune -o -name '*.lua' -exec cp --parents {} "${work}" \;
