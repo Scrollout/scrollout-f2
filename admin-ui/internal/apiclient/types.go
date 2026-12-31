@@ -1,6 +1,7 @@
 package apiclient
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -110,3 +111,11 @@ type ValueError struct {
 }
 
 func (p *Problem) Error() string { return fmt.Sprintf("answer %d, %s", p.Status, p.Type) }
+
+// TypeOf is empty if the error is no answer of the settings API.
+func TypeOf(err error) ProblemType {
+	if problem, found := errors.AsType[*Problem](err); found {
+		return problem.Type
+	}
+	return ""
+}

@@ -12,9 +12,10 @@ import (
 	"testing"
 
 	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/apply"
-	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
-	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store"
-	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store/storetest"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/changes"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/changes/changestest"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/database/databasetest"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/settings"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
 
@@ -27,31 +28,37 @@ type servers struct {
 func (s *servers) States(context.Context) ([]apply.State, error) { return s.states, s.err }
 
 type system struct {
-	database       *storetest.Database
-	reader, writer *store.Store
-	servers        *servers
-	worker         *apply.Worker
+	database       *databasetest.Database
+	reader, writer *changes.Store
+	// publications reads what the mail servers can read.
+	publications *apply.Store
+	servers      *servers
+	worker       *apply.Worker
 }
 
 func newSystem(t *testing.T) *system {
 	t.Helper()
-	database := storetest.New(t)
-	s := &system{database: database, reader: database.Open(t, storetest.Reader), writer: database.Open(t, storetest.Writer), servers: &servers{}}
-	s.worker = expect.Must(apply.NewWorker(slog.New(slog.DiscardHandler), database.Open(t, storetest.Worker), s.servers))
+	opened := databasetest.New(t)
+	reader := opened.Open(t, databasetest.Reader)
+	s := &system{
+		database: opened, servers: &servers{},
+		reader: expect.Must(changes.NewStore(reader)), publications: expect.Must(apply.NewStore(reader)),
+		writer: expect.Must(changes.NewStore(opened.Open(t, databasetest.Writer))),
+	}
+	s.worker = s.newWorker(t, s.servers)
 	return s
 }
 
-// add stores a new domain. Each one is built from the revision before it.
-func (s *system) add(t *testing.T, name string) domain.RevisionNumber {
+// publisher gives the store of a worker.
+func (s *system) publisher(t *testing.T) *apply.Store {
 	t.Helper()
-	domainName, nameErr := domain.ParseDomainName(name)
-	hop, hopErr := domain.ParseNextHop("h", domain.Gateway{})
-	level, levelErr := domain.ParseSpamLevel(5)
-	expect.NoError(t, errors.Join(nameErr, hopErr, levelErr))
-	change, err := s.writer.Save(t.Context(), store.SaveRequest{
-		Actor:  store.Actor{Issuer: "https://login.example", Subject: "7", Name: "A Person"},
-		Domain: domain.Domain{Name: domainName, NextHop: hop, SpamLevel: level},
-	})
+	return expect.Must(apply.NewStore(s.database.Open(t, databasetest.Worker)))
+}
+
+// add stores a new domain. Each one is built from the revision before it.
+func (s *system) add(t *testing.T, name string) settings.RevisionNumber {
+	t.Helper()
+	change, err := s.writer.Save(t.Context(), changestest.Request(t, name, "h", 0))
 	expect.NoError(t, err)
 	return change.Revision
 }
@@ -63,7 +70,7 @@ func (s *system) round(t *testing.T, states ...apply.State) {
 	expect.NoError(t, s.worker.Round(t.Context()))
 }
 
-func (s *system) results(t *testing.T, revisions ...domain.RevisionNumber) string {
+func (s *system) results(t *testing.T, revisions ...settings.RevisionNumber) string {
 	t.Helper()
 	texts := []string{}
 	for _, revision := range revisions {
@@ -74,8 +81,8 @@ func (s *system) results(t *testing.T, revisions ...domain.RevisionNumber) strin
 	return strings.Join(texts, ", ")
 }
 
-func refuse(revisions ...domain.RevisionNumber) map[domain.RevisionNumber]string {
-	refused := map[domain.RevisionNumber]string{}
+func refuse(revisions ...settings.RevisionNumber) map[settings.RevisionNumber]string {
+	refused := map[settings.RevisionNumber]string{}
 	for _, revision := range revisions {
 		refused[revision] = "cannotStoreRevision"
 	}
@@ -105,7 +112,7 @@ func TestNoAnswerKeepsTheChangeWaiting(t *testing.T) {
 		t.Errorf("Round = %v", err)
 	}
 	expect.Equal(t, "result", s.results(t, first), "waiting")
-	list, err := s.reader.PublishedList(t.Context())
+	list, err := s.publications.PublishedList(t.Context())
 	expect.NoError(t, err)
 	expect.Equal(t, "the revision is published", list.Current, first)
 	s.round(t, apply.State{Current: first})
@@ -124,15 +131,15 @@ func TestThreeWaitingChangesFailTogether(t *testing.T) {
 
 	s.round(t, apply.State{Current: good, Refused: refuse(one)})
 	expect.Equal(t, "after the refusal", s.results(t, one, two, three), "waiting, waiting, waiting")
-	list, err := s.reader.PublishedList(t.Context())
+	list, err := s.publications.PublishedList(t.Context())
 	expect.NoError(t, err)
-	expect.Equal(t, "the list names all three", list.Refused, []domain.RevisionNumber{one, two, three})
+	expect.Equal(t, "the list names all three", list.Refused, []settings.RevisionNumber{one, two, three})
 
 	// The server forgot its refusal, e.g. through a restart, and still has the files.
 	s.round(t, apply.State{Current: three})
 	expect.Equal(t, "the server uses a refused revision", s.results(t, one, two, three), "waiting, waiting, waiting")
 
-	removed := []domain.RevisionNumber{one, two, three}
+	removed := []settings.RevisionNumber{one, two, three}
 	complete, slow := apply.State{Current: good, Removed: removed}, apply.State{Current: good, Removed: removed[:1]}
 	for order, states := range map[string][]apply.State{"last": {complete, slow}, "first": {slow, complete}} {
 		s.round(t, states...)
@@ -153,7 +160,7 @@ func TestRunContinuesAfterAFault(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	calls, log := 0, new(strings.Builder)
-	worker := expect.Must(apply.NewWorker(slog.New(slog.NewTextHandler(log, nil)), s.database.Open(t, storetest.Worker), statesFunc(func() ([]apply.State, error) {
+	worker := expect.Must(apply.NewWorker(slog.New(slog.NewTextHandler(log, nil)), s.publisher(t), statesFunc(func() ([]apply.State, error) {
 		calls++
 		if calls == 1 {
 			return nil, errors.New("no answer")
@@ -198,7 +205,7 @@ func TestClientNeedsEachServer(t *testing.T) {
 	states, err := expect.Must(apply.NewClient(addresses{good.URL, good.URL})).States(t.Context())
 	expect.NoError(t, err)
 	expect.Equal(t, "states of two good servers", states, slices.Repeat([]apply.State{{
-		Current: 7, Refused: map[domain.RevisionNumber]string{}, Removed: []domain.RevisionNumber{},
+		Current: 7, Refused: map[settings.RevisionNumber]string{}, Removed: []settings.RevisionNumber{},
 	}}, 2))
 }
 
@@ -206,11 +213,11 @@ func TestTheLogHasEachResultOnce(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	log := new(strings.Builder)
-	s.worker = expect.Must(apply.NewWorker(slog.New(slog.NewTextHandler(log, nil)), s.database.Open(t, storetest.Worker), s.servers))
+	s.worker = expect.Must(apply.NewWorker(slog.New(slog.NewTextHandler(log, nil)), s.publisher(t), s.servers))
 	first := s.add(t, "a.example")
 	s.round(t, apply.State{Current: first})
 	next := s.add(t, "b.example")
-	refused := apply.State{Current: first, Refused: refuse(next), Removed: []domain.RevisionNumber{next}}
+	refused := apply.State{Current: first, Refused: refuse(next), Removed: []settings.RevisionNumber{next}}
 	// More rounds without a new revision than with one.
 	for range 4 {
 		s.round(t, refused)

@@ -12,8 +12,9 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 
-	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/session"
-	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/account"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login/database"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login/session"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2-shared/identity"
 )
@@ -114,7 +115,7 @@ func secretStyle(methods []string) oauth2.AuthStyle {
 }
 
 // loginAddress is the page of the provider for one login attempt.
-func (p *Provider) loginAddress(ctx context.Context, state string, attempt store.LoginAttempt) (string, error) {
+func (p *Provider) loginAddress(ctx context.Context, state string, attempt database.LoginAttempt) (string, error) {
 	known, err := p.endpoints(ctx)
 	if err != nil {
 		return "", err
@@ -123,30 +124,30 @@ func (p *Provider) loginAddress(ctx context.Context, state string, attempt store
 }
 
 // finish exchanges the code for the tokens and checks who logged in.
-func (p *Provider) finish(ctx context.Context, code string, attempt store.LoginAttempt) (store.Account, session.Tokens, error) {
+func (p *Provider) finish(ctx context.Context, code string, attempt database.LoginAttempt) (account.Account, session.Tokens, error) {
 	known, err := p.endpoints(ctx)
 	if err != nil {
-		return store.Account{}, session.Tokens{}, err
+		return account.Account{}, session.Tokens{}, err
 	}
 	answer, err := known.oauth.Exchange(oidc.ClientContext(ctx, p.client), code, oauth2.VerifierOption(attempt.CodeVerifier))
 	if err != nil {
-		return store.Account{}, session.Tokens{}, tokenFault(err)
+		return account.Account{}, session.Tokens{}, tokenFault(err)
 	}
 	tokens := readTokens(answer)
 	id, err := known.verifier.Verify(ctx, tokens.ID)
 	if err != nil {
-		return store.Account{}, session.Tokens{}, fmt.Errorf("check the ID token: %w", err)
+		return account.Account{}, session.Tokens{}, fmt.Errorf("check the ID token: %w", err)
 	}
 	if id.Nonce != attempt.Nonce {
-		return store.Account{}, session.Tokens{}, errors.New("the ID token belongs to another login")
+		return account.Account{}, session.Tokens{}, errors.New("the ID token belongs to another login")
 	}
-	account, err := readAccount(id)
-	return account, tokens, err
+	person, err := readAccount(id)
+	return person, tokens, err
 }
 
 // Refresh gets new tokens. Only a clear refusal of the provider ends the session.
-func (p *Provider) Refresh(ctx context.Context, account store.Account, old session.Tokens) (session.Tokens, error) {
-	if err := assert.Text("account", account.Subject); err != nil {
+func (p *Provider) Refresh(ctx context.Context, person account.Account, old session.Tokens) (session.Tokens, error) {
+	if err := assert.Text("person", person.Subject); err != nil {
 		return session.Tokens{}, err
 	}
 	if old.Refresh == "" {
@@ -173,7 +174,7 @@ func (p *Provider) Refresh(ctx context.Context, account store.Account, old sessi
 	if err != nil {
 		return session.Tokens{}, fmt.Errorf("check the new ID token: %w", err)
 	}
-	if id.Subject != account.Subject {
+	if id.Subject != person.Subject {
 		return session.Tokens{}, fmt.Errorf("%w: the new tokens belong to another account", session.ErrRefused)
 	}
 	return tokens, nil
@@ -221,17 +222,17 @@ func readTokens(answer *oauth2.Token) session.Tokens {
 // isText has the rule of the store for an account. With another rule, the login fails there, as if the database were away.
 func isText(value string) bool { return assert.Text("claim", value) == nil }
 
-func readAccount(id *oidc.IDToken) (store.Account, error) {
+func readAccount(id *oidc.IDToken) (account.Account, error) {
 	// OpenID Connect Core 1.0, section 2. The library does not check this claim.
 	if !isText(id.Subject) {
-		return store.Account{}, errors.New("the ID token names no person: the claim sub is absent or empty")
+		return account.Account{}, errors.New("the ID token names no person: the claim sub is absent or empty")
 	}
 	var claims struct {
 		Name     string `json:"name"`
 		UserName string `json:"preferred_username"`
 	}
 	if err := id.Claims(&claims); err != nil {
-		return store.Account{}, fmt.Errorf("read the claims: %w", err)
+		return account.Account{}, fmt.Errorf("read the claims: %w", err)
 	}
 	name := id.Subject
 	for _, candidate := range []string{claims.UserName, claims.Name} {
@@ -239,5 +240,5 @@ func readAccount(id *oidc.IDToken) (store.Account, error) {
 			name = candidate
 		}
 	}
-	return store.Account{Issuer: id.Issuer, Subject: id.Subject, Name: name}, nil
+	return account.Account{Issuer: id.Issuer, Subject: id.Subject, Name: name}, nil
 }

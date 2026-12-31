@@ -7,9 +7,12 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/account"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/apiclient"
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login"
-	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/session"
-	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login/database"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login/session"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/page"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
 
@@ -27,13 +30,13 @@ func TestWrongParametersAreRefused(t *testing.T) {
 		}
 	}
 	logger := slog.New(slog.DiscardHandler)
-	// The store opens no connection before its first question.
-	data := expect.Must(store.Open(t.Context(), "postgres://127.0.0.1:1/admin_ui"))
+	// The database opens no connection before its first question.
+	data := expect.Must(database.Open(t.Context(), "postgres://127.0.0.1:1/admin_ui"))
 	defer data.Close()
 	provider := expect.Must(login.NewProvider(good))
 	sessions := expect.Must(session.New(logger, data, provider, bytes.Repeat([]byte{7}, 32)))
 	logins := expect.Must(login.New(logger, data, sessions, provider))
-	created := func(logger *slog.Logger, data *store.Store, sessions *session.Sessions, provider *login.Provider) func() error {
+	created := func(logger *slog.Logger, data *database.Store, sessions *session.Sessions, provider *login.Provider) func() error {
 		return func() error { _, err := login.New(logger, data, sessions, provider); return err }
 	}
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", http.NoBody)
@@ -51,11 +54,33 @@ func TestWrongParametersAreRefused(t *testing.T) {
 		{Function: "New", Parameter: "provider", Call: created(logger, data, sessions, nil)},
 		{Function: "Start", Parameter: "show", Call: func() error { logins.Start(httptest.NewRecorder(), request, nil); return nil }},
 		{Function: "Logout", Parameter: "show", Call: func() error { logins.Logout(httptest.NewRecorder(), request, nil); return nil }},
-		{Function: "Refresh", Parameter: "account", Call: func() error {
-			_, err := provider.Refresh(t.Context(), store.Account{}, session.Tokens{Refresh: "refresh"})
+		{Function: "Refresh", Parameter: "person", Call: func() error {
+			_, err := provider.Refresh(t.Context(), account.Account{}, session.Tokens{Refresh: "refresh"})
 			return err
 		}},
 		{Function: "Address", Parameter: "reason", Call: func() error { _ = login.Address(""); return nil }},
 		{Function: "Address", Parameter: "reason", Call: func() error { _ = login.Address("other"); return nil }},
+	})
+}
+
+func TestWrongPartsOfThePagesAreRefused(t *testing.T) {
+	t.Parallel()
+	logger := slog.New(slog.DiscardHandler)
+	good := login.PageParts{
+		Logger: logger, Sessions: &session.Sessions{}, API: expect.Must(apiclient.New("https://api.example")), Pages: expect.Must(page.New(logger)),
+	}
+	parts := func(change func(*login.PageParts)) func() error {
+		return func() error {
+			wrong := good
+			change(&wrong)
+			_, err := login.NewPages(wrong)
+			return err
+		}
+	}
+	expect.RefuseAll(t, []expect.WrongCall{
+		{Function: "NewPages", Parameter: "Logger", Call: parts(func(p *login.PageParts) { p.Logger = nil })},
+		{Function: "NewPages", Parameter: "Sessions", Call: parts(func(p *login.PageParts) { p.Sessions = nil })},
+		{Function: "NewPages", Parameter: "API", Call: parts(func(p *login.PageParts) { p.API = nil })},
+		{Function: "NewPages", Parameter: "Pages", Call: parts(func(p *login.PageParts) { p.Pages = nil })},
 	})
 }

@@ -14,9 +14,11 @@ import (
 
 	"golang.org/x/oauth2"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/account"
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/events"
-	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/session"
-	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login/database"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login/session"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/page"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
@@ -61,13 +63,13 @@ var (
 // Login answers the requests that start or end a session.
 type Login struct {
 	logger   *slog.Logger
-	store    *store.Store
+	store    *database.Store
 	sessions *session.Sessions
 	provider *Provider
 }
 
 // New needs a provider that Sessions uses too.
-func New(logger *slog.Logger, attempts *store.Store, sessions *session.Sessions, provider *Provider) (*Login, error) {
+func New(logger *slog.Logger, attempts *database.Store, sessions *session.Sessions, provider *Provider) (*Login, error) {
 	if err := errors.Join(
 		assert.Present("logger", logger), assert.Present("attempts", attempts),
 		assert.Present("sessions", sessions), assert.Present("provider", provider),
@@ -85,7 +87,7 @@ func (l *Login) Start(w http.ResponseWriter, r *http.Request, show ShowLink) {
 	assert.Require(assert.Present("show", show))
 	// The library gives each text 256 random bits.
 	state := oauth2.GenerateVerifier()
-	attempt := store.LoginAttempt{Nonce: oauth2.GenerateVerifier(), CodeVerifier: oauth2.GenerateVerifier()}
+	attempt := database.LoginAttempt{Nonce: oauth2.GenerateVerifier(), CodeVerifier: oauth2.GenerateVerifier()}
 	target, err := l.provider.loginAddress(r.Context(), state, attempt)
 	if err == nil {
 		if err = l.store.AddLoginAttempt(r.Context(), sha256.Sum256([]byte(state)), attempt); err != nil {
@@ -93,8 +95,8 @@ func (l *Login) Start(w http.ResponseWriter, r *http.Request, show ShowLink) {
 		}
 	}
 	if err != nil {
-		l.logEvent(r, slog.LevelWarn, events.EventLogin, store.Account{}, "failure", err.Error())
-		redirect(w, r, Address(reasonOf(err)))
+		l.logEvent(r, slog.LevelWarn, events.EventLogin, account.Account{}, "failure", err.Error())
+		page.Redirect(w, r, Address(reasonOf(err)))
 		return
 	}
 	// The database has the same limit for an attempt.
@@ -105,56 +107,56 @@ func (l *Login) Start(w http.ResponseWriter, r *http.Request, show ShowLink) {
 
 // Callback takes the answer of the provider through the browser.
 func (l *Login) Callback(w http.ResponseWriter, r *http.Request) {
-	id, account, err := l.finish(r)
+	id, person, err := l.finish(r)
 	http.SetCookie(w, session.NewCookie(cookieName, "", -1))
 	if err != nil {
-		l.logEvent(r, slog.LevelWarn, events.EventLogin, account, "failure", err.Error())
-		redirect(w, r, Address(reasonOf(err)))
+		l.logEvent(r, slog.LevelWarn, events.EventLogin, person, "failure", err.Error())
+		page.Redirect(w, r, Address(reasonOf(err)))
 		return
 	}
-	r = r.WithContext(platform.WithAccount(r.Context(), account.Subject))
+	r = r.WithContext(platform.WithAccount(r.Context(), person.Subject))
 	l.endOld(r)
 	session.SetCookie(w, id)
-	l.logEvent(r, slog.LevelInfo, events.EventLogin, account, "success", "")
-	redirect(w, r, "/domains")
+	l.logEvent(r, slog.LevelInfo, events.EventLogin, person, "success", "")
+	page.Redirect(w, r, "/domains")
 }
 
 // finish checks the answer and starts the session. It gives the account as soon as it is known.
-func (l *Login) finish(r *http.Request) (string, store.Account, error) {
+func (l *Login) finish(r *http.Request) (string, account.Account, error) {
 	attempt, err := l.takeAttempt(r)
 	if err != nil {
-		return "", store.Account{}, err
+		return "", account.Account{}, err
 	}
 	query := r.URL.Query()
 	err = l.checkAnswer(query)
 	if err != nil {
-		return "", store.Account{}, err
+		return "", account.Account{}, err
 	}
-	account, tokens, err := l.provider.finish(r.Context(), query.Get("code"), attempt)
+	person, tokens, err := l.provider.finish(r.Context(), query.Get("code"), attempt)
 	if err != nil {
-		return "", account, err
+		return "", person, err
 	}
-	id, err := l.sessions.Start(r.Context(), account, tokens)
+	id, err := l.sessions.Start(r.Context(), person, tokens)
 	if err != nil {
-		return "", account, fmt.Errorf("%w: %w", errStore, err)
+		return "", person, fmt.Errorf("%w: %w", errStore, err)
 	}
-	return id, account, nil
+	return id, person, nil
 }
 
 // takeAttempt finds the login that this browser started. Each attempt works once.
-func (l *Login) takeAttempt(r *http.Request) (store.LoginAttempt, error) {
+func (l *Login) takeAttempt(r *http.Request) (database.LoginAttempt, error) {
 	state := r.URL.Query().Get("state")
 	browser, err := r.Cookie(cookieName)
 	errWrongState := errors.New("the answer does not belong to a login of this browser")
 	if err != nil || state == "" || subtle.ConstantTimeCompare([]byte(browser.Value), []byte(state)) != 1 {
-		return store.LoginAttempt{}, errWrongState
+		return database.LoginAttempt{}, errWrongState
 	}
 	attempt, err := l.store.TakeLoginAttempt(r.Context(), sha256.Sum256([]byte(state)))
-	if errors.Is(err, store.ErrNotFound) {
-		return store.LoginAttempt{}, errWrongState
+	if errors.Is(err, database.ErrNotFound) {
+		return database.LoginAttempt{}, errWrongState
 	}
 	if err != nil {
-		return store.LoginAttempt{}, fmt.Errorf("%w: %w", errStore, err)
+		return database.LoginAttempt{}, fmt.Errorf("%w: %w", errStore, err)
 	}
 	return attempt, nil
 }
@@ -199,13 +201,13 @@ func (l *Login) Logout(w http.ResponseWriter, r *http.Request, show ShowLink) {
 	ended, err := l.sessions.End(r.Context(), session.IDOf(r))
 	if errors.Is(err, session.ErrEnded) {
 		session.DeleteCookie(w)
-		redirect(w, r, "/login")
+		page.Redirect(w, r, "/login")
 		return
 	}
 	if err != nil {
 		// The session still works, so the browser keeps its cookie and the person can try again.
 		l.logger.ErrorContext(r.Context(), "logout failed", slog.Any("error", err))
-		redirect(w, r, Address(ReasonUnavailable))
+		page.Redirect(w, r, Address(ReasonUnavailable))
 		return
 	}
 	ctx := platform.WithAccount(r.Context(), ended.Account.Subject)
@@ -217,15 +219,15 @@ func (l *Login) Logout(w http.ResponseWriter, r *http.Request, show ShowLink) {
 		l.logger.WarnContext(ctx, "no logout at the identity provider", slog.Any("error", err))
 	}
 	if target == "" {
-		redirect(w, r, Address(ReasonOnlyHere))
+		page.Redirect(w, r, Address(ReasonOnlyHere))
 		return
 	}
 	goOn(w, r, target, show)
 }
 
-func (l *Login) logEvent(r *http.Request, level slog.Level, event events.Event, account store.Account, result, reason string) {
+func (l *Login) logEvent(r *http.Request, level slog.Level, event events.Event, person account.Account, result, reason string) {
 	events.LogEvent(r, l.logger, level, event,
-		slog.String("result", result), slog.String("reason", reason), slog.String("account", account.Subject))
+		slog.String("result", result), slog.String("reason", reason), slog.String("account", person.Subject))
 }
 
 func reasonOf(err error) Reason {
@@ -236,10 +238,6 @@ func reasonOf(err error) Reason {
 		return ReasonUnavailable
 	}
 	return ReasonFailed
-}
-
-func redirect(w http.ResponseWriter, r *http.Request, target string) {
-	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 // goOn sends a page that goes on to the identity provider at once. The browser checks each redirect after a form against the

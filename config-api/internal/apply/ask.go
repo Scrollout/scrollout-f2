@@ -12,7 +12,7 @@ import (
 
 	"github.com/sony/gobreaker/v2"
 
-	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/settings"
 	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
@@ -91,12 +91,12 @@ func (c *Client) ask(ctx context.Context, address string) (state State, err erro
 // readState reads the model RevisionState of contracts/published-revisions.tsp.
 func readState(body io.Reader) (State, error) {
 	var answer struct {
-		Current domain.RevisionNumber `json:"current"`
+		Current settings.RevisionNumber `json:"current"`
 		Refused []struct {
-			Revision domain.RevisionNumber `json:"revision"`
-			Reason   string                `json:"reason"`
+			Revision settings.RevisionNumber `json:"revision"`
+			Reason   string                  `json:"reason"`
 		} `json:"refused"`
-		Removed []domain.RevisionNumber `json:"removed"`
+		Removed []settings.RevisionNumber `json:"removed"`
 	}
 	content, err := io.ReadAll(body)
 	if err != nil {
@@ -105,7 +105,7 @@ func readState(body io.Reader) (State, error) {
 	if err = json.Unmarshal(content, &answer); err != nil {
 		return State{}, fmt.Errorf("read the answer: %w", err)
 	}
-	state := State{Current: answer.Current, Refused: map[domain.RevisionNumber]string{}, Removed: answer.Removed}
+	state := State{Current: answer.Current, Refused: map[settings.RevisionNumber]string{}, Removed: answer.Removed}
 	for _, refused := range answer.Refused {
 		state.Refused[refused.Revision] = refused.Reason
 	}

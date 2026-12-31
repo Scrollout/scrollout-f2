@@ -11,7 +11,7 @@ import (
 	"github.com/getkin/kin-openapi/routers/gorillamux"
 
 	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/apply"
-	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/settings"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
@@ -72,7 +72,7 @@ func TestTheQuestionForTheStateMeetsTheContract(t *testing.T) {
 	states, err := expect.Must(apply.NewClient(addresses{used, unused})).States(platform.WithTrace(t.Context(), trace))
 	expect.NoError(t, err)
 	expect.Equal(t, "states", states, []apply.State{
-		{Current: 7, Refused: map[domain.RevisionNumber]string{8: "invalidContent"}, Removed: []domain.RevisionNumber{6}},
-		{Refused: map[domain.RevisionNumber]string{}, Removed: []domain.RevisionNumber{}},
+		{Current: 7, Refused: map[settings.RevisionNumber]string{8: "invalidContent"}, Removed: []settings.RevisionNumber{6}},
+		{Refused: map[settings.RevisionNumber]string{}, Removed: []settings.RevisionNumber{}},
 	})
 }

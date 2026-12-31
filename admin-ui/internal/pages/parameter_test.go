@@ -7,9 +7,9 @@ import (
 
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/apiclient"
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login/database"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login/session"
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/pages"
-	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/session"
-	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
 
@@ -17,7 +17,7 @@ func TestWrongParametersAreRefused(t *testing.T) {
 	t.Parallel()
 	logger := slog.New(slog.DiscardHandler)
 	// The store opens no connection before its first question.
-	data := expect.Must(store.Open(t.Context(), "postgres://127.0.0.1:1/admin_ui"))
+	data := expect.Must(database.Open(t.Context(), "postgres://127.0.0.1:1/admin_ui"))
 	defer data.Close()
 	provider := expect.Must(login.NewProvider(login.Settings{
 		Issuer: "https://login.example", ClientID: "admin-ui", ClientSecret: "secret", Scopes: []string{"openid"}, Address: origin,

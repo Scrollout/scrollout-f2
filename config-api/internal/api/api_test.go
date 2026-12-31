@@ -18,8 +18,10 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 
-	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/domain"
-	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/store"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/actor"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/apply"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/changes"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/settings"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
@@ -36,9 +38,9 @@ func TestOneDomainFromAddToApplied(t *testing.T) {
 	expect.Equal(t, "result", s.as(t, get(location)).body["result"], any("waiting"))
 	_, err := s.worker.Publish(t.Context())
 	expect.NoError(t, err)
-	revision, err := domain.ParseRevisionNumber(strings.TrimPrefix(location, "/changes/"))
+	revision, err := settings.ParseRevisionNumber(strings.TrimPrefix(location, "/changes/"))
 	expect.NoError(t, err)
-	_, err = s.worker.StoreAnswer(t.Context(), store.Answer{Used: revision})
+	_, err = s.worker.StoreAnswer(t.Context(), apply.Answer{Used: revision})
 	expect.NoError(t, err)
 	expect.Equal(t, "result", s.as(t, get(location)).body["result"], any("applied"))
 
@@ -207,13 +209,13 @@ func TestAStoredNumberCanBeCorrected(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	const old = "0x7f000001"
-	name, nameErr := domain.ParseDomainName("a.example")
-	hop, hopErr := domain.ParseNextHop(old, domain.Gateway{})
-	level, levelErr := domain.ParseSpamLevel(5)
+	name, nameErr := settings.ParseDomainName("a.example")
+	hop, hopErr := settings.ParseNextHop(old, settings.Gateway{})
+	level, levelErr := settings.ParseSpamLevel(5)
 	expect.NoError(t, errors.Join(nameErr, hopErr, levelErr))
-	_, err := s.writer.Save(t.Context(), store.SaveRequest{
-		Actor:  store.Actor{Issuer: "https://login.example", Subject: "7", Name: "A Person"},
-		Domain: domain.Domain{Name: name, NextHop: hop, SpamLevel: level},
+	_, err := s.writer.Save(t.Context(), changes.SaveRequest{
+		Actor:  actor.Actor{Issuer: "https://login.example", Subject: "7", Name: "A Person"},
+		Domain: settings.Domain{Name: name, NextHop: hop, SpamLevel: level},
 	})
 	expect.NoError(t, err)
 
@@ -233,7 +235,7 @@ func TestOnlyAdministratorsPass(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	other := newProvider(t)
-	bearer := func(changes map[string]any) string { return "Bearer " + s.provider.token(t, changes) }
+	bearer := func(claims map[string]any) string { return "Bearer " + s.provider.token(t, claims) }
 	tests := map[string]struct {
 		authorization string
 		status        int
@@ -574,16 +576,16 @@ func TestPublishedRevisions(t *testing.T) {
 		wantAnswer(t, what+", unchanged", s.published.send(t, sent), http.StatusNotModified, "")
 	}
 	// add stores a domain and gives its revision, as a number of JSON and as a type.
-	add := func(name string) (any, domain.RevisionNumber) {
+	add := func(name string) (any, settings.RevisionNumber) {
 		t.Helper()
 		stored := s.as(t, put("/domains/"+name, goodBody, "If-None-Match", "*"))
 		number := strings.TrimPrefix(stored.header.Get("Location"), "/changes/")
 		wantAnswer(t, "before the publication", s.published.send(t, get("/publishedRevisions/"+number)), http.StatusNotFound, "not-found")
 		_, err := s.worker.Publish(t.Context())
 		expect.NoError(t, err)
-		return stored.body["revision"], expect.Must(domain.ParseRevisionNumber(number))
+		return stored.body["revision"], expect.Must(settings.ParseRevisionNumber(number))
 	}
-	wantRevision := func(number domain.RevisionNumber, want map[string]any) {
+	wantRevision := func(number settings.RevisionNumber, want map[string]any) {
 		t.Helper()
 		got := s.published.send(t, get("/publishedRevisions/"+number.String()))
 		wantAnswer(t, "revision", got, http.StatusOK, "")
@@ -597,7 +599,7 @@ func TestPublishedRevisions(t *testing.T) {
 	first, firstNumber := add("a.example")
 	wantList("first revision", map[string]any{"current": first, "revisions": []any{first}, "refused": []any{}})
 	wantRevision(firstNumber, map[string]any{"formatVersion": 1.0, "revision": first, "domains": []any{published("a.example")}})
-	_, err := s.worker.StoreAnswer(t.Context(), store.Answer{Used: firstNumber})
+	_, err := s.worker.StoreAnswer(t.Context(), apply.Answer{Used: firstNumber})
 	expect.NoError(t, err)
 	wantList("applied revision", map[string]any{"current": first, "newestApplied": first, "revisions": []any{first}, "refused": []any{}})
 
@@ -605,8 +607,8 @@ func TestPublishedRevisions(t *testing.T) {
 	wantRevision(secondNumber, map[string]any{
 		"formatVersion": 1.0, "revision": second, "baseRevision": first, "domains": []any{published("a.example"), published("b.example")},
 	})
-	refused := map[domain.RevisionNumber]string{secondNumber: "cannotStoreRevision"}
-	_, err = s.worker.StoreAnswer(t.Context(), store.Answer{Used: firstNumber, Refused: refused})
+	refused := map[settings.RevisionNumber]string{secondNumber: "cannotStoreRevision"}
+	_, err = s.worker.StoreAnswer(t.Context(), apply.Answer{Used: firstNumber, Refused: refused})
 	expect.NoError(t, err)
 	wantList("refused revision", map[string]any{"current": second, "newestApplied": first, "revisions": []any{first, second}, "refused": []any{second}})
 	wantAnswer(t, "no number", s.published.send(t, get("/publishedRevisions/x")), http.StatusNotFound, "not-found")

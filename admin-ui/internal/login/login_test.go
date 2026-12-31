@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/account"
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login/database/databasetest"
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login/logintest"
-	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/session"
-	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
-	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store/storetest"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login/session"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
@@ -29,7 +29,7 @@ const address = "https://admin.example"
 type system struct {
 	provider *logintest.Provider
 	client   *login.Provider
-	database *storetest.Database
+	database *databasetest.Database
 	sessions *session.Sessions
 	login    *login.Login
 	log      *bytes.Buffer
@@ -37,7 +37,7 @@ type system struct {
 
 func newSystem(t *testing.T) *system {
 	t.Helper()
-	s := &system{provider: logintest.New(t), database: storetest.New(t), log: &bytes.Buffer{}}
+	s := &system{provider: logintest.New(t), database: databasetest.New(t), log: &bytes.Buffer{}}
 	t.Cleanup(func() { expect.KnownSenders(t, s.log.String()) })
 	s.client = expect.Must(login.NewProvider(login.Settings{
 		Issuer: s.provider.Issuer, ClientID: logintest.ClientID, ClientSecret: logintest.ClientSecret,
@@ -199,7 +199,7 @@ func TestLogin(t *testing.T) {
 	id := s.logIn(t).Value
 	opened, err := s.sessions.Open(t.Context(), id, session.Use)
 	expect.NoError(t, err)
-	expect.Equal(t, "account", opened.Account, store.Account{Issuer: s.provider.Issuer, Subject: "7", Name: "A Person"})
+	expect.Equal(t, "account", opened.Account, account.Account{Issuer: s.provider.Issuer, Subject: "7", Name: "A Person"})
 	if left := time.Until(opened.Tokens.Expires); left < 4*time.Minute || left > 5*time.Minute {
 		t.Errorf("the access token ends in %s", left)
 	}
@@ -276,7 +276,7 @@ func TestTheMethodForTheClientSecret(t *testing.T) {
 			_ = s.logIn(t)
 			expect.Equal(t, "HTTP Basic at the login", s.provider.Header("/token", "Authorization") != "", test.isBasic)
 			calls := s.provider.Calls()
-			_, err := s.client.Refresh(t.Context(), store.Account{Subject: "7"}, session.Tokens{Refresh: "refresh"})
+			_, err := s.client.Refresh(t.Context(), account.Account{Subject: "7"}, session.Tokens{Refresh: "refresh"})
 			expect.NoError(t, err)
 			expect.Equal(t, "HTTP Basic at the renewal", s.provider.Header("/token", "Authorization") != "", test.isBasic)
 			expect.Equal(t, "calls for one renewal", s.provider.Calls()-calls, 1)
@@ -439,7 +439,7 @@ func TestALogoutThatTheProviderDoesNotOffer(t *testing.T) {
 func TestRefresh(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
-	person := store.Account{Issuer: s.provider.Issuer, Subject: "7"}
+	person := account.Account{Issuer: s.provider.Issuer, Subject: "7"}
 	old := session.Tokens{Refresh: "refresh", ID: "old"}
 	got, err := s.client.Refresh(t.Context(), person, old)
 	expect.NoError(t, err)
@@ -447,13 +447,13 @@ func TestRefresh(t *testing.T) {
 		t.Errorf("got the tokens %+v", got)
 	}
 
-	refused := func(what string, account store.Account, tokens session.Tokens) {
+	refused := func(what string, person account.Account, tokens session.Tokens) {
 		t.Helper()
-		if _, err := s.client.Refresh(t.Context(), account, tokens); !errors.Is(err, session.ErrRefused) {
+		if _, err := s.client.Refresh(t.Context(), person, tokens); !errors.Is(err, session.ErrRefused) {
 			t.Errorf("%s: got the error %v, want ErrRefused", what, err)
 		}
 	}
-	refused("tokens of another person", store.Account{Issuer: s.provider.Issuer, Subject: "8"}, old)
+	refused("tokens of another person", account.Account{Issuer: s.provider.Issuer, Subject: "8"}, old)
 	refused("no refresh token", person, session.Tokens{})
 	calls := s.provider.Calls()
 	s.provider.Removed.Store(true)
@@ -472,7 +472,7 @@ func TestAWrongSecretEndsNoSession(t *testing.T) {
 	t.Parallel()
 	provider := logintest.New(t)
 	client := expect.Must(login.NewProvider(login.Settings{Issuer: provider.Issuer, ClientID: logintest.ClientID, ClientSecret: "wrong", Scopes: []string{"openid"}, Address: address}))
-	_, err := client.Refresh(t.Context(), store.Account{Subject: "7"}, session.Tokens{Refresh: "refresh"})
+	_, err := client.Refresh(t.Context(), account.Account{Subject: "7"}, session.Tokens{Refresh: "refresh"})
 	if err == nil || errors.Is(err, session.ErrRefused) {
 		t.Errorf("got the error %v", err)
 	}
@@ -482,7 +482,7 @@ func TestAWrongSecretEndsNoSession(t *testing.T) {
 func TestTheCircuitBreakerOpens(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
-	person, old := store.Account{Subject: "7"}, session.Tokens{Refresh: "refresh"}
+	person, old := account.Account{Subject: "7"}, session.Tokens{Refresh: "refresh"}
 	_, err := s.client.Refresh(t.Context(), person, old)
 	expect.NoError(t, err)
 	s.provider.Away.Store(true)
@@ -504,7 +504,7 @@ func TestAFaultOfTheLogoutNamesTheSender(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	s.provider.Away.Store(true)
-	id, err := s.sessions.Start(t.Context(), store.Account{Issuer: s.provider.Issuer, Subject: "7", Name: "A Person"},
+	id, err := s.sessions.Start(t.Context(), account.Account{Issuer: s.provider.Issuer, Subject: "7", Name: "A Person"},
 		session.Tokens{Access: "access", Received: time.Now()})
 	expect.NoError(t, err)
 	got := send(s.logoutPage, http.MethodPost, "/logout", session.NewCookie("__Host-session", id, 0))
@@ -518,7 +518,7 @@ func TestCallsOfTheProviderCarryTheTrace(t *testing.T) {
 	const id, state = "0af7651916cd43dd8448eb211c80319c", "a=1,b=2"
 	in := http.Header{"Traceparent": {"00-" + id + "-b7ad6b7169203331-01"}, "Tracestate": {state}}
 	ctx := platform.WithTrace(t.Context(), platform.TraceFromHeader(in))
-	_, err := s.client.Refresh(ctx, store.Account{Subject: "8"}, session.Tokens{Refresh: "unknown"})
+	_, err := s.client.Refresh(ctx, account.Account{Subject: "8"}, session.Tokens{Refresh: "unknown"})
 	if !errors.Is(err, session.ErrRefused) {
 		t.Errorf("Refresh = %v", err)
 	}

@@ -20,13 +20,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/account"
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/apiclient"
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login/database/databasetest"
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login/logintest"
+	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login/session"
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/pages"
-	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/session"
-	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store"
-	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store/storetest"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 	"github.com/Scrollout/scrollout-f2-shared/postgrestest"
@@ -111,7 +111,7 @@ func problem(kind string, status int) string {
 type system struct {
 	api      *settingsAPI
 	provider *logintest.Provider
-	database *storetest.Database
+	database *databasetest.Database
 	proxy    *postgrestest.Proxy
 	sessions *session.Sessions
 	handler  http.Handler
@@ -127,7 +127,7 @@ func newSystem(t *testing.T) *system {
 		api: &settingsAPI{answers: map[string]answer{
 			"GET /users/me": {http.StatusOK, `{"name":"A Person","roles":["Administrator"]}`}, "GET /changes": {http.StatusOK, `{"changes":[]}`},
 		}},
-		provider: logintest.New(t), database: storetest.New(t), log: &bytes.Buffer{},
+		provider: logintest.New(t), database: databasetest.New(t), log: &bytes.Buffer{},
 	}
 	t.Cleanup(func() { expect.KnownSenders(t, s.log.String()) })
 	server := httptest.NewServer(s.api)
@@ -158,7 +158,7 @@ func (s *system) logIn(t *testing.T, lifetime time.Duration) {
 // person logs in one more person. The provider gave the tokens some time ago.
 func (s *system) person(t *testing.T, lifetime, ago time.Duration) string {
 	t.Helper()
-	id, err := s.sessions.Start(t.Context(), store.Account{Issuer: s.provider.Issuer, Subject: "7", Name: "A Person"},
+	id, err := s.sessions.Start(t.Context(), account.Account{Issuer: s.provider.Issuer, Subject: "7", Name: "A Person"},
 		session.Tokens{Access: "access", Refresh: "refresh", Expires: time.Now().Add(lifetime), Received: time.Now().Add(-ago)})
 	expect.NoError(t, err)
 	return id
