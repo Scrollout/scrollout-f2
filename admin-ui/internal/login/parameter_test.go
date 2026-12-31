@@ -83,4 +83,16 @@ func TestWrongPartsOfThePagesAreRefused(t *testing.T) {
 		{Function: "NewPages", Parameter: "API", Call: parts(func(p *login.PageParts) { p.API = nil })},
 		{Function: "NewPages", Parameter: "Pages", Call: parts(func(p *login.PageParts) { p.Pages = nil })},
 	})
+	entry, show, fail := expect.Must(login.NewPages(good)), func(page.Visit) {}, func(page.Visit, error) {}
+	expect.RefuseAll(t, []expect.WrongCall{
+		{Function: "Open", Parameter: "purpose", Call: func() error { _ = entry.Open(session.Purpose(2), show); return nil }},
+		{Function: "Open", Parameter: "next", Call: func() error { _ = entry.Open(session.Use, nil); return nil }},
+		{Function: "OpenOr", Parameter: "purpose", Call: func() error { _ = entry.OpenOr(session.Purpose(-1), fail, show); return nil }},
+		{Function: "OpenOr", Parameter: "failed", Call: func() error { _ = entry.OpenOr(session.Use, nil, show); return nil }},
+		{Function: "OpenOr", Parameter: "next", Call: func() error { _ = entry.OpenOr(session.Use, fail, nil); return nil }},
+		{Function: "Forward", Parameter: "target", Call: func() error {
+			entry.Forward(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/login", http.NoBody), "")
+			return nil
+		}},
+	})
 }

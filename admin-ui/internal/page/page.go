@@ -101,8 +101,7 @@ func (s *Set) ShowPart(w http.ResponseWriter, r *http.Request, name, part string
 
 // render writes nothing before the template is complete, so a fault never gives half a page.
 func (s *Set) render(w http.ResponseWriter, r *http.Request, status int, set *template.Template, name string, content any) {
-	// The name of a page without a template gives nil.
-	assert.Require(assert.Present("set", set))
+	assert.Require(assert.Parameter("name", set != nil, "use the name of a page"))
 	var page bytes.Buffer
 	if err := set.ExecuteTemplate(&page, name, content); err != nil {
 		s.logger.ErrorContext(r.Context(), "make the page", slog.Any("error", err))
@@ -126,6 +125,7 @@ func makeFaultPage(templates templateSet) ([]byte, error) {
 const htmlPage = "text/html; charset=utf-8"
 
 func (s *Set) send(w http.ResponseWriter, r *http.Request, status int, contentType string, content []byte) {
+	assert.Require(assert.Parameter("status", http.StatusText(status) != "", "use a status code of net/http"))
 	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(status)
 	if _, err := w.Write(content); err != nil {
@@ -135,6 +135,8 @@ func (s *Set) send(w http.ResponseWriter, r *http.Request, status int, contentTy
 
 // SendProblem answers a script in the format of RFC 9457. The type about:blank says that the status code has the complete meaning.
 func (s *Set) SendProblem(w http.ResponseWriter, r *http.Request, status int, detail TextKey) {
+	text, err := s.texts.text(detail)
+	assert.Require(assert.Parameter("detail", err == nil, "use the key of a text"))
 	trace, _ := platform.TraceFrom(r.Context())
 	content, err := json.Marshal(struct {
 		Type     string `json:"type"`
@@ -142,7 +144,7 @@ func (s *Set) SendProblem(w http.ResponseWriter, r *http.Request, status int, de
 		Status   int    `json:"status"`
 		Detail   string `json:"detail"`
 		Instance string `json:"instance"`
-	}{"about:blank", http.StatusText(status), status, s.texts[detail], "urn:trace:" + trace.TraceID()})
+	}{"about:blank", http.StatusText(status), status, text, "urn:trace:" + trace.TraceID()})
 	assert.Require(err)
 	s.send(w, r, status, "application/problem+json", content)
 }
@@ -155,5 +157,6 @@ func (s *Set) Fault(w http.ResponseWriter, r *http.Request) {
 
 // Redirect sends the browser to another page.
 func Redirect(w http.ResponseWriter, r *http.Request, target string) {
+	assert.Require(assert.Text("target", target))
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }

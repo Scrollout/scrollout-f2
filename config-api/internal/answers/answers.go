@@ -87,11 +87,12 @@ type ValueError struct {
 }
 
 // WriteProblem answers with an error. The detail is for the caller, so it never names an internal cause.
-func (a *Answers) WriteProblem(w http.ResponseWriter, r *http.Request, k Kind, detail string, faults ...ValueError) {
+func (a *Answers) WriteProblem(w http.ResponseWriter, r *http.Request, kind Kind, detail string, faults ...ValueError) {
+	status, title := answerOf(kind)
+	assert.Require(assert.Parameter("kind", status != 0, "use a kind of this package"))
 	trace, _ := platform.TraceFrom(r.Context())
-	status, title := answerOf(k)
 	content, err := json.Marshal(problem{
-		Type:     "https://github.com/Scrollout/scrollout-f2-gateway/blob/main/docs/problems.md#" + string(k),
+		Type:     "https://github.com/Scrollout/scrollout-f2-gateway/blob/main/docs/problems.md#" + string(kind),
 		Title:    title,
 		Status:   status,
 		Detail:   detail,
@@ -128,6 +129,7 @@ func (a *Answers) WriteOK(w http.ResponseWriter, r *http.Request, body any) {
 
 // WriteJSON answers with the body and this status.
 func (a *Answers) WriteJSON(w http.ResponseWriter, r *http.Request, status int, body any) {
+	assert.Require(assert.Parameter("status", http.StatusText(status) != "", "use a status code of net/http"))
 	content, err := json.Marshal(body)
 	if err != nil {
 		a.logger.ErrorContext(r.Context(), "encode the answer", slog.Any("error", err))

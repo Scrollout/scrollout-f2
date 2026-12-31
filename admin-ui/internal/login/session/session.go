@@ -92,8 +92,10 @@ const (
 	Watch
 )
 
+// Check refuses each other number.
+//
 //assertions:check
-func (p Purpose) check() error {
+func (p Purpose) Check() error {
 	return assert.Parameter("purpose", p == Use || p == Watch, "use Use or Watch")
 }
 
@@ -160,7 +162,7 @@ func (s *Sessions) Start(ctx context.Context, person account.Account, tokens Tok
 // Open gives the session with a valid access token, or ErrEnded, or ErrProviderIsAway. With an error, it gives only the account, if known.
 // Only one request at a time renews the tokens. Until then, the others use the old access token, or wait if it is not valid any more.
 func (s *Sessions) Open(ctx context.Context, id string, purpose Purpose) (Session, error) {
-	if err := purpose.check(); err != nil {
+	if err := purpose.Check(); err != nil {
 		return Session{}, err
 	}
 	if id == "" {

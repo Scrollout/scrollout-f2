@@ -48,6 +48,7 @@ func (a *API) getCurrentUser(w http.ResponseWriter, r *http.Request) {
 
 // Authenticate lets only administrators through, before any other check. So nobody else learns which paths exist.
 func (a *API) Authenticate(next http.Handler) http.Handler {
+	assert.Require(assert.Present("next", next))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		who, err := a.tokens.check(r.Context(), r.Header.Get("Authorization"))
 		switch {

@@ -58,6 +58,7 @@ func (p *Pages) ShowLogin(w http.ResponseWriter, r *http.Request) {
 
 // Forward shows a link to the identity provider. The browser goes on at once, so a person sees this page only if that fails.
 func (p *Pages) Forward(w http.ResponseWriter, r *http.Request, target string) {
+	assert.Require(assert.Text("target", target))
 	p.pages.Show(w, r, http.StatusOK, "forward", page.View{
 		Title: page.TextKey("forward.title"), Account: p.AccountOf(r).Name, Body: struct{ Address string }{target},
 	})

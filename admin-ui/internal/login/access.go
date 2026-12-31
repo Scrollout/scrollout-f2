@@ -10,6 +10,7 @@ import (
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/events"
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/login/session"
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/page"
+	"github.com/Scrollout/scrollout-f2-shared/assert"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
 )
 
@@ -21,6 +22,7 @@ func (p *Pages) Open(purpose session.Purpose, next func(page.Visit)) http.Handle
 // OpenOr lets only administrators through. It asks the settings API for the role at each request (FR-005, FR-006).
 // If the API gives no role, the function failed answers.
 func (p *Pages) OpenOr(purpose session.Purpose, failed func(page.Visit, error), next func(page.Visit)) http.HandlerFunc {
+	assert.Require(errors.Join(purpose.Check(), assert.Present("failed", failed), assert.Present("next", next)))
 	return func(w http.ResponseWriter, r *http.Request) {
 		v := page.Visit{W: w, R: r, IsScript: purpose == session.Watch}
 		id := session.IDOf(r)

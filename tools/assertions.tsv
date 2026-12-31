@@ -1,5 +1,5 @@
 # The lowest permitted average of assertions for each function. It only rises, and the goal is 2.
 config-api	0.33
 smtp-access	0.31
-admin-ui	0.30
+admin-ui	0.37
 log-filter	0.66
