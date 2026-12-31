@@ -4,6 +4,7 @@ go 1.27.5
 
 tool (
 	github.com/Scrollout/scrollout-f2-shared/checks/assertions
+	github.com/Scrollout/scrollout-f2-shared/checks/crapscore
 	github.com/Scrollout/scrollout-f2-shared/checks/ignoredvalues
 	github.com/Scrollout/scrollout-f2-shared/checks/mutationsummary
 	github.com/Scrollout/scrollout-f2-shared/checks/privatelinks
@@ -14,8 +15,9 @@ tool (
 
 require (
 	github.com/MakeNowJust/heredoc v1.0.0 // indirect
-	github.com/Scrollout/scrollout-f2-shared/checks v0.1.5 // indirect
+	github.com/Scrollout/scrollout-f2-shared/checks v0.1.6 // indirect
 	github.com/aymanbagabas/go-udiff v0.4.2 // indirect
+	github.com/benhoyt/goawk v1.34.0 // indirect
 	github.com/bluekeyes/go-gitdiff v0.9.0 // indirect
 	github.com/fatih/color v1.19.0 // indirect
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
@@ -25,6 +27,7 @@ require (
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/mattn/go-colorable v0.1.14 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
+	github.com/mattn/go-pointer v0.0.1 // indirect
 	github.com/mitchellh/go-homedir v1.1.0 // indirect
 	github.com/pelletier/go-toml/v2 v2.2.4 // indirect
 	github.com/sagikazarmark/locafero v0.12.0 // indirect
@@ -35,6 +38,11 @@ require (
 	github.com/spf13/viper v1.21.0 // indirect
 	github.com/sqlc-dev/oliphant v0.2.1 // indirect
 	github.com/subosito/gotenv v1.6.0 // indirect
+	github.com/tree-sitter-grammars/tree-sitter-lua v0.5.0 // indirect
+	github.com/tree-sitter/go-tree-sitter v0.25.0 // indirect
+	github.com/tree-sitter/tree-sitter-javascript v0.25.0 // indirect
+	github.com/tree-sitter/tree-sitter-python v0.25.0 // indirect
+	github.com/tree-sitter/tree-sitter-typescript v0.23.2 // indirect
 	go.yaml.in/yaml/v3 v3.0.4 // indirect
 	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
@@ -44,4 +52,5 @@ require (
 	golang.org/x/tools v0.54.0 // indirect
 	golang.org/x/vuln v1.11.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
+	mvdan.cc/sh/v3 v3.15.0 // indirect
 )

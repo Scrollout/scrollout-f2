@@ -1,0 +1,12 @@
+{
+  "extends": "../../tests/acceptance/tsconfig.json",
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleDetection": "force",
+    "moduleResolution": "bundler",
+    "checkJs": true,
+    "typeRoots": ["../../tests/acceptance/node_modules/@types"],
+    "paths": { "@playwright/test": ["../../tests/acceptance/node_modules/@playwright/test/index.d.ts"] }
+  },
+  "include": ["*.ts", "*.js"]
+}

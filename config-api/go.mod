@@ -3,7 +3,7 @@ module github.com/Scrollout/scrollout-f2-gateway/config-api
 go 1.27.5
 
 require (
-	github.com/Scrollout/scrollout-f2-shared v0.1.5
+	github.com/Scrollout/scrollout-f2-shared v0.1.6
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/getkin/kin-openapi v0.154.0
 	github.com/go-jose/go-jose/v4 v4.1.8

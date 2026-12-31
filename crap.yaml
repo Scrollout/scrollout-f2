@@ -1,0 +1,60 @@
+# Settings of the check of the CRAP score: "make check-crap".
+# The first pattern that matches a file gives its kind. A file without a kind is a fault, and so is a pattern without a file.
+files:
+  - { pattern: "tools/ignored-values/testdata/**", kind: none, reason: "Input of a test. No program runs it" }
+  - { pattern: "**/*.go", kind: go }
+  - { pattern: "**/*.ts", kind: typescript }
+  - { pattern: "**/*.js", kind: javascript }
+  - { pattern: "**/*.lua", kind: lua }
+  - { pattern: "**/*.sh", kind: shell }
+  - { pattern: "**/*.sql", kind: sql }
+  - { pattern: "Makefile", kind: make }
+  - { pattern: "**/*Dockerfile", kind: docker }
+  # tools/shell-in-yaml.sh finds the scripts in all of them. The ones of the Helm chart come from the rendered chart.
+  - { pattern: "**/*.yaml", kind: yaml }
+  - { pattern: "**/*.yml", kind: yaml }
+  - { pattern: "**/package.json", kind: none, reason: "List of packages, with one command for each name" }
+  - { pattern: "**/*.json", kind: none, reason: "Settings, texts, examples of a contract, and versions of packages" }
+  - { pattern: "**/*.html", kind: none, reason: "Templates of the pages. The Content Security Policy forbids a script in them" }
+  - { pattern: "**/*.ftl", kind: none, reason: "Changed copies of templates of Keycloak. The scripts in them are code of Keycloak" }
+  - { pattern: "**/*.tpl", kind: none, reason: "Template of Helm" }
+  - { pattern: "**/*.tmpl", kind: none, reason: "Template for the output of a tool" }
+  - { pattern: "**/*.css", kind: none, reason: "Style sheets" }
+  - { pattern: "**/*.properties", kind: none, reason: "Settings of the theme of Keycloak" }
+  - { pattern: "contracts/*.tsp", kind: none, reason: "Descriptions of the interfaces" }
+  - { pattern: "content-filter/**/*.conf", kind: none, reason: "Settings of Rspamd" }
+  - { pattern: "content-filter/**/*.inc", kind: none, reason: "Settings of Rspamd" }
+  - { pattern: "content-filter/**/*.map", kind: none, reason: "List of patterns for Rspamd" }
+  - { pattern: "deploy/chart/files/postgresql/pg_hba.conf", kind: none, reason: "Settings of PostgreSQL" }
+  - { pattern: "mta-in/*.cf", kind: none, reason: "Settings of Postfix" }
+  - { pattern: "mta-in/commands", kind: none, reason: "Table of Postfix with patterns and texts" }
+  - { pattern: "mta-in/delivery-status", kind: none, reason: "Table of Postfix with patterns and texts" }
+  - { pattern: "mta-in/reply-codes", kind: none, reason: "Table of Postfix with patterns and texts" }
+  - { pattern: "tests/acceptance/messages/*.eml", kind: none, reason: "Messages of the tests" }
+  - { pattern: "**/go.mod", kind: none, reason: "List of versions" }
+  - { pattern: "**/go.sum", kind: none, reason: "List of checksums" }
+  - { pattern: "**/*.tsv", kind: none, reason: "Lists" }
+  - { pattern: "**/*.txt", kind: none, reason: "Lists, and a license" }
+  - { pattern: "**/.*ignore", kind: none, reason: "Lists of names" }
+  - { pattern: ".sqlfluff", kind: none, reason: "Settings of a checker" }
+  - { pattern: "*.md", kind: none, reason: "Text" }
+  - { pattern: "docs/*.md", kind: none, reason: "Text" }
+  - { pattern: "LICENSE", kind: none, reason: "Text" }
+
+groups:
+  - { name: go-config-api, counts: true }
+  - { name: go-smtp-access, counts: true }
+  - { name: go-admin-ui, counts: true }
+  - { name: go-log-filter, counts: true }
+  - { name: node-scripts, counts: true }
+  - { name: node-ignored-values, counts: true }
+  - { name: lua-faulty, counts: true }
+  - { name: lua-random, counts: true }
+  - { name: recorders, counts: false, reason: "They test the recorders, and a recorder cannot record itself" }
+  - { name: acceptance, counts: false, reason: "They need the complete system" }
+  - { name: filter-check, counts: false, reason: "It needs built images and public collections of mail" }
+  - { name: fuzz-search, counts: false, reason: "Its input is different in each run" }
+  - { name: mutation-check, counts: false, reason: "It runs the same tests again, with changed conditions" }
+
+# A module above the limit without a deviation is a fault.
+deviations: []

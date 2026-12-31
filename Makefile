@@ -12,6 +12,9 @@ LUACHECK_IMAGE := ghcr.io/lunarmodules/luacheck:v1.2.0@sha256:46601a794d24e86dda
 SQLFLUFF_IMAGE := sqlfluff/sqlfluff:4.6.1@sha256:dba138a63e21e1aaf8e9bf6e33d5e35d500c19272e81f5959c16bbf824e5a8dd
 HELM_IMAGE := alpine/helm:4.3.3@sha256:7a67b35df96f2ebc295072d4748a82853224c8ea70eed5aaddc107482d0589ba
 
+# The content filter runs in this image, and its Dockerfile has the version.
+RSPAMD_IMAGE := $(shell sed -n 's/^FROM \(rspamd\/rspamd:.*\)$$/\1/p' content-filter/Dockerfile)
+
 export GRYPE_IMAGE := anchore/grype:v0.124.0@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77
 export INSTALLER_IMAGE := alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
 
@@ -21,14 +24,16 @@ GO_RUN := docker run --rm $(USER_ARGS) -v $(CURDIR):/src -v $(CURDIR)/.cache/go:
 	-e HOME=/cache -e GOPATH=/cache/gopath -e GOCACHE=/cache/build -e GOFLAGS=-modcacherw
 NODE_RUN := docker run --rm $(USER_ARGS) -v $(CURDIR):/src -v $(CURDIR)/.cache/npm:/cache -w /src \
 	-e HOME=/tmp -e npm_config_cache=/cache -e npm_config_update_notifier=false
+# Copies each script in a YAML file into a new folder.
+COPY_SCRIPTS := docker run --rm $(USER_ARGS) -e HOME=/tmp -v $(CURDIR):/src -w /src --entrypoint bash $(INSTALLER_IMAGE) tools/shell-in-yaml.sh
 COMPOSE := docker compose --file deploy/local/compose.yaml
 FIND := find . \( -name node_modules -o -name .cache \) -prune -o
 
 .PHONY: help start stop remove acceptance filter-check mutation-check image-check send test check contracts \
-	check-all check-sql check-sql-text check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts check-tools $(GO_MODULES:%=check-go-%) $(GO_MODULES:%=mutation-check-%)
+	check-all check-crap check-sql check-sql-text check-private-links check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts check-tools $(GO_MODULES:%=check-go-%) $(GO_MODULES:%=mutation-check-%)
 
 help:
-	@echo "Targets: start [LAN_ADDRESS=<address>], stop, remove, check, test, acceptance [PART='<name> ...'], filter-check [STEP=<n>], mutation-check [BASE=<commit>], image-check, send TO=<address> MESSAGE=<name>, contracts"
+	@echo "Targets: start [LAN_ADDRESS=<address>], stop, remove, check, test, acceptance [PART='<name> ...'], check-crap, filter-check [STEP=<n>], mutation-check [BASE=<commit>], image-check, send TO=<address> MESSAGE=<name>, contracts"
 	@echo "With TEST='<regular expression>', the targets test, acceptance and filter-check run only the tests or messages with a matching name."
 
 # ---------- The local system ----------
@@ -77,13 +82,13 @@ check: | .cache/go .cache/npm
 	@$(MAKE) --no-print-directory --jobs=4 --keep-going --output-sync=target check-all
 	@echo "All checks passed."
 
-check-all: check-sql check-sql-text check-private-links check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts $(GO_MODULES:%=check-go-%)
+check-all: check-crap check-sql check-sql-text check-private-links check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts $(GO_MODULES:%=check-go-%)
 
 .cache/go .cache/npm:
 	@mkdir -p $@
 
 # The checkers come from the shared codebase, and other tools from their projects. tools/go.mod has all versions.
-check-tools:
+check-tools: | .cache/go
 	@echo "== tools: go.mod and build"
 	@$(GO_RUN) -w /src/tools $(GO_IMAGE) sh -c 'go mod tidy -diff && mkdir -p /cache/bin && go build -o /cache/bin/ tool'
 
@@ -109,6 +114,17 @@ check-private-links: check-tools
 $(GO_MODULES:%=check-go-%): check-go-%: check-tools
 	@tools/check-go.sh $*
 
+# Calculates the CRAP score of each module. The table with all modules is .cache/crap/report.tsv.
+# The list has all tracked and new files, without the deleted ones. A container cannot make it: in a submodule, it has no Git data.
+check-crap: check-tools | .cache/npm
+	@echo "== crap: list of the files, and scripts in the YAML files"
+	@rm -rf .cache/crap
+	@mkdir -p .cache/crap
+	@$(COPY_SCRIPTS) .cache/crap/scripts
+	@export LC_ALL=C; comm -23 <(git -c core.quotePath=false ls-files --cached --others --exclude-standard | sort -u) \
+		<(git -c core.quotePath=false ls-files --deleted | sort -u) >.cache/crap/files.txt
+	@NODE_IMAGE=$(NODE_IMAGE) RSPAMD_IMAGE=$(RSPAMD_IMAGE) tools/check-crap.sh
+
 check-node:
 	@$(NODE_RUN) $(NODE_IMAGE) bash tools/check-node.sh
 
@@ -118,7 +134,7 @@ check-shell:
 	@$(FIND) -name '*.sh' -print0 | xargs -0 docker run --rm -v $(CURDIR):/mnt:ro $(SHELLCHECK_IMAGE) --enable=all
 	@echo "== shell: ShellCheck of the scripts in the YAML files"
 	@mkdir -p .cache
-	@docker run --rm $(USER_ARGS) -e HOME=/tmp -v $(CURDIR):/src -w /src --entrypoint bash $(INSTALLER_IMAGE) tools/shell-in-yaml.sh .cache/shell-in-yaml
+	@$(COPY_SCRIPTS) .cache/shell-in-yaml
 	@cd .cache/shell-in-yaml && find . -name '*.sh' -print0 | xargs -0 docker run --rm -v $(CURDIR)/.cache/shell-in-yaml:/mnt:ro $(SHELLCHECK_IMAGE) --enable=all
 
 check-docker:
@@ -130,10 +146,12 @@ check-lua:
 	@echo "== lua: Luacheck"
 	@$(FIND) -name '*.lua' -print0 | xargs -0 docker run --rm -v $(CURDIR):/src:ro -w /src $(LUACHECK_IMAGE) --std luajit --globals rspamd_config --max-cyclomatic-complexity 10 --
 	@docker run --rm $(USER_ARGS) -e HOME=/tmp -v $(CURDIR):/src -w /src $(GO_IMAGE) tools/check-lua-types.sh
+	@echo "== lua: the recorder of the CRAP score"
+	@docker run --rm --network none -v $(CURDIR)/tools/crap:/src:ro --entrypoint rspamadm $(RSPAMD_IMAGE) lua /src/recorder_test.lua
 	@for test in faulty random; do \
 		echo "== lua: the own rules of Rspamd with $$test input"; \
 		docker run --rm --network none -v $(CURDIR)/content-filter:/src:ro -e F2_RULES=/src/local.d -e F2_SEED -e F2_COUNT --entrypoint rspamadm \
-			$$(sed -n 's/^FROM \(rspamd\/rspamd:.*\)$$/\1/p' content-filter/Dockerfile) lua /src/tests/$$test.lua; \
+			$(RSPAMD_IMAGE) lua /src/tests/$$test.lua; \
 	done
 
 check-helm:

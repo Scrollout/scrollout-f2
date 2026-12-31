@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs in the Playwright container, in /src: packages, contracts, style sheets, TypeScript, JavaScript, and the ignored values of Lua.
+# Runs in the Playwright container, in /src: packages, contracts, style sheets, TypeScript, JavaScript, the recorder of the CRAP score,
+# and the ignored values of Lua.
 set -euo pipefail
 
 step() { echo "== node: $*"; }
@@ -45,8 +46,12 @@ PATH="${PWD}/tests/acceptance/node_modules/.bin:${PATH}" oxlint .
 step "ignored values: tsc and tests of the check"
 (cd tools/ignored-values && npm run --silent types && node --test --test-reporter=dot && npx ast-grep test --skip-snapshot-tests)
 
+# The recorder uses the packages of the acceptance tests.
+step "recorder of the CRAP score: tsc"
+tests/acceptance/node_modules/.bin/tsc --noEmit --project tools/crap
+
 step "ignored values: TypeScript and JavaScript"
-node tools/ignored-values/check.ts tests/acceptance admin-ui tools/ignored-values
+node tools/ignored-values/check.ts tests/acceptance admin-ui tools/ignored-values tools/crap
 
 step "ignored values: Lua"
 lua_files=$(find . \( -name node_modules -o -name .cache \) -prune -o -name '*.lua' -print)
@@ -59,3 +64,6 @@ tools/ignored-values/node_modules/.bin/ast-grep scan --config tools/ignored-valu
 
 step "scripts of the admin UI: tests"
 (cd tests/acceptance && node --test --test-reporter=dot "scripts/*.test.ts")
+
+step "recorder of the CRAP score: tests in Node.js and in Chromium"
+(cd tools/crap && node --test --test-reporter=dot)

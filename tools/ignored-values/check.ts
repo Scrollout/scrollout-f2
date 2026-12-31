@@ -100,21 +100,29 @@ function filesOf(program: Program): SourceFile[] {
 }
 
 function checkProject(api: API, folder: string): string[] {
-  using snapshot = api.createSnapshot({ openProjects: [resolve(folder, "tsconfig.json")] });
-  const [project] = snapshot.getProjects();
-  const files = project === undefined ? [] : filesOf(project.program);
-  if (project === undefined || files.length === 0) {
-    return [`${folder}: no file to check`];
+  const snapshot = api.createSnapshot({ openProjects: [resolve(folder, "tsconfig.json")] });
+  try {
+    const [project] = snapshot.getProjects();
+    const files = project === undefined ? [] : filesOf(project.program);
+    if (project === undefined || files.length === 0) {
+      return [`${folder}: no file to check`];
+    }
+    return files.flatMap((file) => reportsOf(project.checker, file));
+  } finally {
+    snapshot[Symbol.dispose]();
   }
-  return files.flatMap((file) => reportsOf(project.checker, file));
 }
 
 function main(folders: readonly string[]): string[] {
   if (folders.length === 0) {
     return ["no project to check"];
   }
-  using api = new API();
-  return folders.flatMap((folder) => checkProject(api, folder));
+  const api = new API();
+  try {
+    return folders.flatMap((folder) => checkProject(api, folder));
+  } finally {
+    api[Symbol.dispose]();
+  }
 }
 
 const reports = main(process.argv.slice(2));

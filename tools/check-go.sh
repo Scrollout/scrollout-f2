@@ -2,6 +2,7 @@
 # Checks one Go module, or runs only the tests of some packages: tools/check-go.sh <module> [<package>...]
 # With MUTATIONS=all, or MUTATIONS=<commit> for the lines that are new since then, it runs the mutation check.
 # A module with a database gets its own PostgreSQL for the time of the check.
+# With CRAP_PATHS=<absolute folder>, the tests of a changed copy write their rows into this folder, see tools/check-crap.sh.
 set -euo pipefail
 
 module=$1
@@ -21,6 +22,8 @@ if [[ -d "${root}/${module}/db/migrations" ]]; then
   "${compose[@]}" up --detach --wait --wait-timeout 60 --quiet-pull
   args+=(--network "${name}_default" -e "F2_TEST_POSTGRES=postgres://postgres@postgresql:5432/postgres?sslmode=disable")
 fi
+
+if [[ -n ${CRAP_PATHS:-} ]]; then args+=(-v "${CRAP_PATHS}:/crap" -e CRAP_PATHS=/crap); fi
 
 script=check-go-module.sh
 if [[ -n ${MUTATIONS:-} ]]; then
