@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"crypto/sha256"
+	_ "embed"
 	"errors"
 	"slices"
 	"testing"
@@ -11,6 +12,9 @@ import (
 	"github.com/Scrollout/scrollout-f2-gateway/admin-ui/internal/store/storetest"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
+
+//go:embed testdata/one_login_attempt.sql
+var oneLoginAttempt string
 
 func hash(text string) store.Hash { return sha256.Sum256([]byte(text)) }
 
@@ -23,6 +27,13 @@ func addSession(t *testing.T, s *store.Store, id, subject string) []store.Accoun
 	ended, err := s.AddSession(t.Context(), store.Session{ID: hash(id), Account: account(subject), Tokens: []byte("sealed " + subject)})
 	expect.NoError(t, err)
 	return ended
+}
+
+func isError(t *testing.T, what string, got, want error) {
+	t.Helper()
+	if !errors.Is(got, want) {
+		t.Errorf("%s: got the error %v, want %v", what, got, want)
+	}
 }
 
 // read gives the session and changes nothing.
@@ -42,12 +53,12 @@ func TestALoginAttemptWorksOnce(t *testing.T) {
 	want := store.LoginAttempt{Nonce: "nonce", CodeVerifier: "verifier"}
 	expect.NoError(t, s.AddLoginAttempt(t.Context(), hash("state"), want))
 	_, err := s.TakeLoginAttempt(t.Context(), hash("other state"))
-	expect.Equal(t, "attempt with another state", err, store.ErrNotFound)
+	isError(t, "attempt with another state", err, store.ErrNotFound)
 	got, err := s.TakeLoginAttempt(t.Context(), hash("state"))
 	expect.NoError(t, err)
 	expect.Equal(t, "attempt", got, want)
 	_, err = s.TakeLoginAttempt(t.Context(), hash("state"))
-	expect.Equal(t, "second use", err, store.ErrNotFound)
+	isError(t, "second use", err, store.ErrNotFound)
 }
 
 // WCAG 2.2.1 accepts a time limit of more than 20 hours.
@@ -62,7 +73,7 @@ func TestALoginAttemptEndsAfter24Hours(t *testing.T) {
 	expect.NoError(t, s.AddLoginAttempt(t.Context(), hash("too late"), store.LoginAttempt{Nonce: "nonce", CodeVerifier: "verifier"}))
 	database.Age(t, 24*time.Hour+time.Second, 0)
 	_, err = s.TakeLoginAttempt(t.Context(), hash("too late"))
-	expect.Equal(t, "late attempt", err, store.ErrNotFound)
+	isError(t, "late attempt", err, store.ErrNotFound)
 }
 
 func TestSessionLimits(t *testing.T) {
@@ -109,17 +120,26 @@ func TestChangesOfASession(t *testing.T) {
 	change := func(id string, wanted store.Change, fault error) error {
 		return s.UseSession(t.Context(), hash(id), func(store.Session) (store.Change, error) { return wanted, fault })
 	}
+	hasNewTokens := func(what string) {
+		t.Helper()
+		got, err = read(t, s, "a")
+		expect.NoError(t, err)
+		expect.Equal(t, what+", tokens", string(got.Tokens), "new")
+		if got.LeftWithoutActivity > 55*time.Minute {
+			t.Errorf("%s: the session has %s without activity, want 55 minutes at most", what, got.LeftWithoutActivity)
+		}
+	}
+	// New tokens are no use, so they do not extend the session.
+	database.Age(t, 5*time.Minute, 5*time.Minute)
 	expect.NoError(t, change("a", store.Change{Tokens: []byte("new")}, nil))
-	got, err = read(t, s, "a")
-	expect.NoError(t, err)
-	expect.Equal(t, "tokens", string(got.Tokens), "new")
+	hasNewTokens("new tokens")
 
 	// A fault of the caller changes nothing.
 	fault := errors.New("fault")
-	expect.Equal(t, "fault", errors.Is(change("a", store.Change{Tokens: []byte("wrong"), Remove: true}, fault), fault), true)
-	got, err = read(t, s, "a")
-	expect.NoError(t, err)
-	expect.Equal(t, "tokens after a fault", string(got.Tokens), "new")
+	for name, wanted := range map[string]store.Change{"new values": {Tokens: []byte("wrong"), Used: true}, "removal": {Remove: true}} {
+		isError(t, name, change("a", wanted, fault), fault)
+		hasNewTokens(name + " with a fault")
+	}
 
 	// Only a use extends the session.
 	database.Age(t, 50*time.Minute, 50*time.Minute)
@@ -134,17 +154,17 @@ func TestChangesOfASession(t *testing.T) {
 
 	expect.NoError(t, change("a", store.Change{Remove: true}, nil))
 	_, err = read(t, s, "a")
-	expect.Equal(t, "removed session", err, store.ErrNotFound)
+	isError(t, "removed session", err, store.ErrNotFound)
 }
 
-// renewing starts a renewal, and returns while it waits for its provider. The function ends it with a change.
-func renewing(t *testing.T, s *store.Store, id string) func(store.Change) error {
+// renewing starts a renewal, and returns while it waits for its provider. The function ends it with a change or a fault.
+func renewing(t *testing.T, s *store.Store, id string) func(store.Change, error) error {
 	t.Helper()
-	started, change, done := make(chan struct{}), make(chan store.Change), make(chan error, 1)
+	started, answer, done := make(chan struct{}), make(chan func() (store.Change, error)), make(chan error, 1)
 	go func() {
 		done <- s.RenewSession(t.Context(), hash(id), func(store.Session) (store.Change, error) {
 			close(started)
-			return <-change, nil
+			return (<-answer)()
 		})
 	}()
 	select {
@@ -152,7 +172,10 @@ func renewing(t *testing.T, s *store.Store, id string) func(store.Change) error 
 	case err := <-done:
 		t.Fatalf("the renewal of %s did not start: %v", id, err)
 	}
-	return func(wanted store.Change) error { change <- wanted; return <-done }
+	return func(change store.Change, fault error) error {
+		answer <- func() (store.Change, error) { return change, fault }
+		return <-done
+	}
 }
 
 func noRenewal(store.Session) (store.Change, error) {
@@ -167,11 +190,11 @@ func TestOneRenewalAtATime(t *testing.T) {
 	end := renewing(t, s, "a")
 	// Also another program with the same database does not start one.
 	for _, each := range []*store.Store{s, other} {
-		expect.Equal(t, "second renewal", each.RenewSession(t.Context(), hash("a"), noRenewal), store.ErrBusy)
+		isError(t, "second renewal", each.RenewSession(t.Context(), hash("a"), noRenewal), store.ErrBusy)
 	}
 	// The row is not locked.
 	expect.NoError(t, other.UseSession(t.Context(), hash("a"), func(store.Session) (store.Change, error) { return store.Change{Used: true}, nil }))
-	expect.NoError(t, end(store.Change{Tokens: []byte("new")}))
+	expect.NoError(t, end(store.Change{Tokens: []byte("new")}, nil))
 	expect.NoError(t, other.RenewSession(t.Context(), hash("a"), func(found store.Session) (store.Change, error) {
 		expect.Equal(t, "tokens for the next renewal", string(found.Tokens), "new")
 		return store.Change{}, nil
@@ -182,19 +205,19 @@ func TestOneRenewalAtATime(t *testing.T) {
 func TestAtMostFiveRenewals(t *testing.T) {
 	t.Parallel()
 	s := storetest.New(t).Open(t)
-	var ends []func(store.Change) error
+	var ends []func(store.Change, error) error
 	for _, id := range []string{"a", "b", "c", "d", "e"} {
 		_ = addSession(t, s, id, "1")
 		ends = append(ends, renewing(t, s, id))
 	}
 	_ = addSession(t, s, "f", "1")
-	expect.Equal(t, "sixth renewal", s.RenewSession(t.Context(), hash("f"), noRenewal), store.ErrBusy)
+	isError(t, "sixth renewal", s.RenewSession(t.Context(), hash("f"), noRenewal), store.ErrBusy)
 	_, err := read(t, s, "f")
 	expect.NoError(t, err)
 	for _, end := range ends {
-		expect.NoError(t, end(store.Change{}))
+		expect.NoError(t, end(store.Change{}, nil))
 	}
-	expect.NoError(t, renewing(t, s, "f")(store.Change{}))
+	expect.NoError(t, renewing(t, s, "f")(store.Change{}, nil))
 }
 
 func TestARemovedSessionGetsNoNewTokens(t *testing.T) {
@@ -207,9 +230,9 @@ func TestARemovedSessionGetsNoNewTokens(t *testing.T) {
 		end := renewing(t, s, "a")
 		_, err := s.RemoveSession(t.Context(), hash("a"))
 		expect.NoError(t, err)
-		expect.Equal(t, name, end(change), store.ErrNotFound)
+		isError(t, name, end(change, nil), store.ErrNotFound)
 		_, err = read(t, s, "a")
-		expect.Equal(t, name+", after that", err, store.ErrNotFound)
+		isError(t, name+", after that", err, store.ErrNotFound)
 	}
 }
 
@@ -223,7 +246,7 @@ func TestRemoveSession(t *testing.T) {
 	expect.Equal(t, "account", got.Account, account("1"))
 	expect.Equal(t, "tokens", string(got.Tokens), "sealed 1")
 	_, err = s.RemoveSession(t.Context(), hash("a"))
-	expect.Equal(t, "second logout", err, store.ErrNotFound)
+	isError(t, "second logout", err, store.ErrNotFound)
 	_, err = read(t, s, "b")
 	expect.NoError(t, err)
 }
@@ -239,8 +262,18 @@ func TestALoginDeletesExpiredRows(t *testing.T) {
 	slices.SortFunc(ended, func(a, b store.Account) int { return int(a.Subject[0]) - int(b.Subject[0]) })
 	expect.Equal(t, "ended sessions", ended, []store.Account{account("1"), account("2")})
 	_, err := read(t, s, "a")
-	expect.Equal(t, "expired session", err, store.ErrNotFound)
+	isError(t, "expired session", err, store.ErrNotFound)
 	_, err = read(t, s, "c")
+	expect.NoError(t, err)
+
+	attempt := store.LoginAttempt{Nonce: "nonce", CodeVerifier: "verifier"}
+	expect.NoError(t, s.AddLoginAttempt(t.Context(), hash("a"), attempt))
+	expect.NoError(t, s.AddLoginAttempt(t.Context(), hash("b"), attempt))
+	database.Age(t, 24*time.Hour+time.Second, 0)
+	expect.NoError(t, s.AddLoginAttempt(t.Context(), hash("c"), attempt))
+	// The store never shows an expired attempt, so the owner of the tables counts the rows.
+	expect.NoError(t, database.Run(t.Context(), storetest.Migration, oneLoginAttempt))
+	_, err = s.TakeLoginAttempt(t.Context(), hash("c"))
 	expect.NoError(t, err)
 }
 

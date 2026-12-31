@@ -40,6 +40,36 @@ func colours(css string) map[string]string {
 	return found
 }
 
+// usedPairs finds each colour of a text, an edge or the focus ring in app.css.
+func usedPairs(t *testing.T, css string) map[pair]bool {
+	t.Helper()
+	found := map[pair]bool{}
+	rule := regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`)
+	use := regexp.MustCompile(`(?m)^\s*(color|outline|border[a-z-]*):[^;]*var\((--color-[a-z-]+)\)`)
+	hasFocusRing := false
+	for _, block := range rule.FindAllStringSubmatch(css, -1) {
+		for _, used := range use.FindAllStringSubmatch(block[2], -1) {
+			property, colour := used[1], used[2]
+			backs, least := []string{"--color-background", "--color-surface"}, 3.0
+			if property == "color" {
+				least = 4.5
+				// Only the main button has its own background.
+				if strings.Contains(block[2], "background: var(--color-accent)") {
+					backs = []string{"--color-accent"}
+				}
+			}
+			for _, back := range backs {
+				found[pair{colour, back, least}] = true
+			}
+			hasFocusRing = hasFocusRing || property == "outline" && strings.TrimSpace(block[1]) == ":focus-visible"
+		}
+	}
+	if !hasFocusRing {
+		t.Error("app.css has no focus ring with a colour of tokens.css")
+	}
+	return found
+}
+
 // WCAG 1.4.3 asks for 4.5:1 for text, and 1.4.11 for 3:1 for the edge of a control and the focus ring.
 func TestContrastOfAllColours(t *testing.T) {
 	t.Parallel()
@@ -51,19 +81,17 @@ func TestContrastOfAllColours(t *testing.T) {
 	if !found {
 		t.Fatal("tokens.css has no dark mode")
 	}
-	pairs := []pair{{"--color-on-accent", "--color-accent", 4.5}}
-	for _, back := range []string{"--color-background", "--color-surface"} {
-		for _, text := range []string{"--color-text", "--color-text-muted", "--color-accent", "--color-error", "--color-success", "--color-waiting"} {
-			pairs = append(pairs, pair{text, back, 4.5})
-		}
-		pairs = append(pairs, pair{"--color-border", back, 3})
+	look, err := fs.ReadFile(adminui.Files, "static/app.css")
+	if err != nil {
+		t.Fatal(err)
 	}
+	pairs := usedPairs(t, string(look))
 	for mode, css := range map[string]string{"light": light, "dark": dark} {
 		values := colours(css)
 		if len(values) != 10 {
 			t.Errorf("%s: got %d colours, want the 10 of the contract", mode, len(values))
 		}
-		for _, p := range pairs {
+		for p := range pairs {
 			p.check(t, mode, values)
 		}
 	}

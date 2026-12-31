@@ -21,10 +21,13 @@ func TestTheExactEndOfAToken(t *testing.T) {
 func TestATokenIsOldAfterOneMinute(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		for _, age := range []time.Duration{providerDelay - 1, providerDelay} {
-			tokens := Tokens{Refresh: "refresh", Expires: time.Now().Add(time.Hour), Received: time.Now().Add(-age)}
-			expect.Equal(t, "a use renews a token of "+age.String(), needsRenewal(tokens, Use), age >= providerDelay)
-			expect.Equal(t, "a question renews a token of "+age.String(), needsRenewal(tokens, Watch), false)
+		for _, test := range []struct {
+			age   time.Duration
+			isOld bool
+		}{{60*time.Second - 1, false}, {60 * time.Second, true}} {
+			tokens := Tokens{Refresh: "refresh", Expires: time.Now().Add(time.Hour), Received: time.Now().Add(-test.age)}
+			expect.Equal(t, "a use renews a token of "+test.age.String(), needsRenewal(tokens, Use), test.isOld)
+			expect.Equal(t, "a question renews a token of "+test.age.String(), needsRenewal(tokens, Watch), false)
 		}
 	})
 }

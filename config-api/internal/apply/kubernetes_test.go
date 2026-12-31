@@ -121,27 +121,40 @@ func TestCallsOfKubernetesCarryTheTrace(t *testing.T) {
 // Only the worker asks again, with a random and growing wait. So the client of Kubernetes asks once.
 func TestCallsOfKubernetesHaveNoOwnRetry(t *testing.T) {
 	t.Parallel()
-	for name, fail := range map[string]func(w http.ResponseWriter){
-		"overload":            func(w http.ResponseWriter) { w.WriteHeader(http.StatusTooManyRequests) },
-		"fault of the API":    func(w http.ResponseWriter) { w.WriteHeader(http.StatusInternalServerError) },
-		"the connection ends": func(http.ResponseWriter) { panic(http.ErrAbortHandler) },
-	} {
-		var calls atomic.Int32
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_ = calls.Add(1)
-			w.Header().Set("Retry-After", "0")
-			fail(w)
-		}))
-		pods, err := NewPods(&rest.Config{Host: server.URL}, "f2", "smtp-access", "8081")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = pods.Addresses(t.Context()); err == nil {
-			t.Errorf("%s: no error", name)
-		}
-		server.Close()
-		if got := calls.Load(); got != 1 {
-			t.Errorf("%s: %d calls, want 1", name, got)
+	set := &appsv1.StatefulSet{
+		Name: "smtp-access", Namespace: "f2",
+		Spec: appsv1.StatefulSetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "smtp-access"}}},
+	}
+	works := kubernetesWith(set, []*corev1.Pod{testPod("smtp-access-0", "192.0.2.1")})
+	for _, broken := range []string{"/apis/apps/v1/namespaces/f2/statefulsets/smtp-access", "/api/v1/namespaces/f2/pods"} {
+		for name, fail := range map[string]func(w http.ResponseWriter){
+			"overload":            func(w http.ResponseWriter) { w.WriteHeader(http.StatusTooManyRequests) },
+			"fault of the API":    func(w http.ResponseWriter) { w.WriteHeader(http.StatusInternalServerError) },
+			"the connection ends": func(http.ResponseWriter) { panic(http.ErrAbortHandler) },
+		} {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != broken {
+					works.ServeHTTP(w, r)
+					return
+				}
+				_ = calls.Add(1)
+				w.Header().Set("Retry-After", "0")
+				fail(w)
+			}))
+			// The library of Go sends a request again if the server closes a connection from an earlier call. So each call gets a new one.
+			server.Config.SetKeepAlivesEnabled(false)
+			pods, err := NewPods(&rest.Config{Host: server.URL}, "f2", "smtp-access", "8081")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = pods.Addresses(t.Context()); err == nil {
+				t.Errorf("%s, %s: no error", broken, name)
+			}
+			server.Close()
+			if got := calls.Load(); got != 1 {
+				t.Errorf("%s, %s: %d calls, want 1", broken, name, got)
+			}
 		}
 	}
 }

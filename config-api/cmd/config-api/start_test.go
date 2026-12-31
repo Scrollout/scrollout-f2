@@ -2,15 +2,24 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/go-jose/go-jose/v4"
 	"k8s.io/client-go/rest"
 
 	"github.com/Scrollout/scrollout-f2-shared/expect"
@@ -41,50 +50,152 @@ func newSite(t *testing.T) site {
 }
 
 // status asks the port with this setting.
-func (s site) status(t *testing.T, method, scheme, port, path string) int {
+func (s site) status(t *testing.T, method, scheme, port, path, token string) int {
 	t.Helper()
 	address := scheme + "://127.0.0.1:" + s.settings[port] + path
-	response, err := s.client.Do(expect.Must(http.NewRequestWithContext(t.Context(), method, address, http.NoBody)))
+	request := expect.Must(http.NewRequestWithContext(t.Context(), method, address, http.NoBody))
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	response, err := s.client.Do(request)
 	expect.NoError(t, err)
 	expect.NoError(t, response.Body.Close())
 	return response.StatusCode
 }
 
-// started runs the program and gives its exit code and all output.
-func started(ctx context.Context, settings map[string]string, account error, arguments ...string) (code int, output, errorOutput string) {
-	var out, faults strings.Builder
+// provider is an identity provider that starts after the service.
+type provider struct {
+	*httptest.Server
+
+	key  *rsa.PrivateKey
+	runs atomic.Bool
+	// It gets a value when the provider gives its keys.
+	loaded chan struct{}
+}
+
+func newProvider(t *testing.T) *provider {
+	t.Helper()
+	p := &provider{key: expect.Must(rsa.GenerateKey(rand.Reader, 2048)), loaded: make(chan struct{}, 1)}
+	p.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !p.runs.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		var body any = map[string]any{"issuer": p.URL, "jwks_uri": p.URL + "/keys", "id_token_signing_alg_values_supported": []string{"RS256"}}
+		if r.URL.Path == "/keys" {
+			body = jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: p.key.Public(), KeyID: "1", Algorithm: "RS256", Use: "sig"}}}
+			select {
+			case p.loaded <- struct{}{}:
+			default:
+			}
+		}
+		_, _ = w.Write(expect.Must(json.Marshal(body)))
+	}))
+	t.Cleanup(p.Close)
+	return p
+}
+
+func (p *provider) token(t *testing.T, role string) string {
+	t.Helper()
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: p.key}, (&jose.SignerOptions{}).WithHeader("kid", "1"))
+	expect.NoError(t, err)
+	signed, err := signer.Sign(expect.Must(json.Marshal(map[string]any{
+		"iss": p.URL, "sub": "7", "aud": "config-api", "exp": time.Now().Add(time.Minute).Unix(), "roles": []string{role},
+	})))
+	expect.NoError(t, err)
+	return expect.Must(signed.CompactSerialize())
+}
+
+// journal is the log of a service that still runs.
+type journal struct {
+	mutex sync.Mutex
+	text  strings.Builder
+}
+
+func (j *journal) Write(line []byte) (int, error) {
+	j.mutex.Lock()
+	defer j.mutex.Unlock()
+	return j.text.Write(line)
+}
+
+func (j *journal) String() string {
+	j.mutex.Lock()
+	defer j.mutex.Unlock()
+	return j.text.String()
+}
+
+func (j *journal) wait(t *testing.T, text string) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); !strings.Contains(j.String(), text); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the log has no entry %q: %s", text, j)
+		}
+	}
+}
+
+// started runs the program and gives its exit code and its text for a person.
+func started(ctx context.Context, log io.Writer, settings map[string]string, account error, arguments ...string) (code int, errorOutput string) {
+	var faults strings.Builder
 	code = program{
 		lookup: func(name string) (string, bool) { value, found := settings[name]; return value, found },
-		output: &out, errorOutput: &faults,
+		output: log, errorOutput: &faults,
 		account: func() (*rest.Config, error) { return &rest.Config{Host: "https://127.0.0.1:1"}, account },
 	}.start(ctx, arguments)
-	return code, out.String(), faults.String()
+	return code, faults.String()
+}
+
+// checkSettings needs an answer to the own method of this process, and a refusal of the other one. PostgreSQL stays away.
+func (s site) checkSettings(t *testing.T, login *provider, own string, answer int, other string) {
+	t.Helper()
+	ask := func(method, token string) int {
+		t.Helper()
+		return s.status(t, method, "https", "F2_SETTINGS_PORT", "/domains/a.example", token)
+	}
+	administrator := login.token(t, "Administrator")
+	expect.Equal(t, own+" without a token", ask(own, ""), http.StatusUnauthorized)
+	expect.Equal(t, own+" before the start of the identity provider", ask(own, administrator), http.StatusServiceUnavailable)
+	login.runs.Store(true)
+	select {
+	case <-login.loaded:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the service does not load the keys of the identity provider before a request needs them")
+	}
+	login.Close()
+	expect.Equal(t, own+" without the role, after the end of the identity provider", ask(own, login.token(t, "User")), http.StatusForbidden)
+	expect.Equal(t, own+" with the role", ask(own, administrator), answer)
+	expect.Equal(t, other+" with the role", ask(other, administrator), http.StatusMethodNotAllowed)
 }
 
 // A service starts before PostgreSQL, Kubernetes and the identity provider. Until they are there, it says so to its callers.
 func TestEachServiceStartsAlone(t *testing.T) {
 	t.Parallel()
-	for process, check := range map[string]func(*testing.T, site){
-		"read": func(t *testing.T, s site) {
+	for process, check := range map[string]func(*testing.T, site, *provider, *journal){
+		"read": func(t *testing.T, s site, login *provider, _ *journal) {
 			t.Helper()
-			expect.Equal(t, "read without a token", s.status(t, http.MethodGet, "https", "F2_SETTINGS_PORT", "/domains"), http.StatusUnauthorized)
-			expect.Equal(t, "list for the mail servers", s.status(t, http.MethodGet, "http", "F2_PUBLISHED_PORT", "/publishedRevisions"), http.StatusServiceUnavailable)
+			expect.Equal(t, "list for the mail servers", s.status(t, http.MethodGet, "http", "F2_PUBLISHED_PORT", "/publishedRevisions", ""), http.StatusServiceUnavailable)
+			s.checkSettings(t, login, http.MethodGet, http.StatusServiceUnavailable, http.MethodPut)
 		},
-		"write": func(t *testing.T, s site) {
+		"write": func(t *testing.T, s site, login *provider, _ *journal) {
 			t.Helper()
-			expect.Equal(t, "write without a token", s.status(t, http.MethodPut, "https", "F2_SETTINGS_PORT", "/domains/a.example"), http.StatusUnauthorized)
+			// The request has no If-Match, so its answer needs no PostgreSQL.
+			s.checkSettings(t, login, http.MethodPut, http.StatusPreconditionRequired, http.MethodGet)
 		},
-		"worker": func(*testing.T, site) {},
+		"worker": func(t *testing.T, _ site, _ *provider, log *journal) {
+			t.Helper()
+			log.wait(t, `"msg":"the round failed and starts again"`)
+		},
 	} {
 		_ = t.Run(process, func(t *testing.T) {
 			t.Parallel()
-			s := newSite(t)
-			var output, faults string
+			s, login, log := newSite(t), newProvider(t), &journal{}
+			s.settings["F2_ISSUER"] = login.URL
+			var faults string
 			expect.Running(t, s.settings["F2_HEALTH_PORT"], func(ctx context.Context) (code int) {
-				code, output, faults = started(ctx, s.settings, nil, process)
+				code, faults = started(ctx, log, s.settings, nil, process)
 				return code
-			}, func() { check(t, s) })
+			}, func() { check(t, s, login, log) })
 			expect.Equal(t, "text for a person", faults, "")
+			output := log.String()
 			if !strings.Contains(output, `"service":"config-`+process+`"`) || !strings.Contains(output, `"msg":"service stops"`) || strings.Contains(output, "ends with an error") {
 				t.Errorf("log = %s", output)
 			}
@@ -118,14 +229,16 @@ func TestAWrongStartNamesItsFault(t *testing.T) {
 		"write, wrong address":       {"write", with("F2_GATEWAY_ADDRESSES", "a"), nil, "F2_GATEWAY_ADDRESSES"},
 		"write, wrong network":       {"write", with("F2_CLUSTER_NETWORKS", "192.0.2.1"), nil, "F2_CLUSTER_NETWORKS"},
 	} {
-		code, output, _ := started(ended, test.settings, test.account, test.process)
-		if code != 1 || !strings.Contains(output, "ends with an error") || !strings.Contains(output, test.fault) {
+		log := &journal{}
+		code, _ := started(ended, log, test.settings, test.account, test.process)
+		if output := log.String(); code != 1 || !strings.Contains(output, "ends with an error") || !strings.Contains(output, test.fault) {
 			t.Errorf("%s: exit code %d, log %s", name, code, output)
 		}
 	}
 	for _, arguments := range [][]string{nil, {"x"}, {"read", "write"}} {
-		if code, output, faults := started(ended, good, nil, arguments...); code != 1 || output != "" || !strings.HasPrefix(faults, "config-api: ") {
-			t.Errorf("%q: exit code %d, log %q, text %q", arguments, code, output, faults)
+		log := &journal{}
+		if code, faults := started(ended, log, good, nil, arguments...); code != 1 || log.String() != "" || !strings.HasPrefix(faults, "config-api: ") {
+			t.Errorf("%q: exit code %d, log %q, text %q", arguments, code, log, faults)
 		}
 	}
 }

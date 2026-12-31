@@ -54,6 +54,8 @@ type Provider struct {
 	mutex  sync.Mutex
 	grants map[string]grant
 	claims map[string]any
+	// The PKCE verifier of the last login.
+	verifier string
 	// Requests to the token endpoint.
 	calls atomic.Int32
 	// The headers of the last request for each path.
@@ -130,6 +132,29 @@ func (p *Provider) Header(path, name string) string {
 // Calls counts the requests for tokens.
 func (p *Provider) Calls() int { return int(p.calls.Load()) }
 
+// Verifier gives the PKCE verifier of the last login. The address of a login has only its hash.
+func (p *Provider) Verifier() string {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+	return p.verifier
+}
+
+// CheckRandom needs one value of each of several logins, in base64url. It gives an error if the values do not differ at
+// 43 places, which is 256 bits. So it also finds a random value with a fixed part.
+func CheckRandom(values ...string) error {
+	// With fewer values, the same character can be at one place by chance.
+	if err := assert.Parameter("values", len(values) >= 8, "use 8 or more"); err != nil {
+		return err
+	}
+	places := 0
+	for place, first := range []byte(slices.MinFunc(values, func(a, b string) int { return len(a) - len(b) })) {
+		if slices.ContainsFunc(values, func(value string) bool { return value[place] != first }) {
+			places++
+		}
+	}
+	return assert.Parameter("values", places >= 43, "set 256 random bits in each value")
+}
+
 // Approve plays the person who logs in: it gives the query of the answer for a login that the admin UI started.
 func (p *Provider) Approve(t *testing.T, address string) url.Values {
 	t.Helper()
@@ -144,11 +169,6 @@ func (p *Provider) Approve(t *testing.T, address string) url.Values {
 	for name, want := range map[string]string{"response_type": "code", "client_id": ClientID, "code_challenge_method": "S256"} {
 		if got := query.Get(name); got != want {
 			t.Errorf("got %s=%q, want %q", name, got, want)
-		}
-	}
-	for _, name := range []string{"state", "nonce", "code_challenge"} {
-		if len(query.Get(name)) < 43 {
-			t.Errorf("%s has less than 256 bits: %q", name, query.Get(name))
 		}
 	}
 	code := rand.Text()
@@ -209,6 +229,7 @@ func (p *Provider) checkGrant(r *http.Request) (nonce any, valid bool) {
 	defer p.mutex.Unlock()
 	found, exists := p.grants[r.FormValue("code")]
 	delete(p.grants, r.FormValue("code"))
+	p.verifier = r.FormValue("code_verifier")
 	challenge := sha256.Sum256([]byte(r.FormValue("code_verifier")))
 	return found.nonce, exists && found.redirect == r.FormValue("redirect_uri") &&
 		found.challenge == base64.RawURLEncoding.EncodeToString(challenge[:])

@@ -15,16 +15,17 @@ import (
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
 
-func level5() levels.Level {
-	level, _ := levels.Parse(5)
-	return level
+func level(number int) levels.Level {
+	found, _ := levels.Parse(number)
+	return found
 }
 
 // Each accepted revision is safe for all later steps: they do not check it again.
 func FuzzDecode(f *testing.F) {
 	const good = `{"formatVersion":1,"revision":7,"baseRevision":6,"domains":[` +
 		`{"domain":"a.example","nextHop":{"host":"mail.a.example","port":25},"spamLevel":5},` +
-		`{"domain":"b.example","nextHop":{"host":"2001:db8::1","port":2525},"spamLevel":10}]}`
+		`{"domain":"b.example","nextHop":{"host":"2001:db8::1","port":2525},"spamLevel":10},` +
+		`{"domain":"c.example","nextHop":{"host":"h","port":25},"spamLevel":1}]}`
 	f.Add(int64(7), []byte(good))
 	f.Add(int64(8), []byte(good))
 	f.Add(int64(1), []byte(`{"formatVersion":1,"revision":1,"baseRevision":0,"domains":[]}`))
@@ -82,7 +83,7 @@ func TestAFieldOfANewerServerIsIgnoredAndLogged(t *testing.T) {
 		s.round(t)
 		s.round(t)
 		s.expect(t, name, 2, []Number{}, []Number{})
-		expect.Equal(t, name+": settings", s.Current().domains[DomainName{"d2.example"}], Domain{NextHop{"h", 25}, level5()})
+		expect.Equal(t, name+": settings", s.Current().domains[DomainName{"d2.example"}], Domain{NextHop{"h", 25}, level(5)})
 		expect.Equal(t, name+": lines with the field", strings.Count(log.String(), "newField"), 1)
 		s = s.restart(t)
 		s.expect(t, name+", after a restart", 2, []Number{}, nil)
@@ -153,6 +154,8 @@ func TestTheLimitsOfASetting(t *testing.T) {
 		"domain is too long":       {longest + "a", "h", 25, 5, false},
 		"next hop is too long":     {"a.example", longest + "a", 25, 5, false},
 		"domain without a dot":     {"example", "h", 25, 5, false},
+		"lowest level":             {"a.example", "h", 25, 1, true},
+		"highest level":            {"a.example", "h", 25, 10, true},
 		"level that is not known":  {"a.example", "h", 25, 4, false},
 		"domain with a wrong sign": {"a_b.example", "h", 25, 5, false},
 	} {
@@ -169,7 +172,7 @@ func TestTheLimitsOfASetting(t *testing.T) {
 		}
 		want := Domain{}
 		if test.isGood {
-			want = Domain{NextHop{test.host, uint16(test.port)}, level5()} //nolint:gosec // Each good port fits.
+			want = Domain{NextHop{test.host, uint16(test.port)}, level(test.level)} //nolint:gosec // Each good port fits.
 		}
 		expect.Equal(t, name, got, want)
 	}

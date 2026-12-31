@@ -47,18 +47,42 @@ func TestTheCircuitBreakerOpens(t *testing.T) {
 func TestAnswersDoNotOpenTheCircuitBreaker(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
-	gone, leave := context.WithCancel(t.Context())
-	leave()
 	for range 10 {
 		if _, err := s.reader.Change(t.Context(), 99); !errors.Is(err, store.ErrNotFound) {
-			t.Errorf("got the error %v", err)
-		}
-		if _, err := s.reader.Change(gone, 99); !errors.Is(err, context.Canceled) {
 			t.Errorf("got the error %v", err)
 		}
 	}
 	_, err := s.reader.Domains(t.Context())
 	expect.NoError(t, err)
+
+	// All callers go away during the connection, without a good answer between them.
+	silent, err := store.Open(t.Context(), "postgres://nobody@"+postgrestest.SilentServer(t)+"/none?sslmode=disable")
+	expect.NoError(t, err)
+	t.Cleanup(silent.Close)
+	gone, leave := context.WithCancel(t.Context())
+	defer leave()
+	var callers sync.WaitGroup
+	for range 5 {
+		callers.Go(func() {
+			if _, err := silent.PublishedList(gone); !errors.Is(err, context.Canceled) {
+				t.Errorf("a caller that goes away got the error %v", err)
+			}
+		})
+		callers.Go(func() {
+			if _, err := silent.Domains(gone); !errors.Is(err, context.Canceled) {
+				t.Errorf("a caller that goes away got the error %v", err)
+			}
+		})
+	}
+	time.Sleep(100 * time.Millisecond)
+	leave()
+	callers.Wait()
+	// An open circuit breaker gives another error at once.
+	short, end := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer end()
+	if _, err := silent.PublishedList(short); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("the next question does not wait for PostgreSQL: %v", err)
+	}
 }
 
 func TestTheCircuitBreakerCloses(t *testing.T) {

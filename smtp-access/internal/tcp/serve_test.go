@@ -15,25 +15,31 @@ import (
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
 
-// failing gives these errors one after the other, and then waits until it closes.
-type failing struct {
-	faults []error
-	closed chan struct{}
+// prepared gives these errors and then these connections, one after the other. Then it waits until it closes.
+type prepared struct {
+	faults      []error
+	connections []net.Conn
+	closed      chan struct{}
 }
 
-func (f *failing) Accept() (net.Conn, error) {
-	if len(f.faults) > 0 {
-		fault := f.faults[0]
-		f.faults = f.faults[1:]
+func (p *prepared) Accept() (net.Conn, error) {
+	if len(p.faults) > 0 {
+		fault := p.faults[0]
+		p.faults = p.faults[1:]
 		return nil, fault
 	}
-	<-f.closed
+	if len(p.connections) > 0 {
+		connection := p.connections[0]
+		p.connections = p.connections[1:]
+		return connection, nil
+	}
+	<-p.closed
 	return nil, net.ErrClosed
 }
 
-func (f *failing) Close() error { close(f.closed); return nil }
+func (p *prepared) Close() error { close(p.closed); return nil }
 
-func (*failing) Addr() net.Addr { return &net.TCPAddr{Port: 1} }
+func (*prepared) Addr() net.Addr { return &net.TCPAddr{Port: 1} }
 
 func echo(_ context.Context, request *bufio.Reader) ([]byte, error) {
 	line, err := request.ReadString('\n')
@@ -45,7 +51,7 @@ func TestTheServerContinuesAfterAConnectionThatFails(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		log := new(strings.Builder)
-		listener := &failing{[]error{errors.New("fault"), errors.New("fault"), errors.New("fault")}, make(chan struct{})}
+		listener := &prepared{faults: []error{errors.New("fault"), errors.New("fault"), errors.New("fault")}, closed: make(chan struct{})}
 		server := &Server{slog.New(slog.NewTextHandler(log, nil)), listener, echo}
 		ctx, stop := context.WithTimeout(t.Context(), time.Minute)
 		defer stop()
@@ -63,7 +69,7 @@ func TestAStopEndsTheWaitAfterAConnectionThatFails(t *testing.T) {
 		for i := range faults {
 			faults[i] = errors.New("fault")
 		}
-		server := &Server{slog.New(slog.DiscardHandler), &failing{faults, make(chan struct{})}, echo}
+		server := &Server{slog.New(slog.DiscardHandler), &prepared{faults: faults, closed: make(chan struct{})}, echo}
 		ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
 		defer stop()
 		began := time.Now()
@@ -73,7 +79,49 @@ func TestAStopEndsTheWaitAfterAConnectionThatFails(t *testing.T) {
 	})
 }
 
-// Only an end that nobody expects is in the log.
+// At a stop, each started answer arrives completely, and each connection without a request closes at once.
+func TestAStopWaitsForAStartedAnswer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		idle, idleServer := net.Pipe()
+		busy, busyServer := net.Pipe()
+		started, finish := make(chan struct{}), make(chan struct{})
+		server := &Server{slog.New(slog.DiscardHandler), &prepared{connections: []net.Conn{idleServer, busyServer}, closed: make(chan struct{})}, func(ctx context.Context, request *bufio.Reader) ([]byte, error) {
+			line, err := echo(ctx, request)
+			if err != nil {
+				return nil, err
+			}
+			close(started)
+			<-finish
+			return line, ctx.Err()
+		}}
+		ctx, stop := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- server.Run(ctx) }()
+		_, err := busy.Write([]byte("a\n"))
+		expect.NoError(t, err)
+		<-started
+
+		stopped := time.Now()
+		stop()
+		if _, err = idle.Read(make([]byte, 1)); !errors.Is(err, io.EOF) || time.Since(stopped) != 0 {
+			t.Errorf("the connection without a request: %v after %v, want the end at once", err, time.Since(stopped))
+		}
+		// Now each goroutine has done all that it can do before the answer.
+		synctest.Wait()
+		expect.Equal(t, "ends of Run before the answer", len(done), 0)
+		close(finish)
+		answer, err := io.ReadAll(busy)
+		if err != nil || string(answer) != "a\n" {
+			t.Errorf("the answer at a stop: %q, %v", answer, err)
+		}
+		if err = <-done; !errors.Is(err, context.Canceled) {
+			t.Errorf("Run = %v", err)
+		}
+	})
+}
+
+// Only an end that nobody expects is in the log. Postfix keeps a connection open for 300 s without a request.
 func TestTheLogHasOnlyAnUnexpectedEnd(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
@@ -82,22 +130,25 @@ func TestTheLogHasOnlyAnUnexpectedEnd(t *testing.T) {
 	}{
 		"the caller ends":  {func(_ func(), client net.Conn) { _ = client.Close() }, 0},
 		"the service ends": {func(stop func(), _ net.Conn) { stop() }, 0},
-		"no request":       {func(func(), net.Conn) { time.Sleep(idleTime + time.Second) }, 1},
+		"no request":       {func(func(), net.Conn) { time.Sleep(10*time.Minute + time.Second) }, 1},
 		"half a request":   {func(_ func(), client net.Conn) { _, _ = client.Write([]byte("a")); _ = client.Close() }, 0},
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			log := new(strings.Builder)
-			server := &Server{slog.New(slog.NewTextHandler(log, nil)), &failing{}, echo}
+			server := &Server{slog.New(slog.NewTextHandler(log, nil)), &prepared{}, echo}
 			ctx, stop := context.WithCancel(t.Context())
 			defer stop()
 			client, connection := net.Pipe()
 			defer func() { _ = client.Close() }()
 			ended := make(chan struct{})
 			go func() { server.serve(ctx, connection); close(ended) }()
-			_, err := client.Write([]byte("a\n"))
-			expect.NoError(t, err)
-			_, err = io.ReadFull(client, make([]byte, 2))
-			expect.NoError(t, err)
+			for _, wait := range []time.Duration{0, 300 * time.Second} {
+				time.Sleep(wait)
+				_, err := client.Write([]byte("a\n"))
+				expect.NoError(t, err)
+				_, err = io.ReadFull(client, make([]byte, 2))
+				expect.NoError(t, err)
+			}
 			synctest.Wait()
 			test.end(stop, client)
 			<-ended

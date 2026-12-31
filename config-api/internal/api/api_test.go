@@ -45,12 +45,17 @@ func TestOneDomainFromAddToApplied(t *testing.T) {
 	found := s.as(t, get("/domains/a.example."))
 	wantAnswer(t, "get", found, http.StatusOK, "")
 	expect.Equal(t, "ETag", found.header.Get("ETag"), `"`+revision.String()+`"`)
-	wantAnswer(t, "change", s.as(t, put("/domains/a.example", goodBody, "If-Match", found.header.Get("ETag"))), http.StatusAccepted, "")
+	expect.Equal(t, "domain with its values", found.body, map[string]any{"domain": "a.example", "nextHop": "mail.a.example", "spamLevel": 5.0})
+	changed := s.as(t, put("/domains/a.example", goodBody, "If-Match", found.header.Get("ETag")))
+	wantAnswer(t, "change", changed, http.StatusAccepted, "")
 	wantAnswer(t, "change with the old tag", s.as(t, put("/domains/a.example", goodBody, "If-Match", found.header.Get("ETag"))), http.StatusPreconditionFailed, "domain-changed")
 
 	expect.Equal(t, "number of domains", s.as(t, get("/domains")).count(t, "domains"), 1)
-	expect.Equal(t, "number of changes", s.as(t, get("/changes?domain=a.example")).count(t, "changes"), 2)
-	expect.Equal(t, "one older change", s.as(t, get("/changes?domain=a.example&pageSize=1")).count(t, "changes"), 1)
+	older, newer := stored.body["revision"], changed.body["revision"]
+	expect.Equal(t, "all changes", s.as(t, get("/changes?domain=a.example")).revisions(), []any{newer, older})
+	expect.Equal(t, "first page", s.as(t, get("/changes?domain=a.example&pageSize=1")).revisions(), []any{newer})
+	before := strings.TrimPrefix(changed.header.Get("Location"), "/changes/")
+	expect.Equal(t, "next page", s.as(t, get("/changes?domain=a.example&pageSize=1&before="+before)).revisions(), []any{older})
 	expect.Equal(t, "name", s.as(t, get("/users/me")).body["name"], any("A Person"))
 }
 
@@ -89,7 +94,7 @@ func TestAnswersToWrongRequests(t *testing.T) {
 		"add an existing domain":    {put("/domains/a.example", goodBody, "If-None-Match", "*"), 412, "domain-exists"},
 		"change an absent domain":   {put("/domains/b.example", goodBody, "If-Match", `"1"`), 404, "not-found"},
 		"tag of another kind":       {put("/domains/a.example", goodBody, "If-Match", `"abc"`), 412, "domain-changed"},
-		"weak tag":                  {put("/domains/a.example", goodBody, "If-Match", `W/"1"`), 412, "domain-changed"},
+		"weak tag":                  {put("/domains/a.example", goodBody, "If-Match", "W/"+s.as(t, get("/domains/a.example")).header.Get("ETag")), 412, "domain-changed"},
 		"no precondition":           {put("/domains/a.example", goodBody, "X", ""), 428, "precondition-required"},
 		"both preconditions":        {both, 400, "malformed"},
 		"list of tags":              {put("/domains/a.example", goodBody, "If-Match", `"1", "2"`), 400, "malformed"},
@@ -451,15 +456,30 @@ func TestACallerThatGoesAwayDoesNotWait(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	s.provider.silent.Store(true)
-	ctx, leave := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	ctx, leave := context.WithCancel(t.Context())
 	defer leave()
 	request := httptest.NewRequestWithContext(ctx, http.MethodGet, "/domains", http.NoBody)
 	request.Header.Set("Authorization", "Bearer "+s.provider.token(t, nil))
+	var first, other sync.WaitGroup
+	first.Go(func() { s.settings.read.ServeHTTP(httptest.NewRecorder(), request) })
+	for end := time.Now().Add(3 * time.Second); s.provider.calls.Load() < 1; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the first caller starts no attempt")
+		}
+	}
+	sent := get("/domains")
+	sent.header = map[string]string{"Authorization": "Bearer " + s.provider.token(t, nil)}
+	other.Go(func() { wantAnswer(t, "the other caller", s.settings.send(t, sent), http.StatusOK, "") })
+
 	began := time.Now()
-	s.settings.read.ServeHTTP(httptest.NewRecorder(), request)
+	leave()
+	first.Wait()
 	if duration := time.Since(began); duration > 3*time.Second {
 		t.Errorf("the request took %s", duration)
 	}
+	close(s.provider.speak)
+	other.Wait()
+	expect.Equal(t, "calls of one attempt, for the settings and the keys", s.provider.calls.Load(), int32(2))
 }
 
 // A valid token needs no call of the provider. So the first wrong token after a fault must not get the answer for this fault.
@@ -540,21 +560,55 @@ func TestStoreIsAway(t *testing.T) {
 func TestPublishedRevisions(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
-	wantAnswer(t, "empty list", s.published.send(t, get("/publishedRevisions")), http.StatusOK, "")
-	stored := s.as(t, put("/domains/a.example", goodBody, "If-None-Match", "*"))
-	number := strings.TrimPrefix(stored.header.Get("Location"), "/changes/")
-	wantAnswer(t, "before the publication", s.published.send(t, get("/publishedRevisions/"+number)), http.StatusNotFound, "not-found")
-	_, err := s.worker.Publish(t.Context())
-	expect.NoError(t, err)
+	tag := ""
+	// Each question sends the tag of the answer before it, as a mail server does.
+	wantList := func(what string, want map[string]any) {
+		t.Helper()
+		sent := get("/publishedRevisions")
+		sent.header = map[string]string{"If-None-Match": tag}
+		got := s.published.send(t, sent)
+		wantAnswer(t, what, got, http.StatusOK, "")
+		expect.Equal(t, what, got.body, want)
+		tag = got.header.Get("ETag")
+		sent.header["If-None-Match"] = tag
+		wantAnswer(t, what+", unchanged", s.published.send(t, sent), http.StatusNotModified, "")
+	}
+	// add stores a domain and gives its revision, as a number of JSON and as a type.
+	add := func(name string) (any, domain.RevisionNumber) {
+		t.Helper()
+		stored := s.as(t, put("/domains/"+name, goodBody, "If-None-Match", "*"))
+		number := strings.TrimPrefix(stored.header.Get("Location"), "/changes/")
+		wantAnswer(t, "before the publication", s.published.send(t, get("/publishedRevisions/"+number)), http.StatusNotFound, "not-found")
+		_, err := s.worker.Publish(t.Context())
+		expect.NoError(t, err)
+		return stored.body["revision"], expect.Must(domain.ParseRevisionNumber(number))
+	}
+	wantRevision := func(number domain.RevisionNumber, want map[string]any) {
+		t.Helper()
+		got := s.published.send(t, get("/publishedRevisions/"+number.String()))
+		wantAnswer(t, "revision", got, http.StatusOK, "")
+		expect.Equal(t, "revision", got.body, want)
+	}
+	published := func(name string) any {
+		return map[string]any{"domain": name, "nextHop": map[string]any{"host": "mail.a.example", "port": 25.0}, "spamLevel": 5.0}
+	}
 
-	list := s.published.send(t, get("/publishedRevisions"))
-	expect.Equal(t, "revisions", list.count(t, "revisions"), 1)
-	again := get("/publishedRevisions")
-	again.header = map[string]string{"If-None-Match": list.header.Get("ETag")}
-	wantAnswer(t, "unchanged", s.published.send(t, again), http.StatusNotModified, "")
-	revision := s.published.send(t, get("/publishedRevisions/"+number))
-	wantAnswer(t, "revision", revision, http.StatusOK, "")
-	expect.Equal(t, "domains", revision.count(t, "domains"), 1)
+	wantList("empty list", map[string]any{"revisions": []any{}, "refused": []any{}})
+	first, firstNumber := add("a.example")
+	wantList("first revision", map[string]any{"current": first, "revisions": []any{first}, "refused": []any{}})
+	wantRevision(firstNumber, map[string]any{"formatVersion": 1.0, "revision": first, "domains": []any{published("a.example")}})
+	_, err := s.worker.StoreAnswer(t.Context(), store.Answer{Used: firstNumber})
+	expect.NoError(t, err)
+	wantList("applied revision", map[string]any{"current": first, "newestApplied": first, "revisions": []any{first}, "refused": []any{}})
+
+	second, secondNumber := add("b.example")
+	wantRevision(secondNumber, map[string]any{
+		"formatVersion": 1.0, "revision": second, "baseRevision": first, "domains": []any{published("a.example"), published("b.example")},
+	})
+	refused := map[domain.RevisionNumber]string{secondNumber: "cannotStoreRevision"}
+	_, err = s.worker.StoreAnswer(t.Context(), store.Answer{Used: firstNumber, Refused: refused})
+	expect.NoError(t, err)
+	wantList("refused revision", map[string]any{"current": second, "newestApplied": first, "revisions": []any{first, second}, "refused": []any{second}})
 	wantAnswer(t, "no number", s.published.send(t, get("/publishedRevisions/x")), http.StatusNotFound, "not-found")
 }
 

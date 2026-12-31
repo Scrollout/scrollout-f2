@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/revisions/revisionstest"
-	"github.com/Scrollout/scrollout-f2-gateway/smtp-access/internal/tcp"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
 
@@ -99,6 +98,6 @@ func FuzzReadNetstring(f *testing.F) {
 func TestARequestHasALimit(t *testing.T) {
 	t.Parallel()
 	maps := expect.Must(New((&revisionstest.Settings{}).Current))
-	expect.Equal(t, "largest one", ask(t, maps, netstring(strings.Repeat("a", tcp.MaxRequest))), netstring("TEMP no settings"))
-	expect.Equal(t, "one byte more", ask(t, maps, netstring(strings.Repeat("a", tcp.MaxRequest+1))), "the request is too large")
+	expect.Equal(t, "largest one", ask(t, maps, netstring(strings.Repeat("a", 64<<10))), netstring("TEMP no settings"))
+	expect.Equal(t, "one byte more", ask(t, maps, netstring(strings.Repeat("a", 64<<10+1))), "the request is too large")
 }

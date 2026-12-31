@@ -2,7 +2,6 @@ package store_test
 
 import (
 	"context"
-	"errors"
 	"net"
 	"sync"
 	"testing"
@@ -50,22 +49,37 @@ func TestOtherFaultsDoNotOpenTheCircuitBreaker(t *testing.T) {
 	away := &net.OpError{Op: "dial", Err: context.DeadlineExceeded}
 	_ = addSession(t, s, "busy", "8")
 	end := renewing(t, s, "busy")
-	for range 10 {
-		if _, err := read(t, s, "absent"); !errors.Is(err, store.ErrNotFound) {
-			t.Errorf("got the error %v", err)
+	for name, test := range map[string]struct {
+		ask  func() error
+		want error
+	}{
+		"no session": {func() error { _, err := read(t, s, "absent"); return err }, store.ErrNotFound},
+		"busy":       {func() error { return s.RenewSession(t.Context(), hash("busy"), noRenewal) }, store.ErrBusy},
+		"fault of the caller": {func() error {
+			return s.UseSession(t.Context(), hash("a"), func(store.Session) (store.Change, error) { return store.Change{}, away })
+		}, away},
+		"closed page": {func() error {
+			return s.AddLoginAttempt(gone, hash("b"), store.LoginAttempt{Nonce: "nonce", CodeVerifier: "verifier"})
+		}, context.Canceled},
+	} {
+		// A good answer starts the count of the faults again, so each kind of fault comes alone.
+		for range 10 {
+			isError(t, name, test.ask(), test.want)
 		}
-		if err := s.RenewSession(t.Context(), hash("busy"), noRenewal); !errors.Is(err, store.ErrBusy) {
-			t.Errorf("got the error %v", err)
-		}
-		err := s.RenewSession(t.Context(), hash("a"), func(store.Session) (store.Change, error) { return store.Change{}, away })
-		if !errors.Is(err, away) {
-			t.Errorf("got the error %v", err)
-		}
-		if err := s.AddLoginAttempt(gone, hash("b"), store.LoginAttempt{Nonce: "nonce", CodeVerifier: "verifier"}); !errors.Is(err, context.Canceled) {
-			t.Errorf("got the error %v", err)
-		}
+		_, err := read(t, s, "a")
+		expect.NoError(t, err)
 	}
-	expect.NoError(t, end(store.Change{}))
+	expect.NoError(t, end(store.Change{}, nil))
+
+	// The start of a renewal is a good answer too. So all of them start before the first fault.
+	var ends []func(store.Change, error) error
+	for _, id := range []string{"b", "c", "d", "e", "f"} {
+		_ = addSession(t, s, id, "9")
+		ends = append(ends, renewing(t, s, id))
+	}
+	for _, end := range ends {
+		isError(t, "identity provider", end(store.Change{}, away), away)
+	}
 	_, err := read(t, s, "a")
 	expect.NoError(t, err)
 }

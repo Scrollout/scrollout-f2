@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/Scrollout/scrollout-f2-shared/expect"
@@ -28,6 +29,20 @@ func noted(t *testing.T, stopAt string) (folder *Folder, path string, done *[]st
 	return folder, path, done
 }
 
+// onAPipe gives a folder with a pipe under this name. The system refuses to sync a pipe, so a step that only seems to sync gives no error.
+func onAPipe(t *testing.T, name string) *Folder {
+	t.Helper()
+	path := t.TempDir()
+	expect.NoError(t, syscall.Mkfifo(filepath.Join(path, name), 0o600))
+	// While the test has the pipe open, nobody waits for its other end.
+	pipe, err := os.OpenFile(filepath.Join(path, name), os.O_RDWR, 0) //nolint:gosec // A file of this test.
+	expect.NoError(t, err)
+	t.Cleanup(func() { _ = pipe.Close() })
+	folder := expect.Must(OpenFolder(path))
+	t.Cleanup(func() { _ = folder.Close() })
+	return folder
+}
+
 // A step that fails without an error would report a file that a power failure takes away.
 func TestEachStepOnTheDiskReportsItsFault(t *testing.T) {
 	t.Parallel()
@@ -40,6 +55,9 @@ func TestEachStepOnTheDiskReportsItsFault(t *testing.T) {
 			t.Errorf("stop at %q: %v", stopAt, err)
 		}
 		expect.Equal(t, "steps until "+stopAt, *done, want)
+	}
+	if err := onAPipe(t, "a"+partSuffix).write("a", []byte("{}")); !errors.Is(err, syscall.EINVAL) {
+		t.Errorf("a file that cannot be synced: %v", err)
 	}
 }
 
@@ -62,15 +80,20 @@ func TestARemovalReportsItsFault(t *testing.T) {
 func TestAFailedWriteLeavesNoUnknownFile(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
+		// Each of these steps fails once.
 		failing []string
 		isThere bool
+		files   string
 	}{
-		"the removal works": {[]string{"rename"}, false},
-		"nothing works":     {[]string{"rename", "remove"}, true},
+		"no final name":                       {[]string{"rename"}, false, "1.json.part"},
+		"no final name and no removal":        {[]string{"rename", "remove"}, true, "1.json.part"},
+		"a final name, and the removal works": {[]string{"sync"}, false, ""},
+		"a final name, but no removal":        {[]string{"sync", "remove"}, true, "1"},
 	} {
 		s := start(t, t.TempDir(), newSource(1))
 		s.folder.do = steps(func(step string) error {
-			if slices.Contains(test.failing, step) {
+			if i := slices.Index(test.failing, step); i >= 0 {
+				test.failing = slices.Delete(test.failing, i, i+1)
 				return errStopped
 			}
 			return nil
@@ -78,7 +101,8 @@ func TestAFailedWriteLeavesNoUnknownFile(t *testing.T) {
 		if err := s.store(expect.Must(Decode(1, []byte(revision(1, 0)))), []byte(revision(1, 0))); !errors.Is(err, errStopped) {
 			t.Errorf("%s: %v", name, err)
 		}
-		expect.Equal(t, name, s.files[1], test.isThere)
+		expect.Equal(t, name+": the server knows a file", s.files[1], test.isThere)
+		expect.Equal(t, name+": files", s.filesOnDisk(t), test.files)
 	}
 }
 

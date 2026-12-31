@@ -78,6 +78,11 @@ func TestOnlyAGoodAnswerIsAList(t *testing.T) {
 	body = `{"newestApplied":1,"revisions":[1],"refused":[1]}`
 	_, err = client.List(t.Context())
 	expect.NoError(t, err)
+	for _, body = range []string{"", "<html>", `{"newestApplied":1,"revisions":[1]`} {
+		if list, err = client.List(t.Context()); err == nil {
+			t.Errorf("the answer %q counts as the list %v", body, list)
+		}
+	}
 	status = http.StatusInternalServerError
 	if _, err = client.List(t.Context()); err == nil {
 		t.Error("a fault counts as an unchanged list")
@@ -102,9 +107,15 @@ func TestFiveFaultsStopTheCalls(t *testing.T) {
 
 func TestAnAnswerHasALimit(t *testing.T) {
 	t.Parallel()
-	for size, isGood := range map[int]bool{maxAnswer: true, maxAnswer + 1: false} {
-		_, err := readAnswer(&http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(io.LimitReader(endless{}, int64(size)))}, false)
+	const limit, more = 64 << 20, 1 << 20
+	for size, isGood := range map[int64]bool{limit: true, limit + 1: false, limit + 2*more: false} {
+		body := &io.LimitedReader{R: endless{}, N: size}
+		_, err := readAnswer(&http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, false)
 		expect.Equal(t, fmt.Sprintf("%d bytes are permitted", size), err == nil, isGood)
+		// The rest of a larger answer must not come into the memory.
+		if read := size - body.N; read > limit+more {
+			t.Errorf("read %d of %d bytes", read, size)
+		}
 	}
 }
 

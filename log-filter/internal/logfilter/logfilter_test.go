@@ -26,6 +26,8 @@ func TestTimeAtTheStartOfALine(t *testing.T) {
 	for name, test := range map[string]struct{ line, want string }{
 		"klog":                      {`I1228 12:51:13.666198       1 api.go:106] "Not ready"`, `I 1 api.go:106] "Not ready"`},
 		"klog, five digits":         {`E1228 12:51:13.666198   12345 main.go:76] "error"`, `E 12345 main.go:76] "error"`},
+		"klog, warning":             {`W1228 12:51:13.666198       1 api.go:106] "slow"`, `W 1 api.go:106] "slow"`},
+		"klog, fatal":               {`F1228 12:51:13.666198       1 main.go:76] "end"`, `F 1 main.go:76] "end"`},
 		"log of Go":                 {"2026/12/28 12:09:32 http: TLS handshake error", "http: TLS handshake error"},
 		"log of Go, microseconds":   {"2026/12/28 12:09:32.123456 http: TLS handshake error", "http: TLS handshake error"},
 		"RFC 3339":                  {"2026-12-28T12:09:32.1Z INFO started", "2026-12-28T12:09:32.1Z INFO started"},
@@ -64,10 +66,28 @@ func TestLastLineWithoutALineBreak(t *testing.T) {
 // The filter keeps only a part of a long line in memory. A time in the middle of it is text of the program.
 func TestLongLineStaysComplete(t *testing.T) {
 	t.Parallel()
-	_, stdout, _ := run(t, `printf '2026/12/28 12:09:32 '; i=0; while [ $i -lt 20000 ]; do printf '2026/12/28 12:09:32 '; i=$((i+1)); done; echo`, nil)
-	if want := strings.Repeat("2026/12/28 12:09:32 ", 20000) + "\n"; stdout != want {
-		t.Errorf("got %d bytes, want %d", len(stdout), len(want))
+	var out parts
+	_, err := logfilter.Run("/bin/sh", []string{"-c", `printf '2026/12/28 12:09:32 '; i=0; while [ $i -lt 20000 ]; do printf '2026/12/28 12:09:32 '; i=$((i+1)); done; echo`}, &out, &bytes.Buffer{}, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if want := strings.Repeat("2026/12/28 12:09:32 ", 20000) + "\n"; out.text.String() != want {
+		t.Errorf("got %d bytes, want %d", out.text.Len(), len(want))
+	}
+	if out.largest > 64<<10 {
+		t.Errorf("%d bytes of the line were in memory at the same time", out.largest)
+	}
+}
+
+// parts notes the length of the largest part that it gets.
+type parts struct {
+	text    bytes.Buffer
+	largest int
+}
+
+func (p *parts) Write(part []byte) (int, error) {
+	p.largest = max(p.largest, len(part))
+	return p.text.Write(part)
 }
 
 func TestExitCodeOfTheProgram(t *testing.T) {
@@ -83,28 +103,31 @@ func TestExitCodeOfTheProgram(t *testing.T) {
 func TestSignalReachesTheProgram(t *testing.T) {
 	t.Parallel()
 	// Before its first line, the shell has no trap yet, and a signal ends it with another code.
-	signals := make(chan os.Signal, 1)
-	var out notifier
-	out.first = func() { signals <- syscall.SIGTERM }
-	code, err := logfilter.Run("/bin/sh", []string{"-c", `trap 'echo stopped; exit 3' TERM; echo ready; while :; do sleep 0.01; done`}, &out, &bytes.Buffer{}, signals)
+	signals := make(chan os.Signal, 3)
+	out := notifier{signals: signals, next: []os.Signal{syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGTERM}}
+	// The loop ends without a signal too, and the channel has space for each one, so a lost one does not stop the test.
+	const script = `trap 'echo one' USR1; trap 'echo two' USR2; trap 'echo stopped; exit 3' TERM
+echo ready; i=0; while [ $i -lt 500 ]; do sleep 0.01; i=$((i+1)); done; echo "a signal is lost"`
+	code, err := logfilter.Run("/bin/sh", []string{"-c", script}, &out, &bytes.Buffer{}, signals)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code != 3 || out.text.String() != "ready\nstopped\n" {
+	if code != 3 || out.text.String() != "ready\none\ntwo\nstopped\n" {
 		t.Errorf("got %d and %q", code, out.text.String())
 	}
 }
 
-// notifier calls a function once, at the first line.
+// notifier sends the next signal at each line.
 type notifier struct {
-	first func()
-	text  bytes.Buffer
+	signals chan<- os.Signal
+	next    []os.Signal
+	text    bytes.Buffer
 }
 
 func (n *notifier) Write(line []byte) (int, error) {
-	if n.first != nil {
-		n.first()
-		n.first = nil
+	if len(n.next) > 0 {
+		n.signals <- n.next[0]
+		n.next = n.next[1:]
 	}
 	return n.text.Write(line)
 }

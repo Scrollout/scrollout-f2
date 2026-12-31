@@ -89,7 +89,9 @@ func TestAppliedNeedsEachServer(t *testing.T) {
 	s.round(t, apply.State{}, apply.State{})
 	expect.Equal(t, "no server uses a revision", s.results(t, first), "waiting")
 	s.round(t, apply.State{Current: first}, apply.State{})
-	expect.Equal(t, "one server uses it", s.results(t, first), "waiting")
+	expect.Equal(t, "only the first server uses it", s.results(t, first), "waiting")
+	s.round(t, apply.State{}, apply.State{Current: first})
+	expect.Equal(t, "only the last server uses it", s.results(t, first), "waiting")
 	s.round(t, apply.State{Current: first}, apply.State{Current: first})
 	expect.Equal(t, "both servers use it", s.results(t, first), "applied")
 }
@@ -131,9 +133,12 @@ func TestThreeWaitingChangesFailTogether(t *testing.T) {
 	expect.Equal(t, "the server uses a refused revision", s.results(t, one, two, three), "waiting, waiting, waiting")
 
 	removed := []domain.RevisionNumber{one, two, three}
-	s.round(t, apply.State{Current: good, Removed: removed}, apply.State{Current: good, Removed: removed[:1]})
-	expect.Equal(t, "one server still has two of them", s.results(t, one, two, three), "failed cannotStoreRevision, waiting, waiting")
-	s.round(t, apply.State{Current: good, Removed: removed}, apply.State{Current: good, Removed: removed})
+	complete, slow := apply.State{Current: good, Removed: removed}, apply.State{Current: good, Removed: removed[:1]}
+	for order, states := range map[string][]apply.State{"last": {complete, slow}, "first": {slow, complete}} {
+		s.round(t, states...)
+		expect.Equal(t, "the "+order+" server still has two of them", s.results(t, one, two, three), "failed cannotStoreRevision, waiting, waiting")
+	}
+	s.round(t, complete, complete)
 	expect.Equal(t, "all are removed", s.results(t, one, two, three), "failed cannotStoreRevision, failed baseRefused, failed baseRefused")
 
 	next := s.add(t, "one.example")
@@ -172,11 +177,14 @@ func (a addresses) Addresses(context.Context) ([]string, error) { return a, nil 
 
 func TestClientNeedsEachServer(t *testing.T) {
 	t.Parallel()
-	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = fmt.Fprint(w, `{"current":7,"refused":[],"removed":[]}`)
-	}))
+	const state = `{"current":7,"refused":[],"removed":[]}`
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, state) }))
 	defer good.Close()
-	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
+	// Only its status says that the answer is wrong.
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = fmt.Fprint(w, state)
+	}))
 	defer broken.Close()
 	noJSON := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, "<html>") }))
 	defer noJSON.Close()
@@ -187,6 +195,11 @@ func TestClientNeedsEachServer(t *testing.T) {
 			t.Errorf("%s: %v", name, slices.Clone(states))
 		}
 	}
+	states, err := expect.Must(apply.NewClient(addresses{good.URL, good.URL})).States(t.Context())
+	expect.NoError(t, err)
+	expect.Equal(t, "states of two good servers", states, slices.Repeat([]apply.State{{
+		Current: 7, Refused: map[domain.RevisionNumber]string{}, Removed: []domain.RevisionNumber{},
+	}}, 2))
 }
 
 func TestTheLogHasEachResultOnce(t *testing.T) {

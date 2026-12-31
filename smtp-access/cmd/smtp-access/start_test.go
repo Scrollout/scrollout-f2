@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"io"
-	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -47,9 +46,9 @@ func ask(t *testing.T, port, request string, size int) string {
 	return string(answer)
 }
 
-func status(t *testing.T, port, path string) int {
+func status(t *testing.T, method, port, path, body string) int {
 	t.Helper()
-	response, err := http.DefaultClient.Do(expect.Must(http.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:"+port+path, http.NoBody)))
+	response, err := http.DefaultClient.Do(expect.Must(http.NewRequestWithContext(t.Context(), method, "http://127.0.0.1:"+port+path, strings.NewReader(body))))
 	expect.NoError(t, err)
 	expect.NoError(t, response.Body.Close())
 	return response.StatusCode
@@ -66,8 +65,9 @@ func TestTheServiceAnswersOnEachPort(t *testing.T) {
 	}, func() {
 		expect.Equal(t, "policy", ask(t, settings["F2_POLICY_PORT"], "request=smtpd_access_policy\nprotocol_state=RCPT\ninstance=1\nrecipient=u@a.example\n\n", 12), "action=451 4")
 		expect.Equal(t, "socketmap", ask(t, settings["F2_SOCKETMAP_PORT"], "17:domains a.example,", 7), "16:TEMP")
-		expect.Equal(t, "state", status(t, settings["F2_STATE_PORT"], "/revisionState"), http.StatusOK)
-		expect.Equal(t, "message settings", status(t, settings["F2_MESSAGE_SETTINGS_PORT"], "/x"), http.StatusNotFound)
+		expect.Equal(t, "state", status(t, http.MethodGet, settings["F2_STATE_PORT"], "/revisionState", ""), http.StatusOK)
+		// Only the handler for Rspamd reads the body.
+		expect.Equal(t, "message settings", status(t, http.MethodPost, settings["F2_MESSAGE_SETTINGS_PORT"], "/messageSettings", "x"), http.StatusBadRequest)
 	})
 	if !strings.Contains(output, `"msg":"service stops"`) || strings.Contains(output, "ends with an error") {
 		t.Errorf("log = %s", output)
@@ -76,9 +76,9 @@ func TestTheServiceAnswersOnEachPort(t *testing.T) {
 
 func TestAWrongStartNamesItsFault(t *testing.T) {
 	t.Parallel()
-	good := newSite(t)
+	// Each start has its own ports, because one that fails late leaves its first ports open in this process.
 	with := func(name, value string) map[string]string {
-		changed := maps.Clone(good)
+		changed := newSite(t)
 		changed[name] = value
 		return changed
 	}
@@ -86,6 +86,7 @@ func TestAWrongStartNamesItsFault(t *testing.T) {
 	defer func() { _ = used.Close() }()
 	_, port, err := net.SplitHostPort(used.Addr().String())
 	expect.NoError(t, err)
+	inUse := "open port: listen tcp :" + port + ": bind: address already in use"
 	for name, test := range map[string]struct {
 		settings map[string]string
 		fault    string
@@ -93,9 +94,9 @@ func TestAWrongStartNamesItsFault(t *testing.T) {
 		"no port":             {with("F2_POLICY_PORT", ""), "F2_POLICY_PORT"},
 		"source without http": {with("F2_SETTINGS_SOURCE", "a.example"), "F2_SETTINGS_SOURCE"},
 		"no folder":           {with("F2_SETTINGS_FOLDER", "/absent"), "/absent"},
-		"used policy port":    {with("F2_POLICY_PORT", port), "open port"},
-		"used socketmap port": {with("F2_SOCKETMAP_PORT", port), "open port"},
-		"used state port":     {with("F2_STATE_PORT", port), "open port"},
+		"used policy port":    {with("F2_POLICY_PORT", port), inUse},
+		"used socketmap port": {with("F2_SOCKETMAP_PORT", port), inUse},
+		"used state port":     {with("F2_STATE_PORT", port), inUse},
 	} {
 		code, output := started(t.Context(), test.settings)
 		if code != 1 || !strings.Contains(output, "ends with an error") || !strings.Contains(output, test.fault) {

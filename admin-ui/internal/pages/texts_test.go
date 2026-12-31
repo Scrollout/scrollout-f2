@@ -76,6 +76,9 @@ func TestEachTextIsThereAndUsed(t *testing.T) {
 func TestNoTemplateHasItsOwnText(t *testing.T) {
 	t.Parallel()
 	markup := regexp.MustCompile(`(?s)\{\{.*?\}\}|<[^>]*>`)
+	// An action has a text in quotes only as a key, as the name of a template, or in a comparison.
+	allowed := regexp.MustCompile(`\b(?:t|define|block|template|eq \.\w+) "[^"]*"`)
+	ownText := regexp.MustCompile("(?s)\\{\\{[^}]*[\"`].*?\\}\\}")
 	letters := regexp.MustCompile(`\pL+`)
 	attribute := regexp.MustCompile(`(?:aria-label|title|alt|placeholder)="[^{"]`)
 	templates, err := fs.Glob(adminui.Files, "templates/*.html")
@@ -89,6 +92,9 @@ func TestNoTemplateHasItsOwnText(t *testing.T) {
 		}
 		if words := letters.FindAllString(markup.ReplaceAllString(string(content), " "), -1); len(words) > 0 {
 			t.Errorf("%s has its own text: %q", name, words)
+		}
+		if actions := ownText.FindAllString(allowed.ReplaceAllString(string(content), ""), -1); len(actions) > 0 {
+			t.Errorf("%s has its own text in an action: %q", name, actions)
 		}
 		if attribute.Match(content) {
 			t.Errorf("%s has its own text in an attribute", name)

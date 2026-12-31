@@ -21,9 +21,12 @@ func TestOnlyANewerChangeReplacesThePreviousValues(t *testing.T) {
 func TestAChangeIsLateAfterOneMinute(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		for _, age := range []time.Duration{confirmationTime, confirmationTime + 1} {
-			outcome := newOutcome(apiclient.Change{Result: apiclient.Waiting, ChangedAt: time.Now().Add(-age)}, nil)
-			expect.Equal(t, "late after "+age.String(), outcome.Late, age > confirmationTime)
+		for _, test := range []struct {
+			age    time.Duration
+			isLate bool
+		}{{60 * time.Second, false}, {60*time.Second + 1, true}} {
+			outcome := newOutcome(apiclient.Change{Result: apiclient.Waiting, ChangedAt: time.Now().Add(-test.age)}, nil)
+			expect.Equal(t, "late after "+test.age.String(), outcome.Late, test.isLate)
 		}
 	})
 }
