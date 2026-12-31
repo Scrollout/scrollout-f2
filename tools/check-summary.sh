@@ -4,19 +4,6 @@
 set -euo pipefail
 
 sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
-  BEGIN {
-    names["check-shell"] = "ShellCheck"
-    names["check-sql"] = "SQLFluff"
-    names["check-docker"] = "hadolint"
-    names["check-lua"] = "Luacheck"
-    names["check-helm"] = "helm lint"
-    names["check-parts"] = "acceptance parts"
-  }
-  function part_of(target) {
-    if (target in names) return names[target]
-    sub(/^check-(go-)?/, "", target)
-    return target
-  }
   function add(name) {
     if (!(name in steps)) { order[++parts] = name; steps[name] = 0 }
   }
@@ -32,22 +19,24 @@ sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
     steps[part]++
     list[part] = list[part] (list[part] == "" ? "" : "<br>") step
     last[part] = step
-    output[part] = ""
+    # Some checks go on after a fault, so the text of the fault can belong to an earlier step.
+    output[part] = output[part] "== " line "\n"
   }
-  function fail(target,    name) {
+  function fail(target) {
     sub(/\] Error.*/, "", target)
-    sub(/.*: /, "", target)
-    if (target == "check") return
-    name = part_of(target)
-    add(name)
-    # The preparation of the Go tools prints no step.
-    if (!steps[name]) output[name] = output[""]
-    failed[name] = 1
-    failures++
+    sub(/.*: check-(go-)?/, "", target)
+    add(target)
+    # The target failed before its first step, or its step has the name of another part. The text is then in the last output.
+    if (part != target) {
+      unknown[target] = 1
+      output[target] = output[part]
+    }
+    failed[target] = 1
   }
   function result_of(name, is_last) {
+    if (name in unknown) return "❌ failed at an unknown step, see the last output"
     if (name in failed) return "❌ failed" (steps[name] < 2 ? "" : " at: " last[name])
-    if (!complete && !failures && is_last) return "❔ not finished"
+    if (!complete && !ended && is_last) return "❔ not finished"
     return "✅ " (steps[name] < 2 ? "passed" : steps[name] " passed")
   }
   function print_table(    i, name) {
@@ -61,7 +50,7 @@ sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
   # At most the last 60 lines.
   function print_output(name,    count, lines, j) {
     count = split(output[name], lines, "\n")
-    print "\n### " name (steps[name] < 2 ? "" : ": " last[name]) "\n\n``````text"
+    print "\n### " name (steps[name] < 2 || name in unknown ? "" : ": " last[name]) "\n\n``````text"
     for (j = (count > 60 ? count - 60 : 1); j <= count; j++) if (lines[j] != "") print lines[j]
     print "``````"
   }
@@ -69,13 +58,14 @@ sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
   /^== / { begin(substr($0, 4)); next }
   # The next lines belong to another part.
   /^make(\[[0-9]+\])?: \*\*\* \[.*: check-[a-z-]+\] Error/ { fail($0); part = ""; next }
+  /^make(\[[0-9]+\])?: \*\*\* \[.*: check\] Error/ { ended = 1 }
   /^All checks passed\.$/ { complete = 1 }
   { output[part] = output[part] $0 "\n" }
 
   END {
     print (complete ? "## ✅ All checks passed" : "## ❌ The checks failed") "\n"
     print_table()
-    if (!complete && !failures) print "\nThe run stopped before its end. See the log of the job."
+    if (!complete && !ended) print "\nThe run stopped before its end. See the log of the job."
     for (i = 1; i <= parts; i++) if (order[i] in failed) print_output(order[i])
     print "\nThe acceptance tests need the complete system, so they run in their own workflow. The local command is `make acceptance`."
   }'

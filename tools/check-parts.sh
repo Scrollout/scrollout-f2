@@ -5,7 +5,7 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 
-echo "== acceptance parts: each one runs on one runner"
+echo "== parts: each acceptance part runs on one runner"
 # The part "logs" runs on each runner, so the list does not name it.
 files=$(find "${root}/tests/acceptance" -maxdepth 1 -name '*.spec.ts' ! -name logs.spec.ts -printf '%f\n' | sed 's/\.spec\.ts$//' | sort)
 runners=$(sed -n '/^        parts:$/,/^    [a-z]/p' "${root}/.github/workflows/acceptance.yml" | sed -n 's/^          - //p' | tr ' ' '\n' | sort)

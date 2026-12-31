@@ -1,4 +1,4 @@
-// Package session keeps the logins of the browsers. The browser has only a random ID, never a token.
+// Package session keeps the logins of the browsers. The browser keeps only a random ID, never a token.
 package session
 
 import (

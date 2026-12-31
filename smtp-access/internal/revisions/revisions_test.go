@@ -358,7 +358,10 @@ func TestAStartUsesANewerCompleteRevision(t *testing.T) {
 		}
 		return nil
 	})
-	_ = s.Round(t.Context())
+	if err := s.Round(t.Context()); !errors.Is(err, errStopped) {
+		t.Errorf("Round = %v", err)
+	}
+	s.expect(t, "mail uses 3 without the number on the disk", 3, nil, nil)
 	from.away = errors.New("away")
 	s.damage(t, revisionFile(2))
 	s.restart(t).expect(t, "3 is complete, and current.json has 2", 3, nil, nil)
@@ -370,13 +373,16 @@ func TestARefusedRevisionStaysUntilCurrentJSONHasTheOlderNumber(t *testing.T) {
 	s := start(t, t.TempDir(), newSource(3))
 	s.round(t)
 	s.source.list.Refused = []Number{3}
+	full := errors.New("the disk takes no change")
 	s.folder.do = steps(func(step string) error {
 		if step == "write" {
-			return errors.New("the disk takes no change")
+			return full
 		}
 		return nil
 	})
-	s.round(t)
+	if err := s.Round(t.Context()); !errors.Is(err, full) {
+		t.Errorf("Round = %v", err)
+	}
 	s.expect(t, "current.json is not written", 2, nil, nil)
 	if files := s.filesOnDisk(t); files != "1 2 3" {
 		t.Errorf("files %q", files)
@@ -396,6 +402,80 @@ func TestARefusedRevisionStaysUntilCurrentJSONHasTheOlderNumber(t *testing.T) {
 	s.source.away = nil
 	s.round(t)
 	s.expect(t, "after the removal", 2, nil, []Number{3})
+}
+
+// The rename worked and its sync did not, so the file can have the new content. Then the content from before is needed again.
+func TestAfterAFailedWriteCurrentJSONIsWrittenAlsoWithItsEarlierContent(t *testing.T) {
+	t.Parallel()
+	s := start(t, t.TempDir(), newSource(1))
+	s.round(t)
+	s.source.list.Refused = []Number{9}
+	s.folder.do = steps(func(step string) error {
+		if step == "sync" {
+			return errStopped
+		}
+		return nil
+	})
+	if err := s.Round(t.Context()); !errors.Is(err, errStopped) {
+		t.Errorf("Round = %v", err)
+	}
+	s.folder.do = work
+	s.source.list.Refused = nil
+	s.round(t)
+	s.restart(t).expect(t, "after a restart", 1, nil, nil)
+}
+
+// Each series has three failed writes and a good one. Then the list changes, so the next round starts a new series.
+func TestTheWaitsAfterAFailedWriteOfCurrentJSONGrow(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const series, writes = 50, 4
+		log := new(strings.Builder)
+		s := start(t, t.TempDir(), newSource(1))
+		s.round(t)
+		s.logger = slog.New(slog.NewTextHandler(log, nil))
+		s.source.list.Refused = []Number{100}
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		var times []time.Time
+		s.folder.do = steps(func(step string) error {
+			if step != "write" {
+				return nil
+			}
+			times = append(times, time.Now())
+			if len(times)%writes != 0 {
+				return errors.New("the disk is full")
+			}
+			s.source.list.Refused = []Number{Number(100 + len(times))}
+			if len(times) == series*writes {
+				stop()
+			}
+			return nil
+		})
+		if err := s.Run(ctx); !errors.Is(err, context.Canceled) {
+			t.Errorf("Run = %v", err)
+		}
+
+		// The waits are random. In 50 series, the longest one at each place is in practice always above the limit before it.
+		waits := make([][]time.Duration, writes)
+		for i := range len(times) - 1 {
+			waits[i%writes] = append(waits[i%writes], times[i+1].Sub(times[i]))
+		}
+		for place, limit := range []struct{ above, atMost time.Duration }{
+			{0, 250 * time.Millisecond},
+			{250 * time.Millisecond, 500 * time.Millisecond},
+			{250 * time.Millisecond, 500 * time.Millisecond},
+		} {
+			if longest := slices.Max(waits[place]); longest <= limit.above || longest > limit.atMost {
+				t.Errorf("the longest wait after failed write %d is %v, want more than %v and at most %v", place+1, longest, limit.above, limit.atMost)
+			}
+		}
+		good := waits[writes-1]
+		expect.Equal(t, "shortest and longest wait after a good write", []time.Duration{slices.Min(good), slices.Max(good)},
+			[]time.Duration{500 * time.Millisecond, 500 * time.Millisecond})
+		expect.Equal(t, "errors in the log", strings.Count(log.String(), "level=ERROR"), series)
+		expect.Equal(t, "failed rounds in the log", strings.Count(log.String(), "the round failed"), series*(writes-1))
+	})
 }
 
 // A full disk must not keep a refused revision for ever, so nothing waits for a number that does not exist.
