@@ -8,6 +8,7 @@ COPY --from=kubernetes /usr/bin/kubectl /usr/local/bin/kubectl
 # The image has no program that adds a route.
 COPY --from=busybox /bin/busybox /usr/local/bin/busybox
 # certutil gives the test CA to the browser. Ubuntu keeps only the newest version, so a fixed one stops the build later.
+# Without the option, apt repeats a failed download three times, after fixed waits.
 # hadolint ignore=DL3008
-RUN apt-get update && apt-get install --yes --no-install-recommends libnss3-tools && rm -rf /var/lib/apt/lists/*
+RUN apt-get -o Acquire::Retries=0 update && apt-get -o Acquire::Retries=0 install --yes --no-install-recommends libnss3-tools && rm -rf /var/lib/apt/lists/*
 WORKDIR /tests

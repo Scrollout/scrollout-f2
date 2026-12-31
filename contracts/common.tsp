@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using TypeSpec.Http;
 
-/** Types that both APIs share. */
+/** Types that the HTTP contracts share. */
 namespace ScrolloutF2;
 
 /** Number of a revision: microseconds of the database clock. */
