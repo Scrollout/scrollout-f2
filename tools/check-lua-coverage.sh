@@ -28,6 +28,8 @@ output=$(docker run --rm --network none -v "${PWD}/content-filter:/src:ro" -v "$
 }
 sed -n '/^no test runs line/p' <<<"${output}"
 share=${output##*coverage: }
-echo "== lua: coverage: ${share} of the lines of the own rules of Rspamd"
+# One decimal, as for the other languages. The limit counts for the exact share.
+rounded=$(LC_ALL=C printf '%.1f' "${share%\%}")
+echo "== content-filter: coverage: ${rounded}% of the lines of Lua"
 echo "== lua: the coverage reaches its limit"
 tools/check-coverage.sh "${share}"

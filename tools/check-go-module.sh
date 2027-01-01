@@ -50,7 +50,7 @@ go test -race -count=1 -coverpkg=./... -coverprofile="${profile}" ./...
 # The share of the statements that the tests run. The mutation check says if the tests also see a fault.
 table=$(go tool cover -func="${profile}")
 share=${table##*[[:space:]]}
-step "coverage: ${share} of the statements"
+step "coverage: ${share} of the statements of Go"
 step "the coverage reaches its limit"
 ../tools/check-coverage.sh "${share}"
 
