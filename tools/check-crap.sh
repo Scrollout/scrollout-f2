@@ -119,4 +119,4 @@ for name in "${modules[@]/#/go-}" node-scripts node-ignored-values lua-faulty lu
 done
 
 # The report names each group that failed. It writes the first line of this step.
-crapscore "${root}" report --config crap.yaml --in "${out}" --report-only
+crapscore "${root}" report --config crap.yaml --in "${out}"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prints a summary in Markdown from the output of "make check": tools/check-summary.sh <log file>
 # Each step prints a line "== <part>: <step>". A part ends at its first step that fails, and make then names its target.
-# The CRAP scores have one line for each module above the limit and for each deviation. The page always shows all of them.
+# tools/crap-summary.sh prints the CRAP scores.
 set -euo pipefail
 
 sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
@@ -63,7 +63,7 @@ sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
     print "``````"
   }
   function print_output(name) {
-    # print_scores has the reason if the scores are the last step.
+    # tools/crap-summary.sh has the reason if the scores are the last step.
     if (last[name] == "scores") return
     print_text(name (steps[name] < 2 || name in unknown ? "" : ": " last[name]), output[name], 60)
   }
@@ -88,9 +88,8 @@ sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
     add_line(line)
   }
 
-  function print_scores(    i) {
+  function print_failed_groups(    i) {
     for (i = 1; i <= groups; i++) print_text("crap: " failed_groups[i], crap[failed_groups[i]], 60)
-    if ("scores" in crap) print_text("crap: scores", crap["scores"], 1000000)
   }
 
   /^== / { begin(substr($0, 4)); next }
@@ -103,6 +102,9 @@ sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
     print_table()
     if (is_stopped()) print "\nThe run stopped before its end. See the log of the job."
     print_outputs()
-    print_scores()
-    print "\nThe acceptance tests need the complete system, so they run in their own workflow. The local command is `make acceptance`."
+    print_failed_groups()
   }'
+
+tools/crap-summary.sh "$1"
+echo
+echo "The acceptance tests need the complete system, so they run in their own workflow. The local command is \`make acceptance\`."
