@@ -47,7 +47,7 @@ sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
       print "| **" name "** | " result_of(name, i == parts) " | " (last[name] == name ? "" : list[name]) " |"
     }
   }
-  # A line "== <part>: coverage: <share> of the <unit>" is a row of this table, not a step.
+  # A line "== <module>: coverage: <share> of the <unit>" is a row of this table, not a step.
   function print_coverage(    i) {
     if (!modules) return
     print "\n### Coverage of the fast tests\n\n| Module | Share | Of |\n|---|---:|---|"
