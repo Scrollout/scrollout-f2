@@ -7,4 +7,12 @@ options=(--config /src/tools/mutations.yaml)
 if [[ -n ${1:-} ]]; then options+=(--diff "$1"); fi
 echo "== $(basename "${PWD}"): mutations of the conditions"
 # The progress goes the same way as the results. Otherwise, it can start in the middle of their lines.
-/cache/bin/gremlins unleash "${options[@]}" ./... 2>&1 | grep -vE '^ +(KILLED|SKIPPED|not caught by)' || exit "${PIPESTATUS[0]}"
+log=$(mktemp)
+status=0
+/cache/bin/gremlins unleash "${options[@]}" ./... 2>&1 | tee "${log}" | grep -vE '^ +(KILLED|SKIPPED|not caught by)' || status=${PIPESTATUS[0]}
+if ((status != 0)); then exit "${status}"; fi
+# After such a line, Gremlins goes on and ends with a good result. But a test did not run as it does normally.
+if grep -q '^ERROR' "${log}"; then
+  echo "Gremlins reports an error, see the lines with ERROR." >&2
+  exit 1
+fi

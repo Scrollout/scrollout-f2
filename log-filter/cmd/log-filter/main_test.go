@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"os"
 	"os/signal"
 	"strings"
@@ -9,6 +10,16 @@ import (
 
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
+
+// Here, a test sees the exit code 0 of the program as a panic. "go test" turns this on, but the mutation check starts the tests without it.
+// Then the program would end all tests with a good result.
+func TestMain(m *testing.M) {
+	flag.Parse()
+	if err := flag.Set("test.paniconexit0", "true"); err != nil {
+		panic(err)
+	}
+	_ = m.Run()
+}
 
 func TestTheExitCode(t *testing.T) {
 	t.Parallel()
@@ -29,7 +40,7 @@ func TestTheExitCode(t *testing.T) {
 }
 
 // Kubernetes stops a pod with a signal to this program. Without the signals, the program behind it would end without its last steps.
-// Go lets a test see the exit code 0 as a panic. With each other code, the test fails.
+// With another exit code than 0, the test fails.
 func TestTheProgramOfTheImageGetsItsArgumentsAndEachSignal(t *testing.T) {
 	t.Setenv("LOG_FILTER_PROGRAM", "/bin/sh")
 	arguments := os.Args
