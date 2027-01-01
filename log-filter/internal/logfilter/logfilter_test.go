@@ -2,6 +2,7 @@ package logfilter_test
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"strings"
 	"syscall"
@@ -130,6 +131,22 @@ func (n *notifier) Write(line []byte) (int, error) {
 		n.next = n.next[1:]
 	}
 	return n.text.Write(line)
+}
+
+// full takes no byte, e.g. as a disk without space.
+type full struct{}
+
+func (full) Write([]byte) (int, error) { return 0, errors.New("no space") }
+
+// The program writes more than a pipe can hold, so it ends only if the filter reads on.
+func TestAFailedWriteOfTheLog(t *testing.T) {
+	t.Parallel()
+	const script = "head -c 200000 /dev/zero; echo end >&2"
+	var stderr bytes.Buffer
+	_, err := logfilter.Run("/bin/sh", []string{"-c", script}, full{}, &stderr, nil)
+	if err == nil || err.Error() != "copy the log of /bin/sh: no space" || stderr.String() != "end\n" {
+		t.Errorf("got %v and %q", err, stderr.String())
+	}
 }
 
 func TestUnknownProgram(t *testing.T) {

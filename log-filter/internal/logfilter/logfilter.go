@@ -43,15 +43,12 @@ func Run(program string, args []string, stdout, stderr io.Writer, signals <-chan
 	}
 	// The image names the program, and the pod gives its arguments.
 	cmd := exec.Command(program, args...) //nolint:gosec,noctx // G204: to run this program is the purpose. It ends with its signals, not with a context.
-	fromStdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return 0, fmt.Errorf("open the output of %s: %w", program, err)
+	fromStdout, outputErr := cmd.StdoutPipe()
+	fromStderr, errorOutputErr := cmd.StderrPipe()
+	if err := errors.Join(outputErr, errorOutputErr); err != nil {
+		return 0, fmt.Errorf("open the outputs of %s: %w", program, err)
 	}
-	fromStderr, err := cmd.StderrPipe()
-	if err != nil {
-		return 0, fmt.Errorf("open the error output of %s: %w", program, err)
-	}
-	if err = cmd.Start(); err != nil {
+	if err := cmd.Start(); err != nil {
 		return 0, fmt.Errorf("start %s: %w", program, err)
 	}
 
@@ -65,7 +62,7 @@ func Run(program string, args []string, stdout, stderr io.Writer, signals <-chan
 	copies.Go(func() { stderrErr = copyLines(stderr, fromStderr) })
 	copies.Wait()
 
-	err = cmd.Wait()
+	err := cmd.Wait()
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
 		return 0, fmt.Errorf("wait for %s: %w", program, err)
