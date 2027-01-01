@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -146,6 +147,27 @@ func TestAFailedWriteOfTheLog(t *testing.T) {
 	_, err := logfilter.Run("/bin/sh", []string{"-c", script}, full{}, &stderr, nil)
 	if err == nil || err.Error() != "copy the log of /bin/sh: no space" || stderr.String() != "end\n" {
 		t.Errorf("got %v and %q", err, stderr.String())
+	}
+}
+
+// reaper waits for the program itself, so the filter cannot get its exit code any more.
+type reaper struct{}
+
+func (reaper) Write(line []byte) (int, error) {
+	number, err := strconv.Atoi(strings.TrimSpace(string(line)))
+	if err != nil {
+		return 0, err
+	}
+	_, err = syscall.Wait4(number, nil, 0, nil)
+	return len(line), err
+}
+
+// An unknown end must not look like the exit code 0.
+func TestAProgramWithoutAnExitCode(t *testing.T) {
+	t.Parallel()
+	_, err := logfilter.Run("/bin/sh", []string{"-c", "echo $$"}, reaper{}, &bytes.Buffer{}, nil)
+	if !errors.Is(err, syscall.ECHILD) || !strings.HasPrefix(err.Error(), "wait for /bin/sh: ") {
+		t.Errorf("got %v", err)
 	}
 }
 
