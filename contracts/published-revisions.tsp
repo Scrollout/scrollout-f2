@@ -14,7 +14,21 @@ using TypeSpec.OpenAPI;
  * - The mesh checks the caller by its workload identity (`AuthorizationPolicy`). A NetworkPolicy also limits it.
  */
 @service(#{ title: "Scrollout F2 published revisions and revision state" })
-@info(#{ version: "0.1.0" })
+@info(#{
+  version: "0.1.0",
+  contact: #{
+    name: "Scrollout F2",
+    url: "https://github.com/Scrollout/scrollout-f2-gateway",
+  },
+  license: #{
+    name: "MIT",
+    url: "https://github.com/Scrollout/scrollout-f2-gateway/blob/main/LICENSE",
+  },
+})
+@tagMetadata(
+  "revisions",
+  #{ description: "Published revisions, and which of them a server uses" }
+)
 @useAuth(NoAuth)
 namespace ScrolloutF2.PublishedRevisions;
 
@@ -97,19 +111,23 @@ model Unchanged {
 }
 
 @route("/publishedRevisions")
+@tag("revisions")
 interface Published {
   /** Current number and list, read in one database statement. */
   @operationId("getPublishedRevisions") @get getPublishedRevisions(
+    /** The `ETag` of the last list that the caller got. With an equal one, the answer is `304`. */
     @header ifNoneMatch?: string,
   ): ChangedList | Unchanged | OtherError;
 
   /** One published revision. */
   @operationId("getPublishedRevision") @get getPublishedRevision(
+    /** Number of the revision. */
     @path revision: RevisionNumber,
   ): PublishedRevision | NotFound | OtherError;
 }
 
 @route("/revisionState")
+@tag("revisions")
 interface State {
   /** Which revision this server uses. */
   @operationId("getRevisionState") @get getRevisionState():

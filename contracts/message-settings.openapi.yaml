@@ -2,13 +2,21 @@ openapi: 3.0.0
 info:
   title: Scrollout F2 message settings
   version: 0.1.0
+  contact:
+    name: Scrollout F2
+    url: https://github.com/Scrollout/scrollout-f2-gateway
+  license:
+    name: MIT
+    url: https://github.com/Scrollout/scrollout-f2-gateway/blob/main/LICENSE
   description: |-
     Internal call of Rspamd to `smtp-access`, for each message. No proxy exposes it.
 
     - `smtp-access`, port 8080. Only `content-filter` may call it.
     - The mesh checks the caller by its workload identity (`AuthorizationPolicy`). A NetworkPolicy also limits it.
     - After each answer other than `200`, Rspamd has no symbol `F2_SETTINGS`, and the sender gets `451 4.3.0`.
-tags: []
+tags:
+  - name: messages
+    description: Settings for one message
 paths:
   /messageSettings:
     post:
@@ -46,6 +54,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+      tags:
+        - messages
       requestBody:
         required: true
         content:
@@ -128,3 +138,7 @@ components:
       type: string
       format: uri-reference
       description: Absolute or relative address (RFC 3986).
+servers:
+  - url: http://smtp-access:8080
+    description: Inside the cluster
+    variables: {}

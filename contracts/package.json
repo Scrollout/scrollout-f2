@@ -7,6 +7,7 @@
     "build": "tsp compile settings-api.tsp --warn-as-error --option \"@typespec/openapi3.output-file=settings-api.openapi.yaml\" && tsp compile published-revisions.tsp --warn-as-error --option \"@typespec/openapi3.output-file=published-revisions.openapi.yaml\" && tsp compile message-settings.tsp --warn-as-error --option \"@typespec/openapi3.output-file=message-settings.openapi.yaml\""
   },
   "devDependencies": {
+    "@stoplight/spectral-cli": "6.17.1",
     "@typespec/compiler": "1.19.0",
     "@typespec/http": "1.19.0",
     "@typespec/openapi": "1.19.0",

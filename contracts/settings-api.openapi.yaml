@@ -2,6 +2,12 @@ openapi: 3.0.0
 info:
   title: Scrollout F2 settings API
   version: 0.1.0
+  contact:
+    name: Scrollout F2
+    url: https://github.com/Scrollout/scrollout-f2-gateway
+  license:
+    name: MIT
+    url: https://github.com/Scrollout/scrollout-f2-gateway/blob/main/LICENSE
   description: |-
     Settings of the gateway. The admin UI and scripts use this API with the same checks.
 
@@ -10,9 +16,12 @@ info:
     - Each call takes and passes on `traceparent` and `tracestate` (W3C Trace Context).
     - The API takes no cookie.
 tags:
-  - name: users
-  - name: domains
   - name: changes
+    description: Who changed what and when, and the result
+  - name: domains
+    description: Hosted domains with their values in use
+  - name: users
+    description: The caller
 paths:
   /changes:
     get:
@@ -22,12 +31,14 @@ paths:
         - name: domain
           in: query
           required: true
+          description: Name of the domain.
           schema:
             $ref: '#/components/schemas/DomainName'
           explode: false
         - name: pageSize
           in: query
           required: false
+          description: The highest number of changes in the answer.
           schema:
             type: integer
             format: int32
@@ -95,6 +106,7 @@ paths:
         - name: revision
           in: path
           required: true
+          description: Number of the revision that the change stored.
           schema:
             $ref: '#/components/schemas/RevisionNumber'
       responses:
@@ -194,6 +206,7 @@ paths:
         - name: domain
           in: path
           required: true
+          description: Name of the hosted domain.
           schema:
             $ref: '#/components/schemas/DomainName'
       responses:
@@ -258,16 +271,19 @@ paths:
         - name: domain
           in: path
           required: true
+          description: Name of the hosted domain.
           schema:
             $ref: '#/components/schemas/DomainName'
         - name: if-match
           in: header
           required: false
+          description: 'Only to change a domain: its `ETag`.'
           schema:
             type: string
         - name: if-none-match
           in: header
           required: false
+          description: Only to add a domain.
           schema:
             type: string
             enum:

@@ -47,6 +47,12 @@ sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
       print "| **" name "** | " result_of(name, i == parts) " | " (last[name] == name ? "" : list[name]) " |"
     }
   }
+  # A line "== <part>: coverage: <share> of the <unit>" is a row of this table, not a step.
+  function print_coverage(    i) {
+    if (!modules) return
+    print "\n### Coverage of the fast tests\n\n| Module | Share | Of |\n|---|---:|---|"
+    for (i = 1; i <= modules; i++) print coverage[i]
+  }
   # At most the last 60 lines.
   function print_output(name,    count, lines, j) {
     count = split(output[name], lines, "\n")
@@ -55,6 +61,17 @@ sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
     print "``````"
   }
 
+  /^== [^:]+: coverage: / {
+    share = $0
+    sub(/^.*: coverage: /, "", share)
+    name = substr($0, 4)
+    sub(/: coverage: .*/, "", name)
+    of = share
+    sub(/ .*/, "", share)
+    sub(/^[^ ]* of the /, "", of)
+    coverage[++modules] = "| **" name "** | " share " | " of " |"
+    next
+  }
   /^== / { begin(substr($0, 4)); next }
   # The next lines belong to another part.
   /^make(\[[0-9]+\])?: \*\*\* \[.*: check-[a-z-]+\] Error/ { fail($0); part = ""; next }
@@ -65,6 +82,7 @@ sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
   END {
     print (complete ? "## ✅ All checks passed" : "## ❌ The checks failed") "\n"
     print_table()
+    print_coverage()
     if (!complete && !ended) print "\nThe run stopped before its end. See the log of the job."
     for (i = 1; i <= parts; i++) if (order[i] in failed) print_output(order[i])
     print "\nThe acceptance tests need the complete system, so they run in their own workflow. The local command is `make acceptance`."

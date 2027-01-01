@@ -1,0 +1,12 @@
+# Spectral checks the OpenAPI files that TypeSpec makes. Each finding stops "make check".
+extends:
+  - [spectral:oas, all]
+rules:
+  # It also wants an email address. The project has none, and SECURITY.md says how to report a fault.
+  contact-properties: "off"
+
+overrides:
+  # Two services share this contract, each with its own paths. TypeSpec can name a server only for the complete file, and both would then seem to have all paths.
+  - files: ["published-revisions.openapi.yaml"]
+    rules:
+      oas3-api-servers: "off"

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { type Browser, chromium, type Page } from "@playwright/test";
 
@@ -68,8 +69,27 @@ async function open(script: string, content: string, answers: readonly Answer[],
       }
     }
   });
+  await page.coverage.startJSCoverage({ resetOnNavigation: false });
   void await page.goto(address);
   return page;
+}
+
+let closedPages = 0;
+
+/** Closes the page. In a run with coverage, Node then also counts the lines that ran in the browser. */
+async function close(page: Page): Promise<void> {
+  const scripts = await page.coverage.stopJSCoverage();
+  const folder = process.env["NODE_V8_COVERAGE"];
+  if (folder !== undefined) {
+    const result = scripts.map(({ url, scriptId, functions }) => {
+      const file = new URL(`../../../admin-ui${new URL(url).pathname}`, import.meta.url);
+      return { scriptId, url: file.href, functions };
+    });
+    closedPages += 1;
+    // Node reads only files with a name of this form: process, time, number.
+    writeFileSync(join(folder, `coverage-${process.pid}-${Date.now()}-${closedPages}.json`), JSON.stringify({ result }));
+  }
+  await page.close();
 }
 
 async function waitsOf(page: Page, count: number): Promise<unknown> {
@@ -86,14 +106,14 @@ void test("result.js asks each second, waits longer after each failed answer, an
   const page = await open("result.js", result, [waiting, failed, failed, failed, failed, failed, waiting, failed, applied]);
   await page.locator("[data-final]").waitFor();
   assert.deepEqual(await waitsOf(page, 9), [1000, 1000, 1000, 2000, 4000, 5000, 5000, 1000, 1000]);
-  await page.close();
+  await close(page);
 });
 
 void test("result.js asks each 5 seconds after the first minute", async () => {
   const page = await open("result.js", result, [waiting, failed, waiting, applied], 60_000);
   await page.locator("[data-final]").waitFor();
   assert.deepEqual(await waitsOf(page, 4), [5000, 5000, 1000, 5000]);
-  await page.close();
+  await close(page);
 });
 
 const dialogs = `
@@ -107,12 +127,12 @@ void test("session.js shows its warning also after failed answers", async () => 
   await page.locator("#session-warning").waitFor();
   assert.deepEqual(await waitsOf(page, 9), [8000, 1000, 2000, 4000, 8000, 10_000, 10_000, 1000, 10_000]);
   assert.equal(await page.locator("#session-warning").isVisible(), true);
-  await page.close();
+  await close(page);
 });
 
 void test("session.js shows the end of the session also after failed answers", async () => {
   const page = await open("session.js", dialogs, [timeLeft(280), failed, failed, { status: 403, body: "" }]);
   await page.locator("#session-ended").waitFor();
   assert.deepEqual(await waitsOf(page, 3), [10_000, 1000, 2000]);
-  await page.close();
+  await close(page);
 });
