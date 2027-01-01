@@ -15,6 +15,11 @@ HELM_IMAGE := alpine/helm:4.3.3@sha256:7a67b35df96f2ebc295072d4748a82853224c8ea7
 export GRYPE_IMAGE := anchore/grype:v0.124.0@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77
 export INSTALLER_IMAGE := alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
 
+# The image of the product, so the tests use the same version of Rspamd.
+RSPAMD_IMAGE = $(shell sed -n 's/^FROM \(rspamd\/rspamd:.*\)$$/\1/p' content-filter/Dockerfile)
+# Each one is a file in content-filter/tests/.
+LUA_TESTS := faulty readings random
+
 GO_MODULES := config-api smtp-access admin-ui log-filter
 USER_ARGS := -u $(shell id -u):$(shell id -g)
 GO_RUN := docker run --rm $(USER_ARGS) -v $(CURDIR):/src -v $(CURDIR)/.cache/go:/cache \
@@ -130,11 +135,12 @@ check-lua:
 	@echo "== lua: Luacheck"
 	@$(FIND) -name '*.lua' -print0 | xargs -0 docker run --rm -v $(CURDIR):/src:ro -w /src $(LUACHECK_IMAGE) --std luajit --globals rspamd_config --max-cyclomatic-complexity 10 --
 	@docker run --rm $(USER_ARGS) -e HOME=/tmp -v $(CURDIR):/src -w /src $(GO_IMAGE) tools/check-lua-types.sh
-	@for test in faulty random; do \
-		echo "== lua: the own rules of Rspamd with $$test input"; \
+	@for test in $(LUA_TESTS); do \
+		echo "== lua: the own rules of Rspamd, test $$test.lua"; \
 		docker run --rm --network none -v $(CURDIR)/content-filter:/src:ro -e F2_RULES=/src/local.d -e F2_SEED -e F2_COUNT --entrypoint rspamadm \
-			$$(sed -n 's/^FROM \(rspamd\/rspamd:.*\)$$/\1/p' content-filter/Dockerfile) lua /src/tests/$$test.lua; \
+			$(RSPAMD_IMAGE) lua /src/tests/$$test.lua; \
 	done
+	@tools/check-lua-coverage.sh $(RSPAMD_IMAGE) $(LUA_TESTS)
 
 check-helm:
 	@echo "== helm: lint"
