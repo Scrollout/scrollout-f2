@@ -24,6 +24,9 @@ for file in contracts/*.openapi.yaml; do
   }
 done
 
+step "contracts: Spectral"
+(cd contracts && npx spectral lint --fail-severity=hint ./*.openapi.yaml)
+
 step "acceptance tests: tsc"
 (cd tests/acceptance && npm run --silent types)
 
@@ -42,8 +45,8 @@ fi
 step "Oxlint"
 PATH="${PWD}/tests/acceptance/node_modules/.bin:${PATH}" oxlint .
 
-step "ignored values: tsc and tests of the check"
-(cd tools/ignored-values && npm run --silent types && node --test --test-reporter=dot && npx ast-grep test --skip-snapshot-tests)
+step "ignored values: tsc and tests of the rules for Lua"
+(cd tools/ignored-values && npm run --silent types && npx ast-grep test --skip-snapshot-tests)
 
 step "ignored values: TypeScript and JavaScript"
 node tools/ignored-values/check.ts tests/acceptance admin-ui tools/ignored-values
@@ -57,5 +60,11 @@ fi
 mapfile -t lua_list <<<"${lua_files}"
 tools/ignored-values/node_modules/.bin/ast-grep scan --config tools/ignored-values/sgconfig.yml "${lua_list[@]}"
 
-step "scripts of the admin UI: tests"
-(cd tests/acceptance && node --test --test-reporter=dot "scripts/*.test.ts")
+step "fast tests of TypeScript and JavaScript"
+# Only the scripts of the admin UI and the check for ignored values count. The other files are code of the acceptance tests.
+node --test --experimental-test-coverage --test-coverage-include-all \
+  --test-coverage-include="admin-ui/static/*.js" --test-coverage-include="tools/ignored-values/check.ts" \
+  --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=/tmp/coverage.lcov \
+  "tests/acceptance/scripts/*.test.ts" tools/ignored-values/check.test.ts
+share=$(awk -F: '$1 == "LF" { all += $2 } $1 == "LH" { run += $2 } END { if (!all) exit 1; printf "%.1f", 100 * run / all }' /tmp/coverage.lcov)
+step "coverage: ${share}% of the lines of TypeScript and JavaScript"

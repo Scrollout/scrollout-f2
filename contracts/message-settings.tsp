@@ -13,7 +13,19 @@ using TypeSpec.OpenAPI;
  * - After each answer other than `200`, Rspamd has no symbol `F2_SETTINGS`, and the sender gets `451 4.3.0`.
  */
 @service(#{ title: "Scrollout F2 message settings" })
-@info(#{ version: "0.1.0" })
+@info(#{
+  version: "0.1.0",
+  contact: #{
+    name: "Scrollout F2",
+    url: "https://github.com/Scrollout/scrollout-f2-gateway",
+  },
+  license: #{
+    name: "MIT",
+    url: "https://github.com/Scrollout/scrollout-f2-gateway/blob/main/LICENSE",
+  },
+})
+@server("http://smtp-access:8080", "Inside the cluster")
+@tagMetadata("messages", #{ description: "Settings for one message" })
 @useAuth(NoAuth)
 namespace ScrolloutF2.MessageSettings;
 
@@ -51,6 +63,7 @@ model DomainsNotInRevision {
 }
 
 @route("/messageSettings")
+@tag("messages")
 interface Messages {
   /** The settings of the revision with which the message started. `404`: this server does not have the revision. */
   @operationId("getMessageSettings") @post getMessageSettings(

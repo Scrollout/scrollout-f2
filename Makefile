@@ -25,7 +25,7 @@ COMPOSE := docker compose --file deploy/local/compose.yaml
 FIND := find . \( -name node_modules -o -name .cache \) -prune -o
 
 .PHONY: help start stop remove acceptance filter-check mutation-check image-check send test check contracts \
-	check-all check-sql check-sql-text check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts check-tools $(GO_MODULES:%=check-go-%) $(GO_MODULES:%=mutation-check-%)
+	check-all check-sql check-sql-text check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts check-api check-tools $(GO_MODULES:%=check-go-%) $(GO_MODULES:%=mutation-check-%)
 
 help:
 	@echo "Targets: start [LAN_ADDRESS=<address>], stop, remove, check, test, acceptance [PART='<name> ...'], filter-check [STEP=<n>], mutation-check [BASE=<commit>], image-check, send TO=<address> MESSAGE=<name>, contracts"
@@ -77,7 +77,7 @@ check: | .cache/go .cache/npm
 	@$(MAKE) --no-print-directory --jobs=4 --keep-going --output-sync=target check-all
 	@echo "All checks passed."
 
-check-all: check-sql check-sql-text check-private-links check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts $(GO_MODULES:%=check-go-%)
+check-all: check-sql check-sql-text check-private-links check-node check-shell check-docker check-lua check-helm check-chart check-install check-platform check-parts check-api $(GO_MODULES:%=check-go-%)
 
 .cache/go .cache/npm:
 	@mkdir -p $@
@@ -155,6 +155,10 @@ check-platform:
 
 check-parts:
 	@tools/check-parts.sh
+
+# BASE=<commit> is the older version. Without it, the main branch on GitHub.
+check-api: check-tools
+	@tools/check-api.sh $(BASE)
 
 # Makes the OpenAPI files again after a change of a TypeSpec source.
 contracts: | .cache/npm

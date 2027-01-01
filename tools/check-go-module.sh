@@ -43,7 +43,13 @@ step "govulncheck"
 /cache/bin/govulncheck ./...
 
 step "unit, contract and integration tests"
-go test -race -count=1 ./...
+mkdir -p /cache/coverage
+profile="/cache/coverage/$(basename "${PWD}").out"
+go test -race -count=1 -coverpkg=./... -coverprofile="${profile}" ./...
+
+# The share of the statements that the tests run. No limit: the mutation check says if the tests also see a fault.
+table=$(go tool cover -func="${profile}")
+step "coverage: ${table##*[[:space:]]} of the statements"
 
 # All targets run at the same time, each with a part of the processors. The output of each one stays together.
 fuzz() {

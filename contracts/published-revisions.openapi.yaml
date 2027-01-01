@@ -2,6 +2,12 @@ openapi: 3.0.0
 info:
   title: Scrollout F2 published revisions and revision state
   version: 0.1.0
+  contact:
+    name: Scrollout F2
+    url: https://github.com/Scrollout/scrollout-f2-gateway
+  license:
+    name: MIT
+    url: https://github.com/Scrollout/scrollout-f2-gateway/blob/main/LICENSE
   description: |-
     Internal calls between `smtp-access` and `config-api`. No proxy exposes them.
 
@@ -9,7 +15,9 @@ info:
     - `smtp-access`, port 8081: `/revisionState`. Only `config-worker` may call it.
     - Each call takes and passes on `traceparent` and `tracestate` (W3C Trace Context).
     - The mesh checks the caller by its workload identity (`AuthorizationPolicy`). A NetworkPolicy also limits it.
-tags: []
+tags:
+  - name: revisions
+    description: Published revisions, and which of them a server uses
 paths:
   /publishedRevisions:
     get:
@@ -19,6 +27,7 @@ paths:
         - name: if-none-match
           in: header
           required: false
+          description: The `ETag` of the last list that the caller got. With an equal one, the answer is `304`.
           schema:
             type: string
       responses:
@@ -41,6 +50,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+      tags:
+        - revisions
   /publishedRevisions/{revision}:
     get:
       operationId: getPublishedRevision
@@ -49,6 +60,7 @@ paths:
         - name: revision
           in: path
           required: true
+          description: Number of the revision.
           schema:
             $ref: '#/components/schemas/RevisionNumber'
       responses:
@@ -70,6 +82,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+      tags:
+        - revisions
   /revisionState:
     get:
       operationId: getRevisionState
@@ -88,6 +102,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+      tags:
+        - revisions
 security:
   - {}
 components:

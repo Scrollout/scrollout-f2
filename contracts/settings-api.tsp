@@ -14,7 +14,26 @@ using TypeSpec.OpenAPI;
  * - The API takes no cookie.
  */
 @service(#{ title: "Scrollout F2 settings API" })
-@info(#{ version: "0.1.0" })
+@info(#{
+  version: "0.1.0",
+  contact: #{
+    name: "Scrollout F2",
+    url: "https://github.com/Scrollout/scrollout-f2-gateway",
+  },
+  license: #{
+    name: "MIT",
+    url: "https://github.com/Scrollout/scrollout-f2-gateway/blob/main/LICENSE",
+  },
+})
+@tagMetadata("users", #{ description: "The caller" })
+@tagMetadata(
+  "domains",
+  #{ description: "Hosted domains with their values in use" }
+)
+@tagMetadata(
+  "changes",
+  #{ description: "Who changed what and when, and the result" }
+)
 @server(
   "https://{apiHost}",
   "Admin network",
@@ -266,10 +285,10 @@ interface Domains {
     | AccessErrors;
 
   /** The values in use of one domain. Values of a failed change are not here. Upper and lower case are equal. */
-  @operationId("getDomain") @get getDomain(@path domain: DomainName):
-    | FoundDomain
-    | NotFound
-    | AccessErrors;
+  @operationId("getDomain") @get getDomain(
+    /** Name of the hosted domain. */
+    @path domain: DomainName,
+  ): FoundDomain | NotFound | AccessErrors;
 
   /**
    * Add a domain or change its values. Stores one new revision.
@@ -279,9 +298,15 @@ interface Domains {
    * - Neither: `428`. Both, or a list of tags, or `If-Match: *`: `400`.
    */
   @operationId("putDomain") @put putDomain(
+    /** Name of the hosted domain. */
     @path domain: DomainName,
+
+    /** Only to change a domain: its `ETag`. */
     @header ifMatch?: string,
+
+    /** Only to add a domain. */
     @header ifNoneMatch?: "*",
+
     @body values: DomainValues,
   ):
     | Stored
@@ -300,8 +325,10 @@ interface Domains {
 interface Changes {
   /** Change records of one domain, newest first. Empty if the domain never had a change. */
   @operationId("listChanges") @get listChanges(
+    /** Name of the domain. */
     @query domain: DomainName,
 
+    /** The highest number of changes in the answer. */
     @query
     @minValue(1)
     @maxValue(100)
@@ -312,8 +339,8 @@ interface Changes {
   ): Found<ChangeList> | Malformed | AccessErrors;
 
   /** Who, what and when of one change, and its result. */
-  @operationId("getChange") @get getChange(@path revision: RevisionNumber):
-    | Found<Change>
-    | NotFound
-    | AccessErrors;
+  @operationId("getChange") @get getChange(
+    /** Number of the revision that the change stored. */
+    @path revision: RevisionNumber,
+  ): Found<Change> | NotFound | AccessErrors;
 }
