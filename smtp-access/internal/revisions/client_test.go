@@ -93,6 +93,23 @@ func TestOnlyAGoodAnswerIsAList(t *testing.T) {
 	}
 }
 
+// What came before the end of the connection is complete JSON. A list without its last revisions would end settings that are in use.
+func TestACutAnswerIsNoList(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "1000")
+		_, _ = fmt.Fprint(w, `{"newestApplied":1,"revisions":[1],"refused":[]}`)
+	}))
+	defer server.Close()
+	client := expect.Must(NewClient(server.URL))
+	if list, err := client.List(t.Context()); err == nil {
+		t.Errorf("a cut answer counts as the list %v", list)
+	}
+	if content, err := client.Revision(t.Context(), 1); err == nil {
+		t.Errorf("a cut answer counts as the revision %s", content)
+	}
+}
+
 func TestFiveFaultsStopTheCalls(t *testing.T) {
 	t.Parallel()
 	status, body := http.StatusInternalServerError, ""

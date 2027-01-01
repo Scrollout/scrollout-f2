@@ -195,8 +195,15 @@ func TestClientNeedsEachServer(t *testing.T) {
 	defer broken.Close()
 	noJSON := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, "<html>") }))
 	defer noJSON.Close()
+	// The connection ends before the announced end of the answer. What came is complete JSON.
+	cut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "1000")
+		_, _ = fmt.Fprint(w, state)
+	}))
+	defer cut.Close()
 	for name, list := range map[string]addresses{
 		"no server": {}, "one with an error": {good.URL, broken.URL}, "one without JSON": {good.URL, noJSON.URL}, "one away": {good.URL, "http://127.0.0.1:1"},
+		"one with a cut answer": {good.URL, cut.URL},
 	} {
 		if states, err := expect.Must(apply.NewClient(list)).States(t.Context()); err == nil {
 			t.Errorf("%s: %v", name, slices.Clone(states))

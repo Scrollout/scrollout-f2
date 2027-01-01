@@ -287,6 +287,15 @@ func TestTheStoreIsAway(t *testing.T) {
 	if err == nil || errors.Is(err, database.ErrNotFound) {
 		t.Errorf("got %v, want a fault of the database", err)
 	}
+	// Without a connection, nobody asks the provider for new tokens: the old refresh token would be used, and the new one lost.
+	renewed := false
+	err = s.RenewSession(t.Context(), hash("a"), func(database.Session) (database.Change, error) {
+		renewed = true
+		return database.Change{}, nil
+	})
+	if err == nil || errors.Is(err, database.ErrNotFound) || errors.Is(err, database.ErrBusy) || renewed {
+		t.Errorf("got %v, want a fault of the database; asked for new tokens: %v", err, renewed)
+	}
 }
 
 // A session cannot stay and go at the same time, and it has no empty tokens.

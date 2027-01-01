@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/actor"
 	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/apply"
 	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/changes"
+	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/database/databasetest"
 	"github.com/Scrollout/scrollout-f2-gateway/config-api/internal/settings"
 	"github.com/Scrollout/scrollout-f2-shared/expect"
 	"github.com/Scrollout/scrollout-f2-shared/platform"
@@ -314,6 +316,15 @@ func TestTheNameOfAPerson(t *testing.T) {
 	}
 }
 
+// The signature is correct, but a claim has another type than OpenID Connect permits.
+func TestATokenWithAClaimOfAnotherType(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	sent := get("/domains")
+	sent.header = map[string]string{"Authorization": "Bearer " + s.provider.token(t, map[string]any{"name": 7})}
+	wantAnswer(t, "name as a number", s.settings.send(t, sent), http.StatusUnauthorized, "unauthenticated")
+}
+
 func TestProviderIsAway(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
@@ -556,6 +567,30 @@ func TestStoreIsAway(t *testing.T) {
 	}
 	if !strings.Contains(s.log.String(), "circuit breaker is open") {
 		t.Error("the circuit breaker did not open")
+	}
+}
+
+//go:embed testdata/damage.sql
+var damage string
+
+// A damaged row is a fault of this service. The caller gets no part of it, and the log has the cause.
+func TestADamagedRowIsAFault(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	stored := s.as(t, put("/domains/a.example", goodBody, "If-None-Match", "*"))
+	wantAnswer(t, "add", stored, http.StatusAccepted, "")
+	tag := s.as(t, get("/domains/a.example")).header.Get("ETag")
+	expect.NoError(t, s.database.Run(t.Context(), databasetest.Migration, damage))
+	for i, sent := range []call{
+		get("/domains"), get("/domains/a.example"), get("/changes?domain=a.example"), get(stored.header.Get("Location")),
+		put("/domains/a.example", goodBody, "If-Match", tag),
+	} {
+		got := s.as(t, sent)
+		wantAnswer(t, sent.method+" "+sent.path, got, http.StatusInternalServerError, "internal")
+		if detail, isThere := got.body["detail"]; isThere {
+			t.Errorf("%s: the answer names the cause: %v", sent.path, detail)
+		}
+		expect.Equal(t, "entries with the cause after "+sent.path, strings.Count(s.log.String(), `"msg":"request failed"`), i+1)
 	}
 }
 
