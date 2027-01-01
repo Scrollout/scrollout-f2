@@ -112,6 +112,21 @@ type pause time.Duration
 
 func (p pause) Read([]byte) (int, error) { time.Sleep(time.Duration(p)); return 0, io.EOF }
 
+// The security team looks up the complete addresses. A bounce has no sender.
+func TestTheLogHasTheCompleteAddresses(t *testing.T) {
+	t.Parallel()
+	for _, sender := range []string{"a=b@x", ""} {
+		var log strings.Builder
+		p := expect.Must(New(slog.New(slog.NewJSONHandler(&log, nil)), &revisionstest.Settings{}))
+		_ = ask(t, p, strings.Replace(recipient("1", "User@A.Example"), "sender=a=b@x", "sender="+sender, 1))
+		var line map[string]any
+		expect.NoError(t, json.Unmarshal([]byte(log.String()), &line))
+		for name, want := range map[string]string{"sender": sender, "recipient": "User@A.Example", "domain": "a.example", "sourceAddress": "192.0.2.1"} {
+			expect.Equal(t, name+" of the log line", line[name], any(want))
+		}
+	}
+}
+
 // The load test compares this time with its threshold. It has the decision, but not the wait for the request.
 func TestTheLogHasTheTimeOfEachAnswer(t *testing.T) {
 	t.Parallel()
@@ -178,7 +193,7 @@ func FuzzReadRequest(f *testing.F) {
 		if !strings.HasSuffix(used, "\n") || strings.Contains(strings.TrimSuffix(used, "\n"), "\n\n") {
 			t.Errorf("read %q", used)
 		}
-		values := expect.Must(json.Marshal([]string{got.kind, got.state, got.instance, got.recipient, got.client}))
+		values := expect.Must(json.Marshal([]string{got.kind, got.state, got.instance, got.sender, got.recipient, got.client}))
 		if strings.Contains(string(values), `\n`) && !strings.Contains(used, `\n`) {
 			t.Errorf("a value has a line break: %s", values)
 		}

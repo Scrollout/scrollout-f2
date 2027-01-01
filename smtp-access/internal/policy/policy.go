@@ -56,6 +56,7 @@ func (p *Policy) Answer(ctx context.Context, reader *bufio.Reader) ([]byte, erro
 	start := time.Now()
 	action := p.decide(asked)
 	p.logger.InfoContext(ctx, "recipient answered", slog.String("instance", asked.instance), slog.String("sourceAddress", asked.client),
+		slog.String("sender", asked.sender), slog.String("recipient", asked.recipient),
 		slog.String("domain", domainOf(asked.recipient)), slog.String("action", action),
 		slog.Int64("durationMs", time.Since(start).Milliseconds()))
 	return []byte("action=" + action + "\n\n"), nil

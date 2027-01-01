@@ -12,14 +12,15 @@ import (
 
 // request has the attributes that this service uses. An absent one is empty.
 type request struct {
-	kind, state, instance, recipient, client string
+	kind, state, instance, sender, recipient, client string
 }
 
 // readRequest reads lines "name=value" up to an empty line.
 func readRequest(reader *bufio.Reader) (request, error) {
 	var r request
 	fields := map[string]*string{
-		"request": &r.kind, "protocol_state": &r.state, "instance": &r.instance, "recipient": &r.recipient, "client_address": &r.client,
+		"request": &r.kind, "protocol_state": &r.state, "instance": &r.instance,
+		"sender": &r.sender, "recipient": &r.recipient, "client_address": &r.client,
 	}
 	for size := 0; ; {
 		line, err := readLine(reader, tcp.MaxRequest-size)

@@ -64,7 +64,7 @@ async function useEachPart(page: Page): Promise<Readonly<Record<string, (logs: A
     "config-read": (logs) => hasEvent(linesOf(logs, "config-read"), "GET /domains/{domain}", read.id),
     "config-write": (logs) => hasEvent(linesOf(logs, "config-write"), "changeStored", write.id),
     "config-worker": (logs) => hasEvent(linesOf(logs, "config-worker"), "changeApplied", revision),
-    "smtp-access": (logs) => hasEvent(linesOf(logs, "smtp-access"), "recipient answered", domain),
+    "smtp-access": (logs) => hasEvent(linesOf(logs, "smtp-access"), "recipient answered", `"sender":"${sender}","recipient":"user@${domain}"`),
     keycloak: (logs) => linesOf(logs, "keycloak").some((line) => /\bLOGIN\b/u.test(line) && line.includes(user)),
     "mta-in": (logs) => linesOf(logs, "mta-in").some((line) => line.includes(`from=<${sender}>`)),
     "content-filter": (logs) => linesOf(logs, "content-filter").some((line) => line.includes(`id: <${message.id}@`)),
