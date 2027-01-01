@@ -68,3 +68,5 @@ node --test --experimental-test-coverage --test-coverage-include-all \
   "tests/acceptance/scripts/*.test.ts" tools/ignored-values/check.test.ts
 share=$(awk -F: '$1 == "LF" { all += $2 } $1 == "LH" { run += $2 } END { if (!all) exit 1; printf "%.1f", 100 * run / all }' /tmp/coverage.lcov)
 step "coverage: ${share}% of the lines of TypeScript and JavaScript"
+step "the coverage reaches its limit"
+tools/check-coverage.sh "${share}%"

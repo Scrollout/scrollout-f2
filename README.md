@@ -16,7 +16,7 @@ Scrollout F2 is an email gateway. There is no release yet.
 | `make start` | Builds and starts the complete system on this machine. `LAN_ADDRESS=<address of this machine>` lets browsers on other computers reach it. |
 | `make stop` | Stops the system and keeps all data |
 | `make remove` | Stops the system and deletes all data. It asks first. |
-| `make check` | Runs static analysis, contract checks and the fast tests, and shows their coverage. It compares the API contracts with `main` on GitHub, or with `BASE=<commit>`. |
+| `make check` | Runs static analysis, contract checks and the fast tests, and shows their coverage, which must be at least 90%. It compares the API contracts with `main` on GitHub, or with `BASE=<commit>`. |
 | `make test` | Runs only the Go tests, without the other checks |
 | `make mutation-check` | Changes one condition of the Go code at a time and checks that a test fails. It needs minutes. `BASE=<commit>` checks only the lines that are new since then. |
 | `make acceptance` | Runs all acceptance tests. `PART=<name>` runs one part, `PART="<name> <name>"` several. |

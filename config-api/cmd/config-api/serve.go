@@ -35,11 +35,7 @@ func serveWorker(ctx context.Context, config *platform.Config, logger *slog.Logg
 	if err != nil {
 		return fmt.Errorf("account of this pod: %w", err)
 	}
-	pods, err := apply.NewPods(kubernetes, namespace, set, strings.TrimPrefix(statePort, ":"))
-	if err != nil {
-		return err
-	}
-	client, err := apply.NewClient(pods)
+	client, err := newClient(kubernetes, namespace, set, strings.TrimPrefix(statePort, ":"))
 	if err != nil {
 		return err
 	}
@@ -59,6 +55,15 @@ func serveWorker(ctx context.Context, config *platform.Config, logger *slog.Logg
 		return err
 	}
 	return service.Run(ctx)
+}
+
+// newClient asks each mail server of this set for its state.
+func newClient(kubernetes *rest.Config, namespace, set, port string) (*apply.Client, error) {
+	pods, err := apply.NewPods(kubernetes, namespace, set, port)
+	if err != nil {
+		return nil, err
+	}
+	return apply.NewClient(pods)
 }
 
 // apiSettings are the settings of the process types read and write.

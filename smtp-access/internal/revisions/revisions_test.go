@@ -731,6 +731,33 @@ func TestTheNewestAppliedRevisionIsNeverTooOld(t *testing.T) {
 }
 
 // Each second counts for a change, so only a second try waits.
+// stopping ends the program while it fetches a revision.
+type stopping struct {
+	*source
+	stop func()
+}
+
+func (s stopping) Revision(ctx context.Context, number Number) ([]byte, error) {
+	s.stop()
+	return s.source.Revision(ctx, number)
+}
+
+// The end of this server says nothing about the revision, so the revision is not refused.
+func TestAStopBetweenTwoTriesRefusesNothing(t *testing.T) {
+	t.Parallel()
+	s := start(t, t.TempDir(), newSource(1))
+	s.round(t)
+	s.source.list.Revisions = []Number{1, 2}
+	s.source.content[2] = "<html>"
+	ctx, stop := context.WithCancel(t.Context())
+	s.Revisions.source = stopping{s.source, stop}
+	if err := s.Round(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("Round = %v", err)
+	}
+	s.expect(t, "after the stop", 1, nil, nil)
+	expect.Equal(t, "fetched revisions", fmt.Sprint(s.source.fetched), "[1 2]")
+}
+
 func TestTheFirstTryDoesNotWait(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

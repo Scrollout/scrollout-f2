@@ -46,6 +46,8 @@ type Provider struct {
 	NoLogout atomic.Bool
 	// NoLifetime and NoRefresh leave out "expires_in" and the refresh token. RFC 6749, section 5.1, permits both.
 	NoLifetime, NoRefresh atomic.Bool
+	// NoNewID leaves out the ID token after a refresh. OpenID Connect Core 1.0, section 12.2, permits it.
+	NoNewID atomic.Bool
 	// Methods are the published ways to send the client secret, and the provider accepts no other one. Without them, it publishes no
 	// list and accepts HTTP Basic, the default of OpenID Connect Discovery 1.0. Set them before the first request.
 	Methods []string
@@ -197,6 +199,9 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	answer := map[string]any{"access_token": "access-" + rand.Text(), "id_token": id, "token_type": "Bearer"}
 	if !p.NoRefresh.Load() {
 		answer["refresh_token"] = "refresh-" + rand.Text()
+	}
+	if p.NoNewID.Load() && r.PostFormValue("grant_type") == "refresh_token" {
+		delete(answer, "id_token")
 	}
 	if !p.NoLifetime.Load() {
 		answer["expires_in"] = 300

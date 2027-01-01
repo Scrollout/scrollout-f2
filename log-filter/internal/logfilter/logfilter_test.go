@@ -2,7 +2,9 @@ package logfilter_test
 
 import (
 	"bytes"
+	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -130,6 +132,43 @@ func (n *notifier) Write(line []byte) (int, error) {
 		n.next = n.next[1:]
 	}
 	return n.text.Write(line)
+}
+
+// full takes no byte, e.g. as a disk without space.
+type full struct{}
+
+func (full) Write([]byte) (int, error) { return 0, errors.New("no space") }
+
+// The program writes more than a pipe can hold, so it ends only if the filter reads on.
+func TestAFailedWriteOfTheLog(t *testing.T) {
+	t.Parallel()
+	const script = "head -c 200000 /dev/zero; echo end >&2"
+	var stderr bytes.Buffer
+	_, err := logfilter.Run("/bin/sh", []string{"-c", script}, full{}, &stderr, nil)
+	if err == nil || err.Error() != "copy the log of /bin/sh: no space" || stderr.String() != "end\n" {
+		t.Errorf("got %v and %q", err, stderr.String())
+	}
+}
+
+// reaper waits for the program itself, so the filter cannot get its exit code any more.
+type reaper struct{}
+
+func (reaper) Write(line []byte) (int, error) {
+	number, err := strconv.Atoi(strings.TrimSpace(string(line)))
+	if err != nil {
+		return 0, err
+	}
+	_, err = syscall.Wait4(number, nil, 0, nil)
+	return len(line), err
+}
+
+// An unknown end must not look like the exit code 0.
+func TestAProgramWithoutAnExitCode(t *testing.T) {
+	t.Parallel()
+	_, err := logfilter.Run("/bin/sh", []string{"-c", "echo $$"}, reaper{}, &bytes.Buffer{}, nil)
+	if !errors.Is(err, syscall.ECHILD) || !strings.HasPrefix(err.Error(), "wait for /bin/sh: ") {
+		t.Errorf("got %v", err)
+	}
 }
 
 func TestUnknownProgram(t *testing.T) {

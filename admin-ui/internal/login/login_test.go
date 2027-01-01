@@ -467,6 +467,31 @@ func TestRefresh(t *testing.T) {
 	}
 }
 
+// The logout needs an ID token, so the old one stays.
+func TestARefreshWithoutANewIDToken(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.NoNewID.Store(true)
+	got, err := s.client.Refresh(t.Context(), account.Account{Issuer: s.provider.Issuer, Subject: "7"}, session.Tokens{Refresh: "refresh", ID: "old"})
+	expect.NoError(t, err)
+	expect.Equal(t, "ID token", got.ID, "old")
+	if !strings.HasPrefix(got.Access, "access-") {
+		t.Errorf("got the tokens %+v", got)
+	}
+}
+
+// An ID token for another client can be a fault of the provider, so the session does not end. But nobody gets its tokens.
+func TestARefreshWithAnIDTokenForAnotherClient(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.Claim("aud", "another-client")
+	got, err := s.client.Refresh(t.Context(), account.Account{Issuer: s.provider.Issuer, Subject: "7"}, session.Tokens{Refresh: "refresh", ID: "old"})
+	if err == nil || errors.Is(err, session.ErrRefused) || !strings.Contains(err.Error(), "check the new ID token") {
+		t.Errorf("got the error %v", err)
+	}
+	expect.Equal(t, "tokens", got, session.Tokens{})
+}
+
 // A wrong client secret is a fault of the site. It must not end the sessions of all people.
 func TestAWrongSecretEndsNoSession(t *testing.T) {
 	t.Parallel()
