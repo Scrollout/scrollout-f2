@@ -103,6 +103,9 @@ export function normalMail(recipient: string): Message[] {
   for (const [name, parts] of Object.entries(normalParts)) {
     void messages.push({ name: `own/${name}, after a text`, text: partAfterText(recipient, ...parts), levels: [1, 5, 10] });
   }
+  // Rspamd has a list of domains whose mail must pass DMARC.
+  const fromListedDomain = partAlone(recipient, text(cleanLine)).replace(/^From: .*$/mu, "From: A <a@paypal.com>");
+  void messages.push({ name: "own/a mail from a domain on the DMARC list of Rspamd", text: fromListedDomain, levels: [1, 5, 10] });
   void messages.push(
     { name: "own/a text of 25 MiB with many signs", text: manySigns(recipient), levels: [10] },
     { name: "own/a text of 25 MiB with the most readings", text: mostReadings(recipient), levels: [10] },
