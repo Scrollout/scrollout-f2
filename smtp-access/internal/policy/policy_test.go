@@ -161,6 +161,22 @@ func TestTheNumberOfMessagesHasALimit(t *testing.T) {
 	}
 }
 
+// checkEnd permits an orderly end of the connection only before the first character of a request.
+func checkEnd(t *testing.T, text string, err error) {
+	t.Helper()
+	if text != "" && errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("%q counts as an orderly end", text)
+	}
+}
+
+// checkOneRequest needs a text that ends with its first empty line. The text after it belongs to the next request.
+func checkOneRequest(t *testing.T, used string) {
+	t.Helper()
+	if !strings.HasSuffix(used, "\n") || strings.Contains(strings.TrimSuffix(used, "\n"), "\n\n") {
+		t.Errorf("read %q", used)
+	}
+}
+
 func FuzzReadRequest(f *testing.F) {
 	f.Add(recipient("1", "u@a.example"))
 	f.Add("a=\n\nb")
@@ -168,16 +184,12 @@ func FuzzReadRequest(f *testing.F) {
 		reader := bufio.NewReaderSize(strings.NewReader(text), 16)
 		got, err := readRequest(reader)
 		if err != nil {
-			if text != "" && errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-				t.Errorf("%q counts as an orderly end", text)
-			}
+			checkEnd(t, text, err)
 			return
 		}
 		rest, _ := io.ReadAll(reader)
 		used := strings.TrimSuffix(text, string(rest))
-		if !strings.HasSuffix(used, "\n") || strings.Contains(strings.TrimSuffix(used, "\n"), "\n\n") {
-			t.Errorf("read %q", used)
-		}
+		checkOneRequest(t, used)
 		values := expect.Must(json.Marshal([]string{got.kind, got.state, got.instance, got.recipient, got.client}))
 		if strings.Contains(string(values), `\n`) && !strings.Contains(used, `\n`) {
 			t.Errorf("a value has a line break: %s", values)

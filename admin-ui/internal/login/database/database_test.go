@@ -103,6 +103,14 @@ func TestSessionLimits(t *testing.T) {
 	}
 }
 
+// hasJustStarted needs nearly the complete time. The test itself takes a little of it.
+func hasJustStarted(t *testing.T, what string, left, complete time.Duration) {
+	t.Helper()
+	if left > complete || left < complete-10*time.Second {
+		t.Errorf("%s: a new session has %s, want %s or a little less", what, left, complete)
+	}
+}
+
 func TestChangesOfASession(t *testing.T) {
 	t.Parallel()
 	opened := databasetest.New(t)
@@ -111,10 +119,8 @@ func TestChangesOfASession(t *testing.T) {
 	_ = addSession(t, s, "b", "2")
 	got, err := read(t, s, "a")
 	expect.NoError(t, err)
-	if got.LeftInTotal > 24*time.Hour || got.LeftInTotal < 24*time.Hour-10*time.Second ||
-		got.LeftWithoutActivity > time.Hour || got.LeftWithoutActivity < time.Hour-10*time.Second {
-		t.Errorf("a new session has %s in total, and %s without activity", got.LeftInTotal, got.LeftWithoutActivity)
-	}
+	hasJustStarted(t, "time in total", got.LeftInTotal, 24*time.Hour)
+	hasJustStarted(t, "time without activity", got.LeftWithoutActivity, time.Hour)
 	got.LeftInTotal, got.LeftWithoutActivity = 0, 0
 	expect.Equal(t, "session", got, database.Session{ID: hash("a"), Account: person("1"), Tokens: []byte("sealed 1")})
 

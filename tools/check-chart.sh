@@ -103,13 +103,11 @@ check_trust_of() {
   [[ ${text} != "${other}" ]] || fail "own CA: a new certificate does not restart $1"
 }
 
-# A provider whose certificate comes from the CA of the company. It compares with the output of check_own_provider.
-check_own_ca() {
-  local part name map worker own_worker company_ca='-----BEGIN CERTIFICATE-----
-MIIBcompanyCA+/=
------END CERTIFICATE-----'
-  write_ca "${work}/ca.yaml" "${company_ca}"
-  write_ca "${work}/other-ca.yaml" "${company_ca/company/another}"
+# render_with_ca <certificate> <another certificate>: the outputs "ca" and "other-ca". It ends at the first one that the chart refuses.
+render_with_ca() {
+  local name
+  write_ca "${work}/ca.yaml" "$1"
+  write_ca "${work}/other-ca.yaml" "$2"
   for name in ca other-ca; do
     render "${work}/${name}" "${own[@]}" "${networks[@]}" --values "${work}/${name}.yaml"
     if [[ ${rendered} == no ]]; then
@@ -117,13 +115,28 @@ MIIBcompanyCA+/=
       return
     fi
   done
-  map=$(document "${work}/ca" ConfigMap identity-provider-ca | sed 's/^ *//')
-  [[ ${map} == *"${company_ca}"* ]] || fail "own CA: no ConfigMap has the certificate"
-  for part in admin-ui config-read config-write; do check_trust_of "${part}"; done
+}
+
+# The worker does not call the provider, so the certificate changes nothing there. It compares with the output of check_own_provider.
+check_worker_without_ca() {
+  local worker own_worker
   worker=$(document "${work}/ca" Deployment config-worker)
   own_worker=$(document "${work}/own" Deployment config-worker)
   if [[ -z ${worker} ]]; then fail "own CA: no Deployment config-worker"; fi
   [[ ${worker} == "${own_worker}" ]] || fail "own CA: it changes config-worker"
+}
+
+# A provider whose certificate comes from the CA of the company.
+check_own_ca() {
+  local part map company_ca='-----BEGIN CERTIFICATE-----
+MIIBcompanyCA+/=
+-----END CERTIFICATE-----'
+  render_with_ca "${company_ca}" "${company_ca/company/another}"
+  if [[ ${rendered} == no ]]; then return; fi
+  map=$(document "${work}/ca" ConfigMap identity-provider-ca | sed 's/^ *//')
+  [[ ${map} == *"${company_ca}"* ]] || fail "own CA: no ConfigMap has the certificate"
+  for part in admin-ui config-read config-write; do check_trust_of "${part}"; done
+  check_worker_without_ca
 }
 
 # No part needs a volume provider: each volume is a folder on a server that the values name.

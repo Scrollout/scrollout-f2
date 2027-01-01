@@ -4,11 +4,13 @@ import (
 	"io/fs"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	adminui "github.com/Scrollout/scrollout-f2-gateway/admin-ui"
+	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
 
 // luminance is the relative luminance of WCAG 2.1.
@@ -40,32 +42,54 @@ func colours(css string) map[string]string {
 	return found
 }
 
-// usedPairs finds each colour of a text, an edge or the focus ring in app.css.
-func usedPairs(t *testing.T, css string) map[pair]bool {
-	t.Helper()
-	found := map[pair]bool{}
+// colourUse is one property with a colour, and the rule that has it.
+type colourUse struct {
+	selector, content, property, colour string
+}
+
+// colourUses finds each colour of a text, an edge or the focus ring.
+func colourUses(css string) []colourUse {
+	var found []colourUse
 	rule := regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`)
 	use := regexp.MustCompile(`(?m)^\s*(color|outline|border[a-z-]*):[^;]*var\((--color-[a-z-]+)\)`)
-	hasFocusRing := false
 	for _, block := range rule.FindAllStringSubmatch(css, -1) {
 		for _, used := range use.FindAllStringSubmatch(block[2], -1) {
-			property, colour := used[1], used[2]
-			backs, least := []string{"--color-background", "--color-surface"}, 3.0
-			if property == "color" {
-				least = 4.5
-				// Only the main button has its own background.
-				if strings.Contains(block[2], "background: var(--color-accent)") {
-					backs = []string{"--color-accent"}
-				}
-			}
-			for _, back := range backs {
-				found[pair{colour, back, least}] = true
-			}
-			hasFocusRing = hasFocusRing || property == "outline" && strings.TrimSpace(block[1]) == ":focus-visible"
+			found = append(found, colourUse{strings.TrimSpace(block[1]), block[2], used[1], used[2]})
 		}
 	}
-	if !hasFocusRing {
+	return found
+}
+
+func (u colourUse) isFocusRing() bool {
+	return u.property == "outline" && u.selector == ":focus-visible"
+}
+
+// pairs gives the colour on each background that it can have.
+func (u colourUse) pairs() []pair {
+	const background, surface, accent = "--color-background", "--color-surface", "--color-accent"
+	switch {
+	case u.property != "color":
+		return []pair{{u.colour, background, 3}, {u.colour, surface, 3}}
+	case strings.Contains(u.content, "background: var("+accent+")"):
+		// Only the main button has its own background.
+		return []pair{{u.colour, accent, 4.5}}
+	default:
+		return []pair{{u.colour, background, 4.5}, {u.colour, surface, 4.5}}
+	}
+}
+
+// usedPairs gives each pair of colours in app.css once.
+func usedPairs(t *testing.T, css string) map[pair]bool {
+	t.Helper()
+	uses := colourUses(css)
+	if !slices.ContainsFunc(uses, colourUse.isFocusRing) {
 		t.Error("app.css has no focus ring with a colour of tokens.css")
+	}
+	found := map[pair]bool{}
+	for _, use := range uses {
+		for _, p := range use.pairs() {
+			found[p] = true
+		}
 	}
 	return found
 }
@@ -74,17 +98,13 @@ func usedPairs(t *testing.T, css string) map[pair]bool {
 func TestContrastOfAllColours(t *testing.T) {
 	t.Parallel()
 	content, err := fs.ReadFile(adminui.Files, "static/tokens.css")
-	if err != nil {
-		t.Fatal(err)
-	}
+	expect.NoError(t, err)
 	light, dark, found := strings.Cut(string(content), "prefers-color-scheme: dark")
 	if !found {
 		t.Fatal("tokens.css has no dark mode")
 	}
 	look, err := fs.ReadFile(adminui.Files, "static/app.css")
-	if err != nil {
-		t.Fatal(err)
-	}
+	expect.NoError(t, err)
 	pairs := usedPairs(t, string(look))
 	for mode, css := range map[string]string{"light": light, "dark": dark} {
 		values := colours(css)

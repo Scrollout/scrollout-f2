@@ -26,12 +26,8 @@ func TestAnswers(t *testing.T) {
 	t.Parallel()
 	settings := &revisionstest.Settings{}
 	maps := expect.Must(New(settings.Current))
-	if got := ask(t, maps, netstring("domains a.example")); got != netstring("TEMP no settings") {
-		t.Errorf("without settings: %q", got)
-	}
-	if got := ask(t, maps, netstring("bounces To: s@out.example")); got != netstring("TEMP no settings") {
-		t.Errorf("a bounce without settings: %q", got)
-	}
+	expect.Equal(t, "without settings", ask(t, maps, netstring("domains a.example")), netstring("TEMP no settings"))
+	expect.Equal(t, "a bounce without settings", ask(t, maps, netstring("bounces To: s@out.example")), netstring("TEMP no settings"))
 	settings.Use(t, 7, "a.example")
 	for text, want := range map[string]string{
 		"domains a.example":             "OK yes",
@@ -62,17 +58,22 @@ func TestAnswers(t *testing.T) {
 		"bounces Subject: To: s@out.example":     "NOTFOUND ",
 		"bounces":                                "NOTFOUND ",
 	} {
-		if got := ask(t, maps, netstring(text)); got != netstring(want) {
-			t.Errorf("%s: %q, want %q", text, got, want)
-		}
+		expect.Equal(t, text, ask(t, maps, netstring(text)), netstring(want))
 	}
 	for text, want := range map[string]string{
 		"": io.EOF.Error(), "1": io.ErrUnexpectedEOF.Error(), "3:ab": io.ErrUnexpectedEOF.Error(), "1:ab": "the request has no end",
 		":a,": `':' is not a length`, "-1:": `'-' is not a length`, "99999999999999999999:": "the request is too large",
 	} {
-		if got := ask(t, maps, text); got != want {
-			t.Errorf("%q: %q, want %q", text, got, want)
-		}
+		expect.Equal(t, fmt.Sprintf("answer to %q", text), ask(t, maps, text), want)
+	}
+}
+
+// checkStart reads any text. If it has a value, the text must start with the netstring of this value. Only zeros before the length can differ.
+func checkStart(t *testing.T, text string) {
+	t.Helper()
+	got, err := readNetstring(bufio.NewReader(strings.NewReader(text)))
+	if err == nil && !strings.HasPrefix(strings.TrimLeft(text, "0"), strings.TrimLeft(netstring(got), "0")) {
+		t.Errorf("%q gives %q", text, got)
 	}
 }
 
@@ -80,9 +81,7 @@ func FuzzReadNetstring(f *testing.F) {
 	f.Add("3:a b,", "rest")
 	f.Add("0:,", "")
 	f.Fuzz(func(t *testing.T, text, rest string) {
-		if got, err := readNetstring(bufio.NewReader(strings.NewReader(text))); err == nil && !strings.HasPrefix(strings.TrimLeft(text, "0"), strings.TrimLeft(netstring(got), "0")) {
-			t.Errorf("%q gives %q", text, got)
-		}
+		checkStart(t, text)
 		if len(text) > 60000 {
 			return
 		}

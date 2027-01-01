@@ -258,14 +258,16 @@ func TestOnlyOneLayerRepeatsALoad(t *testing.T) {
 	})
 }
 
-// damage changes one character, so the checksum is wrong.
-func (s *server) damage(t *testing.T, name string) {
+// damage changes one character of each file, so its checksum is wrong.
+func (s *server) damage(t *testing.T, names ...string) {
 	t.Helper()
-	file := filepath.Join(s.path, name)
-	content, err := os.ReadFile(file) //nolint:gosec // A file of this test.
-	expect.NoError(t, err)
-	content[len(content)-4] ^= 1
-	expect.NoError(t, os.WriteFile(file, content, 0o600)) //nolint:gosec // A file of this test.
+	for _, name := range names {
+		file := filepath.Join(s.path, name)
+		content, err := os.ReadFile(file) //nolint:gosec // A file of this test.
+		expect.NoError(t, err)
+		content[len(content)-4] ^= 1
+		expect.NoError(t, os.WriteFile(file, content, 0o600)) //nolint:gosec // A file of this test.
+	}
 }
 
 func TestADamagedFileCountsAsAbsent(t *testing.T) {
@@ -299,9 +301,7 @@ func TestAStartUsesNoOlderSettings(t *testing.T) {
 	} {
 		s := start(t, t.TempDir(), newSource(3))
 		s.round(t)
-		for _, file := range test.damaged {
-			s.damage(t, file)
-		}
+		s.damage(t, test.damaged...)
 		away := errors.New("away")
 		absent := slices.Contains(test.damaged, revisionFile(3))
 		// First the control plane is away. Then it gives the list, but no revision.

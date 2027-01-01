@@ -95,13 +95,19 @@ func TestAWrongStartNamesItsFault(t *testing.T) {
 		"settings API without https": {with("F2_SETTINGS_API", "api.example"), nil, "F2_SETTINGS_API"},
 	} {
 		code, output, _ := started(ended, test.settings, test.arguments...)
-		if code != 1 || !strings.Contains(output, "ends with an error") || !strings.Contains(output, test.fault) {
-			t.Errorf("%s: exit code %d, log %s", name, code, output)
-		}
+		wantFault(t, name, code, output, test.fault)
 	}
 	for _, arguments := range [][]string{{"x"}, {"migrate", "x"}} {
 		if code, output, faults := started(ended, good, arguments...); code != 1 || output != "" || !strings.HasPrefix(faults, "admin-ui: ") {
 			t.Errorf("%q: exit code %d, log %q, text %q", arguments, code, output, faults)
 		}
+	}
+}
+
+// wantFault looks for the fault of a wrong start in the log.
+func wantFault(t *testing.T, name string, code int, log, fault string) {
+	t.Helper()
+	if code != 1 || !strings.Contains(log, "ends with an error") || !strings.Contains(log, fault) {
+		t.Errorf("%s: exit code %d, log %s", name, code, log)
 	}
 }

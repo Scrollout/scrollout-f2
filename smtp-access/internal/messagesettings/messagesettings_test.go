@@ -81,11 +81,14 @@ func expectProblem(t *testing.T, name string, recorder *httptest.ResponseRecorde
 	if !strings.Contains(string(description), "\n## "+kind+"\n") {
 		t.Errorf("%s: docs/problems.md does not describe %q", name, kind)
 	}
-	complete := body.Title != "" && recorder.Header().Get("Content-Type") == "application/problem+json"
-	const page = "https://github.com/Scrollout/scrollout-f2-gateway/blob/main/docs/problems.md#"
-	if recorder.Code != status || body.Status != status || body.Type != page+kind || !complete {
-		t.Errorf("%s: %d %+v", name, recorder.Code, body)
+	if body.Title == "" {
+		t.Errorf("%s: the problem has no title", name)
 	}
+	const page = "https://github.com/Scrollout/scrollout-f2-gateway/blob/main/docs/problems.md#"
+	expect.Equal(t, name+", type", body.Type, page+kind)
+	expect.Equal(t, name+", status", recorder.Code, status)
+	expect.Equal(t, name+", status in the body", body.Status, status)
+	expect.Equal(t, name+", content type", recorder.Header().Get("Content-Type"), "application/problem+json")
 }
 
 // The caller gives the field instance to a person who reads the log.

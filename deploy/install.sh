@@ -183,16 +183,8 @@ COMMANDS
   fi
 }
 
-# Each value has its own line, so a failure stops the installation. A text or a condition would hide it.
-admin=$(value .hosts.admin)
-api=$(value .hosts.api)
-login=$(value .hosts.login)
-has_keycloak=$(value .keycloak.enabled)
-
-echo
-echo "Admin UI:      https://${admin}"
-echo "Settings API:  https://${api}"
-if [[ ${has_keycloak} == true ]]; then
+# Prints the address of Keycloak. While its temporary account exists, it also prints how to get it.
+show_keycloak() {
   echo "Keycloak:      https://${login}/admin"
   prepare_first_login
   if [[ ${account} == exists ]]; then
@@ -203,6 +195,17 @@ if [[ ${has_keycloak} == true ]]; then
     printf '  %s --namespace %s get secret keycloak-temporary-account --output %s\n' "${F2_KUBECTL:-kubectl}" "${namespace}" \
       "go-template='Username: {{base64decode .data.username}}{{\"\\n\"}}Password: {{base64decode .data.password}}{{\"\\n\"}}'"
   fi
-fi
+}
+
+# Each value has its own line, so a failure stops the installation. A text or a condition would hide it.
+admin=$(value .hosts.admin)
+api=$(value .hosts.api)
+login=$(value .hosts.login)
+has_keycloak=$(value .keycloak.enabled)
+
+echo
+echo "Admin UI:      https://${admin}"
+echo "Settings API:  https://${api}"
+if [[ ${has_keycloak} == true ]]; then show_keycloak; fi
 echo
 echo "WARNING: For test systems only. This version has no malware scan and no sender authentication."

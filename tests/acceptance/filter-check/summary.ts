@@ -1,4 +1,4 @@
-/** The result of the filter check in Markdown. The workflow on GitHub shows it on the page of the run. */
+/** The result of the filter check: as text for the log, and in Markdown. */
 
 /** Normal messages of one source. `rejected` has one number for each level. */
 export interface Source {
@@ -65,6 +65,36 @@ function rejectedCells(rejected: readonly number[], messages: number): string[] 
   return rejected.map((value) => `${count(value)} (${(messages === 0 ? 0 : (value / messages) * 100).toFixed(1)} %)`);
 }
 
+const lines = (list: readonly Difference[]): string => list.map(({ name, replies, wanted }) => `${name}\t${replies.join("\t")}\t(wanted: ${wanted.join(", ")})`).join("\n");
+
+/** The text for the log. It has each message with a wrong reply. */
+export function logOf({ levels, sources, hidden, newRefusals, delivered, noLongerRejected, temporary, seconds }: Results): string {
+  const rejected = levels.map((level, place) => `${sum(sources.map((source) => source.rejected[place] ?? 0))} at level ${level}`);
+  const texts = [
+    `Normal mail: ${sum(sources.map(({ messages }) => messages))} messages. Rejected: ${rejected.join(", ")}.`,
+    `Hostile mail: ${sum(hidden.map(({ messages }) => messages))} messages, each one must get a refusal.`,
+    `Mail with a temporary reply: ${temporary.messages} messages.`,
+    `Time: ${seconds} s.`,
+  ];
+  if (noLongerRejected.length > 0) {
+    void texts.push(`\nNo longer rejected. Remove these lines from known-refusals.tsv:\n${lines(noLongerRejected)}`);
+  }
+  if (newRefusals.length > 0) {
+    void texts.push(`\n${newRefusals.length} new refusals of normal mail:\n${lines(newRefusals)}`);
+  }
+  if (delivered.length > 0) {
+    void texts.push(`\n${delivered.length} hostile messages without a refusal:\n${lines(delivered)}`);
+  }
+  if (temporary.wrong.length > 0) {
+    void texts.push(`\n${temporary.wrong.length} messages without their temporary reply:\n${lines(temporary.wrong)}`);
+  }
+  if (newRefusals.length + delivered.length + temporary.wrong.length === 0) {
+    void texts.push("\nNo new refusal of normal mail, each hostile message got a refusal, and each temporary reply is correct.");
+  }
+  return texts.join("\n");
+}
+
+/** The summary in Markdown. The workflow on GitHub shows it on the page of the run. */
 export function summaryOf({ levels, sources, hidden, newRefusals, delivered, noLongerRejected, temporary, seconds }: Results): string {
   const normal = sum(sources.map(({ messages }) => messages));
   const all = normal + sum(hidden.map(({ messages }) => messages)) + temporary.messages;

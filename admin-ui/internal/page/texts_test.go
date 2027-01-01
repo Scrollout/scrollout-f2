@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	adminui "github.com/Scrollout/scrollout-f2-gateway/admin-ui"
+	"github.com/Scrollout/scrollout-f2-shared/expect"
 )
 
 func usedKeys(t *testing.T) map[string]string {
@@ -64,12 +65,18 @@ func TestEachTextIsThereAndUsed(t *testing.T) {
 		}
 	}
 	for key, text := range texts {
-		if _, found := used[string(key)]; !found {
-			t.Errorf("nothing uses the text %q", key)
-		}
-		if strings.TrimSpace(text) != text || text == "" {
-			t.Errorf("the text %q is empty or has spaces around it", key)
-		}
+		checkText(t, used, key, text)
+	}
+}
+
+// checkText checks one entry of texts/en.json.
+func checkText(t *testing.T, used map[string]string, key TextKey, text string) {
+	t.Helper()
+	if _, found := used[string(key)]; !found {
+		t.Errorf("nothing uses the text %q", key)
+	}
+	if strings.TrimSpace(text) != text || text == "" {
+		t.Errorf("the text %q is empty or has spaces around it", key)
 	}
 }
 
@@ -83,14 +90,10 @@ func TestNoTemplateHasItsOwnText(t *testing.T) {
 	letters := regexp.MustCompile(`\pL+`)
 	attribute := regexp.MustCompile(`(?:aria-label|title|alt|placeholder)="[^{"]`)
 	templates, err := fs.Glob(adminui.Files, "templates/*.html")
-	if err != nil {
-		t.Fatal(err)
-	}
+	expect.NoError(t, err)
 	for _, name := range templates {
 		content, err := fs.ReadFile(adminui.Files, name)
-		if err != nil {
-			t.Fatal(err)
-		}
+		expect.NoError(t, err)
 		if words := letters.FindAllString(markup.ReplaceAllString(string(content), " "), -1); len(words) > 0 {
 			t.Errorf("%s has its own text: %q", name, words)
 		}

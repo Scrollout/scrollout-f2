@@ -15,27 +15,34 @@ args=(--rm -u "${user}:${group}" -v "${root}:/src" -v "${root}/.cache/go:/cache"
   -e HOME=/cache -e GOPATH=/cache/gopath -e GOCACHE=/cache/build -e GOLANGCI_LINT_CACHE=/cache/lint
   -e GOFLAGS=-modcacherw -e "TEST=${TEST:-}")
 
-if [[ -d "${root}/${module}/db/migrations" ]]; then
+# start_database: only for a module with a database. It adds the address to "args".
+start_database() {
+  if [[ ! -d "${root}/${module}/db/migrations" ]]; then return; fi
   export F2_ROLES="${root}/deploy/chart/files/postgresql/10-databases.sql"
   compose=(docker compose --progress quiet --project-name "${name}" --file "${root}/tools/postgres.yaml")
   trap '"${compose[@]}" down --volumes --timeout 1 >/dev/null 2>&1' EXIT
   "${compose[@]}" up --detach --wait --wait-timeout 60 --quiet-pull
   args+=(--network "${name}_default" -e "F2_TEST_POSTGRES=postgres://postgres@postgresql:5432/postgres?sslmode=disable")
-fi
+}
+
+# use_mutations <all or commit>: changes "script", "arguments" and "args" for the mutation check.
+use_mutations() {
+  local git_folder commit
+  script=check-mutations.sh
+  arguments=()
+  if [[ $1 == all ]]; then return; fi
+  # In a submodule, the folder of Git is outside this folder.
+  git_folder=$(git -C "${root}" rev-parse --absolute-git-dir)
+  commit=$(git -C "${root}" rev-parse --verify "$1^{commit}")
+  args+=(-v "${git_folder}:/git:ro" -e GIT_DIR=/git -e GIT_WORK_TREE=/src -e GIT_OPTIONAL_LOCKS=0)
+  arguments=("${commit}")
+}
+
+start_database
 
 if [[ -n ${CRAP_PATHS:-} ]]; then args+=(-v "${CRAP_PATHS}:/crap" -e CRAP_PATHS=/crap); fi
 
 script=check-go-module.sh
-if [[ -n ${MUTATIONS:-} ]]; then
-  script=check-mutations.sh
-  if [[ ${MUTATIONS} == all ]]; then
-    set --
-  else
-    # In a submodule, the folder of Git is outside this folder.
-    git_folder=$(git -C "${root}" rev-parse --absolute-git-dir)
-    commit=$(git -C "${root}" rev-parse --verify "${MUTATIONS}^{commit}")
-    args+=(-v "${git_folder}:/git:ro" -e GIT_DIR=/git -e GIT_WORK_TREE=/src -e GIT_OPTIONAL_LOCKS=0)
-    set -- "${commit}"
-  fi
-fi
-docker run "${args[@]}" "${GO_IMAGE:?}" bash "/src/tools/${script}" "$@"
+arguments=("$@")
+if [[ -n ${MUTATIONS:-} ]]; then use_mutations "${MUTATIONS}"; fi
+docker run "${args[@]}" "${GO_IMAGE:?}" bash "/src/tools/${script}" "${arguments[@]}"

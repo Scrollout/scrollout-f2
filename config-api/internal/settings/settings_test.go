@@ -265,19 +265,11 @@ func TestSettings(t *testing.T) {
 	t.Parallel()
 	a, b, c := testDomain(t, "a.example", "h1", 1), testDomain(t, "b.example", "h1", 5), testDomain(t, "c.example", "h1", 10)
 	base, err := NewSettings([]Domain{c, a})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := expect.Must(base.With(b)).Domains(); !slices.Equal(got, []Domain{a, b, c}) {
-		t.Errorf("added: %v", got)
-	}
+	expect.NoError(t, err)
+	expect.Equal(t, "settings with one more domain", expect.Must(base.With(b)).Domains(), []Domain{a, b, c})
 	changed := testDomain(t, "a.example", "h2", 10)
-	if got := expect.Must(base.With(changed)).Domains(); !slices.Equal(got, []Domain{changed, c}) {
-		t.Errorf("changed: %v", got)
-	}
-	if got := base.Domains(); !slices.Equal(got, []Domain{a, c}) {
-		t.Errorf("the base changed: %v", got)
-	}
+	expect.Equal(t, "settings with a changed domain", expect.Must(base.With(changed)).Domains(), []Domain{changed, c})
+	expect.Equal(t, "the base after both changes", base.Domains(), []Domain{a, c})
 	if got, found := base.Find(c.Name); !found || got != c {
 		t.Errorf("Find = %v, %v", got, found)
 	}

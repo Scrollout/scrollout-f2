@@ -34,10 +34,16 @@ sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
     }
     failed[target] = 1
   }
+
+  # Without the last line of make, something stopped the run.
+  function is_stopped() { return !complete && !ended }
+  function place_of_fault(name) {
+    if (name in unknown) return " at an unknown step, see the last output"
+    return steps[name] < 2 ? "" : " at: " last[name]
+  }
   function result_of(name, is_last) {
-    if (name in unknown) return "❌ failed at an unknown step, see the last output"
-    if (name in failed) return "❌ failed" (steps[name] < 2 ? "" : " at: " last[name])
-    if (!complete && !ended && is_last) return "❔ not finished"
+    if (name in failed) return "❌ failed" place_of_fault(name)
+    if (is_stopped() && is_last) return "❔ not finished"
     return "✅ " (steps[name] < 2 ? "passed" : steps[name] " passed")
   }
   function print_table(    i, name) {
@@ -48,6 +54,7 @@ sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
       print "| **" name "** | " result_of(name, i == parts) " | " (last[name] == name ? "" : list[name]) " |"
     }
   }
+
   # The last lines of a text, or all of them if there are not more than the limit.
   function print_text(title, text, limit,    count, lines, j) {
     count = split(text, lines, "\n")
@@ -60,6 +67,10 @@ sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
     if (last[name] == "scores") return
     print_text(name (steps[name] < 2 || name in unknown ? "" : ": " last[name]), output[name], 60)
   }
+  function print_outputs(    i) {
+    for (i = 1; i <= parts; i++) if (order[i] in failed) print_output(order[i])
+  }
+
   function add_line(line) {
     output[part] = output[part] line "\n"
     if (part == "crap") crap[last[part]] = crap[last[part]] line "\n"
@@ -70,6 +81,13 @@ sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
     sub(/: it failed or did not end$/, "", line)
     failed_groups[++groups] = "tests of the group " line
   }
+  function read_line(line) {
+    if (line == "All checks passed.") { complete = 1; return }
+    if (line ~ /^make(\[[0-9]+\])?: \*\*\* \[.*: check\] Error/) ended = 1
+    if (line ~ /^test group .*: it failed or did not end$/) note_failed_group(line)
+    add_line(line)
+  }
+
   function print_scores(    i) {
     for (i = 1; i <= groups; i++) print_text("crap: " failed_groups[i], crap[failed_groups[i]], 60)
     if ("scores" in crap) print_text("crap: scores", crap["scores"], 1000000)
@@ -78,16 +96,13 @@ sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
   /^== / { begin(substr($0, 4)); next }
   # The next lines belong to another part.
   /^make(\[[0-9]+\])?: \*\*\* \[.*: check-[a-z-]+\] Error/ { fail($0); part = ""; next }
-  /^make(\[[0-9]+\])?: \*\*\* \[.*: check\] Error/ { ended = 1 }
-  /^All checks passed\.$/ { complete = 1; next }
-  /^test group .*: it failed or did not end$/ { note_failed_group($0) }
-  { add_line($0) }
+  { read_line($0) }
 
   END {
     print (complete ? "## ✅ All checks passed" : "## ❌ The checks failed") "\n"
     print_table()
-    if (!complete && !ended) print "\nThe run stopped before its end. See the log of the job."
-    for (i = 1; i <= parts; i++) if (order[i] in failed) print_output(order[i])
+    if (is_stopped()) print "\nThe run stopped before its end. See the log of the job."
+    print_outputs()
     print_scores()
     print "\nThe acceptance tests need the complete system, so they run in their own workflow. The local command is `make acceptance`."
   }'

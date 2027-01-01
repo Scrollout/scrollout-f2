@@ -8,38 +8,75 @@ work=$(mktemp -d)
 trap 'rm -rf "${work}"' EXIT
 mkdir "${work}/bin"
 
-# One program with several names. FAKE_ACCOUNT says what Keycloak answers.
-# FAKE_IMAGE: the name of each image in the values file.
+# write_program <name>: a false program with the code of the input. Each one writes its calls into FAKE_CALLS.
+write_program() {
+  cat >"${work}/bin/$1"
+  chmod +x "${work}/bin/$1"
+}
+
 # FAKE_VALUES: `broken` if nobody can read the values of the release.
-# FAKE_PROXY: `old` for a proxy without its new settings, `stuck` for one that does not get ready.
-cat >"${work}/bin/helm" <<'FAKE'
+write_program helm <<'FAKE'
 #!/usr/bin/env bash
-echo "${0##*/} $*" >>"${FAKE_CALLS}"
-case "${0##*/} $*" in
-  "helm status"*) exit 1 ;;
-  "helm --namespace f2 get values "*) if [[ ${FAKE_VALUES:-} == broken ]]; then echo "no values" >&2; exit 1; fi ;;
-  "jq --raw-output .keycloak.enabled") echo true ;;
-  "jq --raw-output .hosts."*) echo "${2#.hosts.}.example" ;;
-  "kubectl --namespace f2 exec --stdin deploy/keycloak "*)
-    case "${FAKE_ACCOUNT}" in
-      exists) cat >>"${FAKE_CALLS}" ;;
-      # The first connection to the database is closed.
-      restarted) if [[ $(grep -c "exec --stdin deploy/keycloak " "${FAKE_CALLS}") == 1 ]]; then echo "[unknown_error]" >&2; exit 1; fi ;;
-      absent) echo "Invalid user credentials [invalid_grant]" >&2; exit 1 ;;
-      *) echo "Connection refused" >&2; exit 1 ;;
-    esac ;;
-  "jq --raw-output .revision") echo 7 ;;
-  # The name of each image in the values file.
-  "yq "*) echo "${FAKE_IMAGE-registry.example:5000/program:1}" ;;
-  "kubectl --namespace envoy-gateway-system wait "*) if [[ ${FAKE_PROXY:-} == old ]]; then exit 1; fi ;;
-  "kubectl --namespace envoy-gateway-system rollout status "*) if [[ ${FAKE_PROXY:-} == stuck ]]; then exit 1; fi ;;
-  # E.g. another way to look for the account.
-  "kubectl --namespace f2 exec "*) echo "not in this test" >&2; exit 1 ;;
+echo "helm $*" >>"${FAKE_CALLS}"
+case "$*" in
+  "status"*) exit 1 ;;
+  "--namespace f2 get values "*) if [[ ${FAKE_VALUES:-} == broken ]]; then echo "no values" >&2; exit 1; fi ;;
   *) cat >/dev/null ;;
 esac
 FAKE
-chmod +x "${work}/bin/helm"
-for name in kubectl jq yq sha256sum sleep; do ln -s helm "${work}/bin/${name}"; done
+
+# FAKE_ACCOUNT says what Keycloak answers.
+# FAKE_PROXY: `old` for a proxy without its new settings, `stuck` for one that does not get ready.
+write_program kubectl <<'FAKE'
+#!/usr/bin/env bash
+echo "kubectl $*" >>"${FAKE_CALLS}"
+
+answer_of_keycloak() {
+  case "${FAKE_ACCOUNT}" in
+    exists) cat >>"${FAKE_CALLS}" ;;
+    # The first connection to the database is closed.
+    restarted) if [[ $(grep -c "exec --stdin deploy/keycloak " "${FAKE_CALLS}") == 1 ]]; then echo "[unknown_error]" >&2; exit 1; fi ;;
+    absent) echo "Invalid user credentials [invalid_grant]" >&2; exit 1 ;;
+    *) echo "Connection refused" >&2; exit 1 ;;
+  esac
+}
+
+# The result of the comparison is the result of the program.
+case "$*" in
+  "--namespace f2 exec --stdin deploy/keycloak "*) answer_of_keycloak ;;
+  "--namespace envoy-gateway-system wait "*) [[ ${FAKE_PROXY:-} != old ]] ;;
+  "--namespace envoy-gateway-system rollout status "*) [[ ${FAKE_PROXY:-} != stuck ]] ;;
+  # E.g. another way to look for the account.
+  "--namespace f2 exec "*) echo "not in this test" >&2; exit 1 ;;
+  *) cat >/dev/null ;;
+esac
+FAKE
+
+write_program jq <<'FAKE'
+#!/usr/bin/env bash
+echo "jq $*" >>"${FAKE_CALLS}"
+case "$*" in
+  "--raw-output .keycloak.enabled") echo true ;;
+  "--raw-output .hosts."*) echo "${2#.hosts.}.example" ;;
+  "--raw-output .revision") echo 7 ;;
+  *) cat >/dev/null ;;
+esac
+FAKE
+
+# FAKE_IMAGE: the name of each image in the values file.
+write_program yq <<'FAKE'
+#!/usr/bin/env bash
+echo "yq $*" >>"${FAKE_CALLS}"
+echo "${FAKE_IMAGE-registry.example:5000/program:1}"
+FAKE
+
+for name in sha256sum sleep; do
+  write_program "${name}" <<'FAKE'
+#!/usr/bin/env bash
+echo "${0##*/} $*" >>"${FAKE_CALLS}"
+cat >/dev/null
+FAKE
+done
 
 failed=0
 fail() { echo "$1: $2" >&2; failed=1; }

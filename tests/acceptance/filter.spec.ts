@@ -88,25 +88,30 @@ test.beforeAll(async () => {
   }
 });
 
-for (const level of levels) {
-  /** research.md, R9: what each level does with each message. */
-  const expected: Record<MessageName, Record<Level, string | RegExp>> = {
-    clean: { 1: accepted, 5: accepted, 10: accepted },
-    low: { 1: spam, 5: accepted, 10: accepted },
-    high: { 1: spam, 5: spam, 10: accepted },
-    gtube: { 1: gtube, 5: gtube, 10: gtube },
-  };
-  for (const name of messageNames) {
-    const reply = expected[name][level];
-    const isAccepted = reply instanceof RegExp;
-    const requirements = name === "gtube" ? "2.1, FR-036, Q-08, Q-17" : "2.5, FR-035, FR-037, Q-17";
-    test(`level ${level} ${isAccepted ? "delivers" : "rejects"} "${name}" (${requirements})`, async () => {
-      const sent = await sendTo(domains[level], name);
-      expect(sent.result.data).toEqual(isAccepted ? expect.stringMatching(reply) : reply);
-      await (isAccepted ? expectReceived("next-hop-1", sent.id) : expectNotDelivered(domains[level], sent));
-    });
+/** Declares one test for each test message at each level. */
+function testEachMessage(): void {
+  for (const level of levels) {
+    /** research.md, R9: what each level does with each message. */
+    const expected: Record<MessageName, Record<Level, string | RegExp>> = {
+      clean: { 1: accepted, 5: accepted, 10: accepted },
+      low: { 1: spam, 5: accepted, 10: accepted },
+      high: { 1: spam, 5: spam, 10: accepted },
+      gtube: { 1: gtube, 5: gtube, 10: gtube },
+    };
+    for (const name of messageNames) {
+      const reply = expected[name][level];
+      const isAccepted = reply instanceof RegExp;
+      const requirements = name === "gtube" ? "2.1, FR-036, Q-08, Q-17" : "2.5, FR-035, FR-037, Q-17";
+      test(`level ${level} ${isAccepted ? "delivers" : "rejects"} "${name}" (${requirements})`, async () => {
+        const sent = await sendTo(domains[level], name);
+        expect(sent.result.data).toEqual(isAccepted ? expect.stringMatching(reply) : reply);
+        await (isAccepted ? expectReceived("next-hop-1", sent.id) : expectNotDelivered(domains[level], sent));
+      });
+    }
   }
 }
+
+testEachMessage();
 
 for (const level of levels) {
   test(`level ${level} finds GTUBE in each text part (2.1, FR-036)`, async () => {
@@ -486,28 +491,33 @@ function largeMessage(type: keyof typeof signs, recipient: string, size: number,
   return `${start}${line.repeat(Math.floor((size - start.length - 100) / line.length))}${lastLine}\r\n`;
 }
 
-for (const type of ["plain", "html"] as const) {
-  test(`the filter reads a ${type} message up to the size limit (FR-042)`, async () => {
-    test.setTimeout(120_000);
-    const domain = domains[1];
-    const { result: small } = await sendTo(domain, "clean");
-    // Postfix states its limit in the answer to EHLO (RFC 1870).
-    const limit = Number(/^250[- ]SIZE (\d+)/mu.exec(small.ehlo)?.[1]);
-    expect(limit).toBeGreaterThan(0);
-    // The gateway adds some header lines, so the message stays 16 KB below the limit.
-    const size = limit - 16_384;
-    const replies: (string | undefined)[] = [];
-    for (const lastLine of ["The end.", signs[type]]) {
-      const message = largeMessage(type, `user@${domain}`, size, lastLine);
-      expect(message.length).toBeGreaterThan(size - 1000);
-      // oxlint-disable-next-line no-await-in-loop -- one large message after the other.
-      const { result } = await sendTo(domain, "clean", { message, timeout: 60_000 });
-      void replies.push(result.data);
-    }
-    expect(replies, "only the last line decides").toEqual([expect.stringMatching(accepted), spam]);
-    await removeLargeMail("next-hop-1", domain);
-  });
+/** Declares one test for each type of text. The sign of spam is at the end of a message that is as large as possible. */
+function testSizeLimit(): void {
+  for (const type of ["plain", "html"] as const) {
+    test(`the filter reads a ${type} message up to the size limit (FR-042)`, async () => {
+      test.setTimeout(120_000);
+      const domain = domains[1];
+      const { result: small } = await sendTo(domain, "clean");
+      // Postfix states its limit in the answer to EHLO (RFC 1870).
+      const limit = Number(/^250[- ]SIZE (\d+)/mu.exec(small.ehlo)?.[1]);
+      expect(limit).toBeGreaterThan(0);
+      // The gateway adds some header lines, so the message stays 16 KB below the limit.
+      const size = limit - 16_384;
+      const replies: (string | undefined)[] = [];
+      for (const lastLine of ["The end.", signs[type]]) {
+        const message = largeMessage(type, `user@${domain}`, size, lastLine);
+        expect(message.length).toBeGreaterThan(size - 1000);
+        // oxlint-disable-next-line no-await-in-loop -- one large message after the other.
+        const { result } = await sendTo(domain, "clean", { message, timeout: 60_000 });
+        void replies.push(result.data);
+      }
+      expect(replies, "only the last line decides").toEqual([expect.stringMatching(accepted), spam]);
+      await removeLargeMail("next-hop-1", domain);
+    });
+  }
 }
+
+testSizeLimit();
 
 // research.md, R10: each Thai letter has one byte in the message and three bytes in the filter.
 test("the filter reads the end of a large HTML text in each character set (FR-042)", async () => {

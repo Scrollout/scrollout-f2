@@ -231,14 +231,36 @@ func TestAWrongStartNamesItsFault(t *testing.T) {
 	} {
 		log := &journal{}
 		code, _ := started(ended, log, test.settings, test.account, test.process)
-		if output := log.String(); code != 1 || !strings.Contains(output, "ends with an error") || !strings.Contains(output, test.fault) {
-			t.Errorf("%s: exit code %d, log %s", name, code, output)
-		}
+		wantFault(t, name, code, log.String(), test.fault)
 	}
 	for _, arguments := range [][]string{nil, {"x"}, {"read", "write"}} {
 		log := &journal{}
 		if code, faults := started(ended, log, good, nil, arguments...); code != 1 || log.String() != "" || !strings.HasPrefix(faults, "config-api: ") {
 			t.Errorf("%q: exit code %d, log %q, text %q", arguments, code, log, faults)
 		}
+	}
+}
+
+// wantFault looks for the fault of a wrong start in the log.
+func wantFault(t *testing.T, name string, code int, log, fault string) {
+	t.Helper()
+	if code != 1 || !strings.Contains(log, "ends with an error") || !strings.Contains(log, fault) {
+		t.Errorf("%s: exit code %d, log %s", name, code, log)
+	}
+}
+
+// Each process reads the settings of PostgreSQL from the standard variables. Their values can be secret, so the log does not have them.
+func TestWrongSettingsOfPostgreSQLEndEachProcess(t *testing.T) {
+	const value = "wrong-value"
+	t.Setenv("PGPORT", value)
+	good := newSite(t).settings
+	// A process that accepts the value ends at once too, but without a fault.
+	ended, stop := context.WithCancel(t.Context())
+	stop()
+	for _, process := range []string{"read", "write", "worker", "migrate"} {
+		log := &journal{}
+		code, _ := started(ended, log, good, nil, process)
+		wantFault(t, process, code, log.String(), "the PostgreSQL settings are not correct")
+		expect.Equal(t, process+": the log has the value", strings.Contains(log.String(), value), false)
 	}
 }

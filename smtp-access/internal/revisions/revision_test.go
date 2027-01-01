@@ -46,29 +46,45 @@ func FuzzDecode(f *testing.F) {
 			}
 			return
 		}
-		if reason != "" || got.Number != Number(number) || got.Base < 0 || got.Base >= got.Number {
-			t.Errorf("asked for revision %d, got %d, built from %d, reason %q", number, got.Number, got.Base, reason)
-		}
+		expect.Equal(t, "reason of an accepted revision", reason, Reason(""))
+		checkNumbers(t, Number(number), got)
 		for name, settings := range got.domains {
-			checkAccepted(t, name.String(), settings)
+			checkDomain(t, name.String(), settings.Level)
+			checkNextHop(t, settings.NextHop)
 		}
 	})
 }
 
-// checkAccepted has its own form of each rule, so a fault in the code does not hide here.
-func checkAccepted(t *testing.T, name string, settings Domain) {
+// The next functions have their own form of each rule, so a fault in the code does not hide here.
+
+func checkNumbers(t *testing.T, asked Number, got *Revision) {
 	t.Helper()
-	host := settings.NextHop.host
-	_, noAddress := netip.ParseAddr(host)
-	hostName := regexp.MustCompile(`^[a-z0-9-]+(\.[a-z0-9-]+)*$`)
-	if !hostName.MatchString(name) || !strings.Contains(name, ".") || len(name) > 253 {
+	if got.Number != asked || got.Base < 0 || got.Base >= got.Number {
+		t.Errorf("asked for revision %d, got %d, built from %d", asked, got.Number, got.Base)
+	}
+}
+
+func isHostName(text string) bool {
+	return regexp.MustCompile(`^[a-z0-9-]+(\.[a-z0-9-]+)*$`).MatchString(text) && len(text) <= 253
+}
+
+func checkDomain(t *testing.T, name string, level levels.Level) {
+	t.Helper()
+	if !isHostName(name) || !strings.Contains(name, ".") {
 		t.Errorf("accepted the domain %q", name)
 	}
-	if noAddress != nil && (!hostName.MatchString(host) || len(host) > 253) {
-		t.Errorf("accepted the next hop %q", host)
+	if limit := level.RejectLimit(); !slices.Contains([]levels.Score{5, 7, 9.5}, limit) {
+		t.Errorf("accepted the domain %q with the reject limit %v", name, limit)
 	}
-	if settings.NextHop.port == 0 || !slices.Contains([]levels.Score{5, 7, 9.5}, settings.Level.RejectLimit()) {
-		t.Errorf("accepted %+v", settings)
+}
+
+func checkNextHop(t *testing.T, hop NextHop) {
+	t.Helper()
+	if _, noAddress := netip.ParseAddr(hop.host); noAddress != nil && !isHostName(hop.host) {
+		t.Errorf("accepted the next hop %q", hop.host)
+	}
+	if hop.port == 0 {
+		t.Errorf("accepted the next hop %q with the port 0", hop.host)
 	}
 }
 

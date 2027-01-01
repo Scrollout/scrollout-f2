@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -32,9 +33,7 @@ func TestServerAnswersEachRequestAndStops(t *testing.T) {
 	}{
 		{first, "a\n", "<a\n"}, {first, "b\n", "<b\n"}, {second, "panic\n", ""}, {first, "c\n", "<c\n"},
 	} {
-		if got := ask(t, step.connection, step.text); got != step.want {
-			t.Errorf("answer to %q: %q, want %q", step.text, got, step.want)
-		}
+		expect.Equal(t, fmt.Sprintf("answer to %q", step.text), ask(t, step.connection, step.text), step.want)
 	}
 	stop()
 	if err := <-done; !errors.Is(err, context.Canceled) {

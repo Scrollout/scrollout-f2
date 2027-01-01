@@ -23,7 +23,7 @@ export interface AllLogs {
 }
 
 /** Takes the prefix of Kubernetes away: `<time> <stream> <P or F> `. A long line has several parts with P, then one with F. */
-function programLines(text: string): string[] {
+export function programLines(text: string): string[] {
   const lines: string[] = [];
   let start = "";
   for (const line of text.split("\n")) {
@@ -40,7 +40,7 @@ function programLines(text: string): string[] {
 }
 
 /** `pods/<pod>/<container>/<file>` for a pod that is there, `f2-kept/<pod>.<container>.<number>` for a kept file. */
-function nameOf(path: string): Pick<LogFile, "pod" | "container"> {
+export function nameOf(path: string): Pick<LogFile, "pod" | "container"> {
   const [top, name = "", folder = ""] = path.split("/");
   const [pod = "", container = ""] = top === "pods" ? [name, folder] : name.split(".");
   return { pod, container };

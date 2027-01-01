@@ -40,8 +40,10 @@ jobs:
       - name: Show the result, the refusals and the faults on the summary page of the run
         if: ${{ !cancelled() }}
         run: |
+          page=${GITHUB_STEP_SUMMARY:?}
+          log=${RUNNER_TEMP:?}/filter-check.log
           if [[ -f .cache/filter-check/output/summary.md ]]; then
-            cat .cache/filter-check/output/summary.md >>"${GITHUB_STEP_SUMMARY:?}"
+            cat .cache/filter-check/output/summary.md >>"${page}"
           else
             {
               echo "## ❌ The check stopped before its end"
@@ -49,7 +51,7 @@ jobs:
               echo "The last lines of the log:"
               echo
               echo '``````text'
-              if [[ -f ${RUNNER_TEMP:?}/filter-check.log ]]; then tail --lines=40 "${RUNNER_TEMP:?}/filter-check.log"; fi
+              if [[ -f ${log} ]]; then tail --lines=40 "${log}"; fi
               echo '``````'
-            } >>"${GITHUB_STEP_SUMMARY:?}"
+            } >>"${page}"
           fi

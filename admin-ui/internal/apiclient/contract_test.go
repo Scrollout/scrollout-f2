@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
@@ -192,20 +193,14 @@ func TestListDomains(t *testing.T) {
 	server, address := newServer(t, found(`{"domains":[{"domain":"a.example","nextHop":"mail.a.example:2525",`+
 		`"spamLevel":10,"lastChange":{"revision":1766757600000000,"result":"failed"}}]}`))
 	domains, err := expect.Must(New(address)).ListDomains(t.Context(), token)
-	if err != nil {
-		t.Fatal(err)
-	}
+	expect.NoError(t, err)
 	_ = server.onlyCall("listDomains")
-	if len(domains) != 1 {
-		t.Fatalf("got %d domains, want 1", len(domains))
-	}
-	got := domains[0]
-	if got.Domain != domain || got.NextHop != "mail.a.example:2525" || got.SpamLevel != 10 {
-		t.Errorf("got the domain %+v", got)
-	}
-	if got.LastChange.Revision != revision || got.LastChange.Result != "failed" {
-		t.Errorf("got the last change %+v", got.LastChange)
-	}
+	expect.Equal(t, "domains", domains, []DomainListItem{{
+		Domain:     domain,
+		NextHop:    "mail.a.example:2525",
+		SpamLevel:  10,
+		LastChange: LastChange{Revision: revision, Result: "failed"},
+	}})
 }
 
 func TestGetDomain(t *testing.T) {
@@ -229,19 +224,17 @@ func TestGetChange(t *testing.T) {
 	t.Parallel()
 	server, address := newServer(t, found(changeJSON))
 	got, err := expect.Must(New(address)).GetChange(t.Context(), token, revision)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if made := server.onlyCall("getChange"); made.path != "/changes/1766757600000000" {
-		t.Errorf("got the path %s", made.path)
-	}
-	if got.Revision != revision || got.Domain != domain || got.Result != "failed" {
-		t.Errorf("got the change %+v", got)
-	}
-	// The page of a new domain that failed keeps the entered values.
-	if got.NewValues.NextHop != "mail.a.example:2525" || got.NewValues.SpamLevel != 10 {
-		t.Errorf("got the new values %+v", got.NewValues)
-	}
+	expect.NoError(t, err)
+	expect.Equal(t, "path", server.onlyCall("getChange").path, "/changes/1766757600000000")
+	expect.Equal(t, "change", got, Change{
+		Revision:  revision,
+		ChangedAt: time.Date(2026, time.December, 26, 14, 0, 0, 0, time.UTC),
+		Actor:     Actor{Issuer: "https://login.f2.test/realms/f2", Subject: "1"},
+		Domain:    domain,
+		// The page of a new domain that failed keeps the entered values.
+		NewValues: DomainValues{NextHop: "mail.a.example:2525", SpamLevel: 10},
+		Result:    "failed",
+	})
 }
 
 func TestLastChange(t *testing.T) {
@@ -347,23 +340,30 @@ func TestDomainStaysOnePartOfThePath(t *testing.T) {
 	}
 	part := strings.TrimPrefix(server.onlyCall("putDomain").path, "/domains/")
 	got, err := url.PathUnescape(part)
-	if err != nil || strings.Contains(part, "/") || got != entered {
+	expect.NoError(t, err)
+	if strings.Contains(part, "/") || got != entered {
 		t.Errorf("got the path part %q, want %q in one part", part, entered)
 	}
 	// These texts have another meaning in a path. "-" is no domain name either, so the API gives the same answer.
 	for _, entered := range []string{"", ".", ".."} {
-		path := ""
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			path = r.URL.EscapedPath()
-			w.WriteHeader(http.StatusUnprocessableEntity)
-		}))
-		_, err = expect.Must(New(server.URL)).AddDomain(t.Context(), token, entered, DomainValues{NextHop: "mail.a.example", SpamLevel: 5})
-		server.Close()
-		if err == nil {
-			t.Errorf("%q: got no error for the answer 422", entered)
-		}
-		expect.Equal(t, fmt.Sprintf("path for %q", entered), path, "/domains/-")
+		expect.Equal(t, fmt.Sprintf("path for %q", entered), refusedPath(t, entered), "/domains/-")
 	}
+}
+
+// refusedPath adds a domain that the server refuses, and gives the path of the call. This server does not know the contract.
+func refusedPath(t *testing.T, entered string) string {
+	t.Helper()
+	path := ""
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.EscapedPath()
+		w.WriteHeader(http.StatusUnprocessableEntity)
+	}))
+	_, err := expect.Must(New(server.URL)).AddDomain(t.Context(), token, entered, DomainValues{NextHop: "mail.a.example", SpamLevel: 5})
+	server.Close()
+	if err == nil {
+		t.Errorf("%q: got no error for the answer 422", entered)
+	}
+	return path
 }
 
 // The contract says: "A client shows an unknown value as text".
@@ -450,14 +450,8 @@ func TestInvalidValues(t *testing.T) {
 	if !errors.As(err, &got) {
 		t.Fatalf("got the error %v, want a *Problem", err)
 	}
-	if len(got.Errors) != 2 {
-		t.Fatalf("got %d wrong fields, want 2", len(got.Errors))
-	}
-	first, second := got.Errors[0], got.Errors[1]
-	if first.Field != "domain" || first.Code != "not-a-domain-name" || first.Detail != "First text." {
-		t.Errorf("got the first field %+v", first)
-	}
-	if second.Field != "nextHop" || second.Code != "port-out-of-range" || second.Detail != "Second text." {
-		t.Errorf("got the second field %+v", second)
-	}
+	expect.Equal(t, "wrong fields", got.Errors, []ValueError{
+		{Field: "domain", Code: "not-a-domain-name", Detail: "First text."},
+		{Field: "nextHop", Code: "port-out-of-range", Detail: "Second text."},
+	})
 }

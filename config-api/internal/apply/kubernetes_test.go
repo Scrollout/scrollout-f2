@@ -107,14 +107,18 @@ func TestCallsOfKubernetesCarryTheTrace(t *testing.T) {
 		if err != nil || !slices.Equal(got, []string{"http://192.0.2.1:8081"}) {
 			t.Fatalf("addresses: %v, %v", got, err)
 		}
-		if len(headers) != 2 {
-			t.Errorf("got calls for %d addresses, want 2", len(headers))
-		}
+		expect.Equal(t, "number of addresses with a call", len(headers), 2)
 		for path, header := range headers {
-			if platform.TraceFromHeader(header).TraceID() != trace.TraceID() || header.Get("Tracestate") != state {
-				t.Errorf("%s: traceparent %q, tracestate %q", path, header.Get("Traceparent"), header.Get("Tracestate"))
-			}
+			wantTrace(t, path, header, trace.TraceID(), state)
 		}
+	}
+}
+
+// wantTrace looks for the trace in the headers of one call.
+func wantTrace(t *testing.T, path string, header http.Header, id, state string) {
+	t.Helper()
+	if platform.TraceFromHeader(header).TraceID() != id || header.Get("Tracestate") != state {
+		t.Errorf("%s: traceparent %q, tracestate %q", path, header.Get("Traceparent"), header.Get("Tracestate"))
 	}
 }
 

@@ -3,6 +3,7 @@ package changes_test
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -94,6 +95,26 @@ func TestSaveStoresTheCompleteRecord(t *testing.T) {
 	if _, err = s.reader.Change(t.Context(), 1); !errors.Is(err, database.ErrNotFound) {
 		t.Errorf("an absent change gives %v", err)
 	}
+}
+
+// Save stores the revision before its record. A fault of the record takes the revision back.
+func TestAFaultOfTheRecordStoresNothing(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	good := changestest.Request(t, "a.example", "h1", 0)
+	faulty := good
+	// PostgreSQL stores no text with this character.
+	faulty.Actor.Name = "A\x00Person"
+	change, err := s.writer.Save(t.Context(), faulty)
+	if err == nil || !strings.Contains(err.Error(), "insert the change record: ") {
+		t.Errorf("got the error %v, want a fault of the record", err)
+	}
+	expect.Equal(t, "answer to the save", change, changes.Change{})
+	domains, err := s.reader.Domains(t.Context())
+	expect.NoError(t, err)
+	expect.Equal(t, "number of domains", len(domains), 0)
+	_, err = s.writer.Save(t.Context(), good)
+	expect.NoError(t, err)
 }
 
 // One old value must not make the complete revision unreadable.

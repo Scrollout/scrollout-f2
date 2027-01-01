@@ -436,6 +436,14 @@ func TestALogoutThatTheProviderDoesNotOffer(t *testing.T) {
 	expect.Equal(t, "session", s.isOpen(t, browser.Value), false)
 }
 
+// wantNewTokens needs the tokens of a complete answer of the provider, in place of the old ones.
+func wantNewTokens(t *testing.T, got, old session.Tokens) {
+	t.Helper()
+	if !strings.HasPrefix(got.Access, "access-") || !strings.HasPrefix(got.Refresh, "refresh-") || got.ID == old.ID || time.Until(got.Expires) < 4*time.Minute {
+		t.Errorf("got the tokens %+v", got)
+	}
+}
+
 func TestRefresh(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
@@ -443,9 +451,7 @@ func TestRefresh(t *testing.T) {
 	old := session.Tokens{Refresh: "refresh", ID: "old"}
 	got, err := s.client.Refresh(t.Context(), person, old)
 	expect.NoError(t, err)
-	if !strings.HasPrefix(got.Access, "access-") || !strings.HasPrefix(got.Refresh, "refresh-") || got.ID == "old" || time.Until(got.Expires) < 4*time.Minute {
-		t.Errorf("got the tokens %+v", got)
-	}
+	wantNewTokens(t, got, old)
 
 	refused := func(what string, person account.Account, tokens session.Tokens) {
 		t.Helper()
@@ -512,21 +518,26 @@ func TestAFaultOfTheLogoutNamesTheSender(t *testing.T) {
 	s.event(t, "no logout at the identity provider", map[string]string{"sourceAddress": "192.0.2.7", "account": "7"})
 }
 
+// wantOwnSpan needs the trace of the caller, but not its span.
+func wantOwnSpan(t *testing.T, path, traceparent, trace, span string) {
+	t.Helper()
+	if !strings.HasPrefix(traceparent, "00-"+trace+"-") || strings.Contains(traceparent, span) {
+		t.Errorf("%s got the traceparent %q, want the same trace with an own span", path, traceparent)
+	}
+}
+
 func TestCallsOfTheProviderCarryTheTrace(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
-	const id, state = "0af7651916cd43dd8448eb211c80319c", "a=1,b=2"
-	in := http.Header{"Traceparent": {"00-" + id + "-b7ad6b7169203331-01"}, "Tracestate": {state}}
+	const id, span, state = "0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331", "a=1,b=2"
+	in := http.Header{"Traceparent": {"00-" + id + "-" + span + "-01"}, "Tracestate": {state}}
 	ctx := platform.WithTrace(t.Context(), platform.TraceFromHeader(in))
 	_, err := s.client.Refresh(ctx, account.Account{Subject: "8"}, session.Tokens{Refresh: "unknown"})
 	if !errors.Is(err, session.ErrRefused) {
 		t.Errorf("Refresh = %v", err)
 	}
 	for _, path := range []string{"/.well-known/openid-configuration", "/token"} {
-		got := s.provider.Header(path, "Traceparent")
-		if !strings.HasPrefix(got, "00-"+id+"-") || strings.Contains(got, "b7ad6b7169203331") {
-			t.Errorf("%s got the traceparent %q, want the same trace with an own span", path, got)
-		}
+		wantOwnSpan(t, path, s.provider.Header(path, "Traceparent"), id, span)
 		expect.Equal(t, path+", tracestate", s.provider.Header(path, "Tracestate"), state)
 	}
 

@@ -34,28 +34,16 @@ func New(logger *slog.Logger, opened *database.Database, tokens *login.Tokens, g
 	); err != nil {
 		return nil, err
 	}
-	written, err := answers.New(logger)
-	if err != nil {
+	written, writtenErr := answers.New(logger)
+	changeStore, changeErr := changes.NewStore(opened)
+	publicationStore, publicationErr := apply.NewStore(opened)
+	if err := errors.Join(writtenErr, changeErr, publicationErr); err != nil {
 		return nil, err
 	}
-	loginAPI, err := login.NewAPI(logger, written, tokens)
-	if err != nil {
-		return nil, err
-	}
-	changeStore, err := changes.NewStore(opened)
-	if err != nil {
-		return nil, err
-	}
-	changeAPI, err := changes.NewAPI(logger, written, changeStore, gateway)
-	if err != nil {
-		return nil, err
-	}
-	publicationStore, err := apply.NewStore(opened)
-	if err != nil {
-		return nil, err
-	}
-	publicationAPI, err := apply.NewAPI(written, publicationStore)
-	if err != nil {
+	loginAPI, loginErr := login.NewAPI(logger, written, tokens)
+	changeAPI, changeErr := changes.NewAPI(logger, written, changeStore, gateway)
+	publicationAPI, publicationErr := apply.NewAPI(written, publicationStore)
+	if err := errors.Join(loginErr, changeErr, publicationErr); err != nil {
 		return nil, err
 	}
 	return &API{answers: written, login: loginAPI, changes: changeAPI, apply: publicationAPI, gateway: gateway}, nil

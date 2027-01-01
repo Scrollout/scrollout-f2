@@ -24,8 +24,18 @@ function outcomeOf(test: TestCase): Outcome {
   return test.ok() ? "passed" : "failed";
 }
 
-function entryOf(test: TestCase): Entry {
+/** The times and the faults of the last run of a test. */
+function lastRun(test: TestCase): Pick<Entry, "start" | "milliseconds" | "errors"> {
   const result = test.results.at(-1);
+  if (result === undefined) { return { start: 0, milliseconds: 0, errors: [] }; }
+  return {
+    start: result.startTime.getTime(),
+    milliseconds: result.duration,
+    errors: result.errors.map((error) => stripVTControlCharacters([error.message, error.snippet].filter(Boolean).join("\n\n"))),
+  };
+}
+
+function entryOf(test: TestCase): Entry {
   // The start of the path is: root, project, file.
   const [, part = "", path = "", ...titles] = test.titlePath();
   return {
@@ -33,9 +43,7 @@ function entryOf(test: TestCase): Entry {
     title: titles.join(" › "),
     outcome: outcomeOf(test),
     place: `${path}:${test.location.line}`,
-    start: result?.startTime.getTime() ?? 0,
-    milliseconds: result?.duration ?? 0,
-    errors: (result?.errors ?? []).map((error) => stripVTControlCharacters([error.message, error.snippet].filter(Boolean).join("\n\n"))),
+    ...lastRun(test),
   };
 }
 

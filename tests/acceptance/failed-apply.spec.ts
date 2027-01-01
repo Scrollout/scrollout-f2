@@ -55,6 +55,15 @@ async function versionOf(domain: string): Promise<string> {
   return (await api.call("GET", `/domains/${domain}`)).headers.get("etag") ?? "";
 }
 
+/** The newest record of a domain. */
+async function lastChange(domain: string): Promise<Change> {
+  const [change] = await api.changes(domain);
+  if (change === undefined) {
+    throw new Error(`${domain} has no change`);
+  }
+  return change;
+}
+
 /** The text that the page of a failed change shows (FR-029, contract of the admin UI). */
 function previousInUse(page: Page): Locator {
   return page.getByText("The previous settings are still in use.").first();
@@ -144,9 +153,9 @@ test("a change on a waiting one fails with it, and both stay failed (FR-050, FR-
   await expect(spamLevel(other, 10)).toBeChecked();
   await expect(spamLevel(page, before.spamLevel)).toBeChecked();
 
-  const [[one], [two]] = await Promise.all([api.changes(first), api.changes(second)]);
+  const [one, two] = await Promise.all([lastChange(first), lastChange(second)]);
   // The second change was stored while the first one was waiting.
-  expect(Date.parse(two?.changedAt ?? "")).toBeLessThan(Date.parse(one?.finishedAt ?? ""));
+  expect(Date.parse(two.changedAt)).toBeLessThan(Date.parse(one.finishedAt ?? ""));
   expect(one).toMatchObject({ result: "failed", reason: "cannotStoreRevision" });
   expect(two).toMatchObject({ result: "failed", reason: "baseRefused" });
 
@@ -156,7 +165,7 @@ test("a change on a waiting one fails with it, and both stay failed (FR-050, FR-
   for (const domain of [first, second]) {
     // oxlint-disable no-await-in-loop -- one page.
     await expect(await openEntry(page, domain)).toContainText("failed");
-    expect((await api.changes(domain))[0]?.result).toBe("failed");
+    expect((await lastChange(domain)).result).toBe("failed");
     await expectDelivery(domain, "next-hop-1");
     // oxlint-enable no-await-in-loop
   }

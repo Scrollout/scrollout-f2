@@ -21,14 +21,20 @@ func FuzzReadState(f *testing.F) {
 			return
 		}
 		for number, reason := range state.Refused {
-			if number < 1 || reason == "" || len(reason) > 64 || strings.ContainsAny(reason, " \n\"<>") {
-				t.Errorf("%q: the refusal %d %q is accepted", text, number, reason)
-			}
+			checkRefusal(t, text, number, reason)
 		}
 		if state.Current < 0 || slices.ContainsFunc(state.Removed, func(number settings.RevisionNumber) bool { return number < 1 }) {
 			t.Errorf("%q gives %+v", text, state)
 		}
 	})
+}
+
+// checkRefusal needs the number of a revision, and a reason that is safe in a page and in a log.
+func checkRefusal(t *testing.T, text string, number settings.RevisionNumber, reason string) {
+	t.Helper()
+	if number < 1 || reason == "" || len(reason) > 64 || strings.ContainsAny(reason, " \n\"<>") {
+		t.Errorf("%q: the refusal %d %q is accepted", text, number, reason)
+	}
 }
 
 // The answer is one JSON object. Text after it means that nobody can trust the first part.
