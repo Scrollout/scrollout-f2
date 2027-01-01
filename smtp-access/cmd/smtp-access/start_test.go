@@ -66,6 +66,9 @@ func TestTheServiceAnswersOnEachPort(t *testing.T) {
 		expect.Equal(t, "policy", ask(t, settings["F2_POLICY_PORT"], "request=smtpd_access_policy\nprotocol_state=RCPT\ninstance=1\nrecipient=u@a.example\n\n", 12), "action=451 4")
 		expect.Equal(t, "socketmap", ask(t, settings["F2_SOCKETMAP_PORT"], "17:domains a.example,", 7), "16:TEMP")
 		expect.Equal(t, "state", status(t, http.MethodGet, settings["F2_STATE_PORT"], "/revisionState", ""), http.StatusOK)
+		for _, name := range []string{"F2_STATE_PORT", "F2_MESSAGE_SETTINGS_PORT"} {
+			expect.Equal(t, "another path of "+name, status(t, http.MethodGet, settings[name], "/x", ""), http.StatusNotFound)
+		}
 		// Only the handler for Rspamd reads the body.
 		expect.Equal(t, "message settings", status(t, http.MethodPost, settings["F2_MESSAGE_SETTINGS_PORT"], "/messageSettings", "x"), http.StatusBadRequest)
 	})

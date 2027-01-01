@@ -225,6 +225,7 @@ func TestAWrongStartNamesItsFault(t *testing.T) {
 		"worker, no port":            {"worker", with("F2_STATE_PORT", ""), nil, "F2_STATE_PORT"},
 		"worker, no account":         {"worker", good, errors.New("no account"), "no account"},
 		"worker, wrong namespace":    {"worker", with("F2_NAMESPACE", "a/b"), nil, "namespace"},
+		"read, wrong issuer":         {"read", with("F2_ISSUER", "login.example"), nil, "Issuer"},
 		"read, no certificate":       {"read", with("F2_KEY_FILE", "/absent"), nil, "/absent"},
 		"write, wrong address":       {"write", with("F2_GATEWAY_ADDRESSES", "a"), nil, "F2_GATEWAY_ADDRESSES"},
 		"write, wrong network":       {"write", with("F2_CLUSTER_NETWORKS", "192.0.2.1"), nil, "F2_CLUSTER_NETWORKS"},

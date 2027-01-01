@@ -3,6 +3,7 @@ package database_test
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -24,5 +25,12 @@ func TestOnlyAMissingTableOfAllFaultsOfAQueryIsAwayForNow(t *testing.T) {
 		"without one ": {nil, false},
 	} {
 		expect.Equal(t, name, database.IsUnavailable(test.err), test.want)
+	}
+}
+
+func TestAWrongAddressIsNotInTheError(t *testing.T) {
+	t.Parallel()
+	if _, err := database.Open(t.Context(), "postgres://user:s3cret@host:port/settings"); err == nil || strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("got the error %v, want one without the password", err)
 	}
 }

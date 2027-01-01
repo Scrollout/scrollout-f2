@@ -1,6 +1,7 @@
 package apply_test
 
 import (
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -238,4 +239,19 @@ func TestPublishedRevisions(t *testing.T) {
 	waiting, err := s.worker.Waiting(t.Context())
 	expect.NoError(t, err)
 	expect.Equal(t, "waiting", waiting, numbers(first, second))
+}
+
+//go:embed testdata/no_revisions.sql
+var noRevisions string
+
+// A mail server keeps its settings after a fault. An absent revision would tell it something else.
+func TestAFaultIsNoAbsentRevision(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	first := s.add(t, "a.example")
+	s.round(t, apply.State{Current: first})
+	expect.NoError(t, s.database.Run(t.Context(), databasetest.Migration, noRevisions))
+	if _, err := s.publications.PublishedRevision(t.Context(), first); err == nil || errors.Is(err, database.ErrNotFound) {
+		t.Errorf("got the error %v, want a fault of the database", err)
+	}
 }

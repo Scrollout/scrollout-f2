@@ -739,6 +739,26 @@ func TestASaveThatFails(t *testing.T) {
 	s.logIn(t, time.Hour)
 	large := form("a.example", strings.Repeat("a", 20000), "5", "")
 	s.post("/domains/new", large).has(t, "large form", http.StatusRequestEntityTooLarge, "Log out")
+
+	before := len(s.api.changes())
+	for _, path := range []string{"/domains/new", "/domains/a.example"} {
+		unreadable := httptest.NewRequestWithContext(t.Context(), http.MethodPost, origin+path, strings.NewReader("domain=%zz"))
+		unreadable.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		unreadable.Header.Set("Origin", origin)
+		s.send(unreadable).has(t, "unreadable form of "+path, http.StatusBadRequest, "The form is not readable", "Nothing was saved.", "Log out")
+	}
+	expect.Equal(t, "changes after an unreadable form", len(s.api.changes()), before)
+}
+
+// The page must not show a form with other values than the ones in use.
+func TestAChangePageWithoutTheValuesInUse(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.api.set("GET /changes/7", http.StatusOK, fmt.Sprintf(change, "failed"))
+	s.api.set("GET /domains/a.example", http.StatusServiceUnavailable, problem("unavailable", 503))
+	for _, path := range []string{"/domains/a.example/changes/7", "/domains/a.example/changes/7/form"} {
+		s.get(path).has(t, path, http.StatusServiceUnavailable, "!<input", "!new.a.example")
+	}
 }
 
 // The first call of a save asks for the role. Without its answer, the form stays with all entered values (contract, table "Form").

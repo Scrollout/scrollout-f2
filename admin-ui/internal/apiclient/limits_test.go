@@ -52,6 +52,28 @@ func TestAnAnswerHasALimit(t *testing.T) {
 	}
 }
 
+// A change that looks stored, or an empty list, would be wrong here.
+func TestAnAnswerThatIsNotCompleteIsAFault(t *testing.T) {
+	t.Parallel()
+	const list = `{"domains":[]}`
+	for name, answer := range map[string]http.HandlerFunc{
+		// What came before the end of the connection is complete JSON.
+		"cut answer": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "1000")
+			_, _ = io.WriteString(w, list)
+		},
+		"no answer": func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
+		"no JSON":   func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "<html>") },
+	} {
+		server := httptest.NewServer(answer)
+		domains, err := expect.Must(New(server.URL)).ListDomains(t.Context(), token)
+		server.Close()
+		if _, isProblem := errors.AsType[*Problem](err); err == nil || isProblem {
+			t.Errorf("%s: got %v and the error %v, want a fault of the connection", name, domains, err)
+		}
+	}
+}
+
 // The client follows no redirect, because the token must not go to another address.
 func TestARedirectIsAProblem(t *testing.T) {
 	t.Parallel()

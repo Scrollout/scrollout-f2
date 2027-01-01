@@ -3,6 +3,7 @@ package login_test
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -332,13 +333,18 @@ func TestWrongAnswersOfALogin(t *testing.T) {
 			q.Set("error", "access_denied")
 			return c
 		}, reason: login.ReasonFailed},
-		"wrong nonce":    {before: func(p *logintest.Provider) { p.Claim("nonce", "x") }, reason: login.ReasonFailed},
-		"no nonce":       {before: func(p *logintest.Provider) { p.Claim("nonce", nil) }, reason: login.ReasonFailed},
-		"other audience": {before: func(p *logintest.Provider) { p.Claim("aud", "other") }, reason: login.ReasonFailed},
-		"old token":      {before: func(p *logintest.Provider) { p.Claim("exp", 1) }, reason: login.ReasonFailed},
-		"no person":      {before: func(p *logintest.Provider) { p.Claim("sub", nil) }, reason: login.ReasonFailed},
-		"only spaces":    {before: func(p *logintest.Provider) { p.Claim("sub", " ") }, reason: login.ReasonFailed},
-		"no answer":      {before: func(p *logintest.Provider) { p.Away.Store(true) }, reason: login.ReasonProviderAway},
+		"error with any text": {change: func(q url.Values, c []*http.Cookie) []*http.Cookie {
+			q.Set("error", "<b>"+q.Get("code"))
+			return c
+		}, reason: login.ReasonFailed},
+		"name as a number": {before: func(p *logintest.Provider) { p.Claim("name", 7) }, reason: login.ReasonFailed},
+		"wrong nonce":      {before: func(p *logintest.Provider) { p.Claim("nonce", "x") }, reason: login.ReasonFailed},
+		"no nonce":         {before: func(p *logintest.Provider) { p.Claim("nonce", nil) }, reason: login.ReasonFailed},
+		"other audience":   {before: func(p *logintest.Provider) { p.Claim("aud", "other") }, reason: login.ReasonFailed},
+		"old token":        {before: func(p *logintest.Provider) { p.Claim("exp", 1) }, reason: login.ReasonFailed},
+		"no person":        {before: func(p *logintest.Provider) { p.Claim("sub", nil) }, reason: login.ReasonFailed},
+		"only spaces":      {before: func(p *logintest.Provider) { p.Claim("sub", " ") }, reason: login.ReasonFailed},
+		"no answer":        {before: func(p *logintest.Provider) { p.Away.Store(true) }, reason: login.ReasonProviderAway},
 	}
 	for name, test := range tests {
 		_ = t.Run(name, func(t *testing.T) {
@@ -400,6 +406,69 @@ func TestALoginWithoutTheDatabase(t *testing.T) {
 	s.log.Reset()
 	expect.Equal(t, "answer", redirect(t, s.callback(query, browser)), "/login?reason="+string(login.ReasonUnavailable))
 	s.failure(t, "the database does not answer")
+}
+
+var (
+	//go:embed testdata/no_new_session.sql
+	noNewSession string
+	//go:embed testdata/no_end_of_a_session.sql
+	noEndOfASession string
+)
+
+func TestALoginThatTheDatabaseDoesNotStore(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	target, browser := s.start(t)
+	query := s.provider.Approve(t, target)
+	expect.NoError(t, s.database.Run(t.Context(), databasetest.Migration, noNewSession))
+	got := s.callback(query, browser)
+	expect.Equal(t, "answer", redirect(t, got), "/login?reason="+string(login.ReasonUnavailable))
+	if cookie(t, got, "__Host-session") != nil {
+		t.Error("the answer starts a session that is not stored")
+	}
+	s.failure(t, "the database does not answer")
+}
+
+// The person has a new session, so a fault with the old one does not stop the login. The log says that the old one is still open.
+func TestALoginWithAnOldSessionThatStays(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	old := s.logIn(t)
+	expect.NoError(t, s.database.Run(t.Context(), databasetest.Migration, noEndOfASession))
+	expect.Equal(t, "new session", s.isOpen(t, s.logIn(t, old).Value), true)
+	expect.Equal(t, "old session", s.isOpen(t, old.Value), true)
+	s.event(t, "the old session stays until its time limit", map[string]string{"level": "WARN"})
+	expect.Equal(t, "ends in the log", strings.Count(s.log.String(), `"msg":"sessionEnded"`), 0)
+}
+
+// One request waits for a provider that does not answer. A person who closes another page must not wait with it.
+func TestAClosedPageDoesNotWaitForTheProvider(t *testing.T) {
+	t.Parallel()
+	s := newSystem(t)
+	s.provider.Silent.Store(true)
+	refresh := func(ctx context.Context) error {
+		_, err := s.client.Refresh(ctx, account.Account{Issuer: s.provider.Issuer, Subject: "7", Name: "A Person"}, session.Tokens{Refresh: "refresh"})
+		return err
+	}
+	first := make(chan error, 1)
+	go func() { first <- refresh(context.WithoutCancel(t.Context())) }()
+	for end := time.Now().Add(3 * time.Second); s.provider.Waiting.Load() < 1; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the first request does not ask the provider")
+		}
+	}
+	closed, leave := context.WithCancel(t.Context())
+	leave()
+	began := time.Now()
+	if err := refresh(closed); !errors.Is(err, context.Canceled) {
+		t.Errorf("got the error %v", err)
+	}
+	if took := time.Since(began); took > time.Second {
+		t.Errorf("the closed page waited %s", took)
+	}
+	if err := <-first; err == nil {
+		t.Error("a silent provider gave an answer")
+	}
 }
 
 func TestLogout(t *testing.T) {

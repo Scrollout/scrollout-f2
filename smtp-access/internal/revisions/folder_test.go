@@ -1,7 +1,9 @@
 package revisions
 
 import (
+	"bytes"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -58,6 +60,51 @@ func TestEachStepOnTheDiskReportsItsFault(t *testing.T) {
 	}
 	if err := onAPipe(t, "a"+partSuffix).write("a", []byte("{}")); !errors.Is(err, syscall.EINVAL) {
 		t.Errorf("a file that cannot be synced: %v", err)
+	}
+}
+
+// A change of one value keeps the JSON correct, so only the checksum shows it.
+func TestAChangedValueOnTheDiskIsDamage(t *testing.T) {
+	t.Parallel()
+	folder, _, _ := noted(t, "")
+	expect.NoError(t, folder.writeRevision(7, []byte(`{"spamLevel":5}`)))
+	content := expect.Must(folder.root.ReadFile(revisionFile(7)))
+	expect.NoError(t, folder.root.WriteFile(revisionFile(7), bytes.Replace(content, []byte(`:5}`), []byte(`:9}`), 1), 0o600))
+	if got, err := folder.readRevision(7); err == nil || !strings.Contains(err.Error(), "wrong checksum") {
+		t.Errorf("got %s and the error %v, want a wrong checksum", got, err)
+	}
+}
+
+// Somebody can change the volume while the service runs. No step may report success then.
+func TestAFolderThatIsGoneIsAFault(t *testing.T) {
+	t.Parallel()
+	folder, path, _ := noted(t, "")
+	expect.NoError(t, os.RemoveAll(filepath.Join(path, revisionFolder)))
+	for what, err := range map[string]error{
+		"write": folder.writeRevision(7, []byte("{}")), "remove": folder.removeRevision(7), "list": expectFault(folder.numbers()),
+	} {
+		if !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+}
+
+func expectFault(_ []Number, err error) error { return err }
+
+// The server must not start as if it had no copy: it would then wait for config-read in spite of a good one on the right volume.
+func TestAStartNeedsAUsableFolder(t *testing.T) {
+	t.Parallel()
+	readOnly := filepath.Join(t.TempDir(), "a")
+	expect.NoError(t, os.Mkdir(readOnly, 0o500))
+	if _, err := OpenFolder(readOnly); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("a folder without the right to write: %v", err)
+	}
+	path := t.TempDir()
+	expect.NoError(t, os.WriteFile(filepath.Join(path, revisionFolder), nil, 0o600))
+	folder := expect.Must(OpenFolder(path))
+	t.Cleanup(func() { _ = folder.Close() })
+	if _, err := Open(t.Context(), slog.New(slog.DiscardHandler), folder, newSource(1)); err == nil || !strings.Contains(err.Error(), "list the settings folder") {
+		t.Errorf("a file in the place of the folder: %v", err)
 	}
 }
 
