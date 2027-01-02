@@ -416,11 +416,19 @@ func TestTheTriesAtTheStartHaveALimit(t *testing.T) {
 	t.Parallel()
 	s := newSystem(t)
 	s.provider.away.Store(true)
+	// The first call gets no answer before the limit, so there is no second one, also on a slow computer.
+	s.provider.silent.Store(true)
 	s.startWithin(t, 100*time.Millisecond).wait(t, "no more tries at the start: the next request loads the keys of the identity provider")
-	calls := s.provider.calls.Load()
+	// This call goes on after the limit, and it can arrive later than the log entry.
+	for end := time.Now().Add(10 * time.Second); s.provider.calls.Load() == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the service does not call the provider")
+		}
+	}
+	close(s.provider.speak)
 	// The first two waits of a loop without a limit are at most 3 s.
 	time.Sleep(3500 * time.Millisecond)
-	expect.Equal(t, "calls after the limit", s.provider.calls.Load(), calls)
+	expect.Equal(t, "calls", s.provider.calls.Load(), int32(1))
 	s.provider.away.Store(false)
 	wantAnswer(t, "first request", s.as(t, get("/domains")), http.StatusOK, "")
 }

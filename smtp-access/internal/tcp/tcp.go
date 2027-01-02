@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -102,6 +103,7 @@ func (s *Server) serve(ctx context.Context, connection net.Conn) {
 func (s *Server) next(ctx, request context.Context, connection net.Conn, reader *bufio.Reader) (err error) {
 	defer func() {
 		if fault := recover(); fault != nil {
+			s.logger.ErrorContext(request, "unexpected fault", slog.String("fault", fmt.Sprint(fault)), slog.String("stack", string(debug.Stack())))
 			err = fmt.Errorf("internal error: %v", fault)
 		}
 	}()
