@@ -48,6 +48,36 @@ func TestServerAnswersEachRequestAndStops(t *testing.T) {
 	}
 }
 
+// The caller gets no answer, so only the log says where the program has its mistake.
+func TestTheLogNamesThePlaceOfAnUnexpectedFault(t *testing.T) {
+	t.Parallel()
+	ctx, stop := context.WithCancel(t.Context())
+	var log bytes.Buffer
+	server, err := tcp.Listen(ctx, platform.NewLogger(&log, "test", slog.LevelInfo), "127.0.0.1:0", answerLine)
+	expect.NoError(t, err)
+	done := make(chan error)
+	go func() { done <- server.Run(ctx) }()
+	expect.Equal(t, "answer", ask(t, dial(t, server), "panic\n"), "")
+	stop()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Errorf("Run = %v", err)
+	}
+	var found []string
+	for line := range strings.Lines(log.String()) {
+		if strings.Contains(line, `"msg":"unexpected fault"`) {
+			found = append(found, line)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%d lines about the fault, want 1: %s", len(found), log.String())
+	}
+	for _, part := range []string{`"level":"ERROR"`, `"fault":"fault"`, "tcp_test.answerLine", "tcp_test.go:", `"sourceAddress":"127.0.0.1"`, `"traceId":"`} {
+		if !strings.Contains(found[0], part) {
+			t.Errorf("the line has no %s: %s", part, found[0])
+		}
+	}
+}
+
 func answerLine(_ context.Context, request *bufio.Reader) ([]byte, error) {
 	line, err := request.ReadString('\n')
 	if line == "panic\n" {
